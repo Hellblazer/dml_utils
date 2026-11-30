@@ -62,8 +62,8 @@ class BaselineUpgradeTest extends UpgradeContract {
     }
 
     /**
-     * The previous release's function form, used only to create the failed run
-     * that this test resumes after applying the current changelog.
+     * A pre-1.24 release's function form, used only when the previous release
+     * still defines {@code run_migration_chunks} as a function.
      *
      * @param label    the run label
      * @param template the chunk SQL template
@@ -72,6 +72,27 @@ class BaselineUpgradeTest extends UpgradeContract {
     private static String oldRunSql(String label, String template) {
         return "SELECT dml_utils.run_migration_chunks(" + quote(template) + ", 'public', 'upg_src', "
                 + quote(label) + ", 2, 1, 't', 'primary_key', 1, 0, NULL, true)";
+    }
+
+    /**
+     * Builds the statement for the previous release's entry point, whatever kind
+     * that release used: 1.24.0 and later define a procedure, while earlier
+     * releases define a function.
+     *
+     * @param owner    the connection to the previous-release database
+     * @param label    the run label
+     * @param template the chunk SQL template
+     * @return the statement the previous release accepts
+     * @throws SQLException if the catalog probe fails
+     */
+    private static String previousRunSql(Connection owner, String label, String template)
+            throws SQLException {
+        long procedures = scalar(owner,
+                "SELECT count(*) FROM pg_catalog.pg_proc AS p"
+                        + " JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace"
+                        + " WHERE n.nspname = 'dml_utils'"
+                        + " AND p.proname = 'run_migration_chunks' AND p.prokind = 'p'");
+        return procedures > 0 ? runSql(label, template) : oldRunSql(label, template);
     }
 
     private static String quote(String text) {
@@ -206,14 +227,16 @@ class BaselineUpgradeTest extends UpgradeContract {
                         new URL[]{previousJar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
                     PostgresTestBase.applyChangelog(owner, new ClassLoaderResourceAccessor(previous));
                 }
-                assertEquals(4, keyAttributes(owner), "the previous release has the four-array key");
+                long previousAttributes = keyAttributes(owner);
+                assertTrue(previousAttributes == 4 || previousAttributes == 5,
+                        "the previous release has a four- or five-array key: " + previousAttributes);
                 seedPartitionedSource(owner);
 
                 String label = "upgrade-resume-" + UUID.randomUUID();
                 try (Connection caller = openTestConnection(database);
                      Statement statement = caller.createStatement()) {
                     SQLException failure = assertThrows(
-                            SQLException.class, () -> statement.execute(oldRunSql(label,
+                            SQLException.class, () -> statement.execute(previousRunSql(owner, label,
                                     "UPDATE <driving_table> SET payload = CASE WHEN t.id = 3"
                                             + " THEN (t.id / (t.id - 3))::text ELSE 'x' END"
                                             + " WHERE <chunking_clause>")));
@@ -228,7 +251,7 @@ class BaselineUpgradeTest extends UpgradeContract {
                         + " WHERE label = '" + label + "'");
 
                 PostgresTestBase.applyChangelog(owner, new ClassLoaderResourceAccessor());
-                assertEquals(5, keyAttributes(owner), "the upgrade added the bytea attribute");
+                assertEquals(5, keyAttributes(owner), "the current key has the bytea attribute");
                 assertEquals(2, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run_leaf"
                                 + " WHERE (terminal_boundary_id).bigint_values IS NOT NULL"
                                 + " AND (terminal_boundary_id).bytea_values IS NULL"),
