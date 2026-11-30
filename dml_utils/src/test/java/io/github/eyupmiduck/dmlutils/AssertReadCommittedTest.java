@@ -57,9 +57,10 @@ class AssertReadCommittedTest extends PostgresTestBase {
      */
     @Test
     void runMigrationChunksRejectsANonReadCommittedSession() throws Exception {
-        assertEntryPointRejectedAtIsolation("repeatable read",
+        String label = uniqueLabel("read-committed-run");
+        assertEntryPointRejectedAtIsolation("repeatable read", label,
                 "CALL dml_utils.run_migration_chunks("
-                        + "'SELECT 1', 'public', 'no_such_table', 'probe')");
+                        + "'SELECT 1', 'public', 'no_such_table', '" + label + "')");
     }
 
     /**
@@ -68,9 +69,11 @@ class AssertReadCommittedTest extends PostgresTestBase {
      */
     @Test
     void runFunctionOverTableRejectsANonReadCommittedSession() throws Exception {
-        assertEntryPointRejectedAtIsolation("serializable",
+        String label = uniqueLabel("read-committed-function");
+        assertEntryPointRejectedAtIsolation("serializable", label,
                 "CALL dml_utils.run_function_over_table("
-                        + "'public', 'no_such_table', 'public', 'no_such_function')");
+                        + "'public', 'no_such_table', 'public', 'no_such_function',"
+                        + " i_label => '" + label + "')");
     }
 
     /**
@@ -145,13 +148,15 @@ class AssertReadCommittedTest extends PostgresTestBase {
 
     /**
      * Runs a top-level CALL on a session whose default isolation is the given
-     * level, and asserts it fails with {@code 0A000}.
+     * level, and asserts it fails with {@code 0A000} before creating a run.
      *
      * @param level the PostgreSQL isolation level name
+     * @param label the run label the call would use
      * @param call  the top-level CALL statement
      * @throws SQLException if the setup or the assertion fails
      */
-    private void assertEntryPointRejectedAtIsolation(String level, String call) throws SQLException {
+    private void assertEntryPointRejectedAtIsolation(String level, String label, String call)
+            throws SQLException {
         try (Connection connection = openTestConnection()) {
             connection.setAutoCommit(true);
             try (Statement statement = connection.createStatement()) {
@@ -165,5 +170,7 @@ class AssertReadCommittedTest extends PostgresTestBase {
             assertEquals("0A000", failure.getSQLState(),
                     "feature_not_supported is the READ COMMITTED guard's SQLSTATE");
         }
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "the rejected call must not create a run");
     }
 }

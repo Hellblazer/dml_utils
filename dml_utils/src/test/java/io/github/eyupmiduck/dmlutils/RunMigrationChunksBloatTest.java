@@ -133,6 +133,7 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
 
         try (Connection coordinator = openTestConnection()) {
             int pid = backendPid(coordinator);
+            long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(2);
             CompletableFuture<Void> run = CompletableFuture.runAsync(() -> {
                 try (Statement statement = coordinator.createStatement()) {
                     statement.execute(entryPoint.call(label));
@@ -144,6 +145,7 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
             // Sample until the chunks have committed, then VACUUM once. A call that
             // fails early surfaces its error here instead of leaving this loop waiting.
             while (!run.isDone() && completedChunks(label) < CHUNKS_BEFORE_VACUUM) {
+                failIfPastDeadline(run, pid, deadline);
                 nulls += sample(pid, xmins);
                 Thread.sleep(25);
             }
@@ -155,15 +157,34 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
             vacuum = vacuum();
             after = completedChunks(label);
 
-            // Keep sampling to the end of the run.
+            // Keep sampling to the end of the run, bounded so a hung CALL fails the
+            // test instead of hanging the build.
             while (!run.isDone()) {
+                failIfPastDeadline(run, pid, deadline);
                 nulls += sample(pid, xmins);
                 Thread.sleep(25);
             }
-            run.get(60, TimeUnit.SECONDS);
+            run.get();
         }
         return new Measurement(xmins, nulls, before, after, vacuum.removed(),
                 vacuum.notYetRemovable());
+    }
+
+    /**
+     * Fails the test and cancels the coordinator backend when a hung CALL has run
+     * past its deadline.
+     *
+     * @param run      the asynchronous CALL
+     * @param pid      the coordinator's backend PID
+     * @param deadline the {@link System#nanoTime()} deadline
+     */
+    private void failIfPastDeadline(CompletableFuture<Void> run, int pid, long deadline) {
+        if (System.nanoTime() <= deadline) {
+            return;
+        }
+        run.cancel(true);
+        cancelBackend(pid);
+        fail("the coordinator run did not finish within the deadline");
     }
 
     /**
@@ -238,7 +259,8 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
                 return "CALL dml_utils.run_migration_chunks("
                         + "'" + TEMPLATE_SQL.replace("'", "''") + "',"
                         + " 'dml_utils_fixtures', 'test_bigint', '" + label + "',"
-                        + " 1000, 1, 't', 'primary_key', 1, 400, NULL, false, 3, 1000)";
+                        + " " + CHUNK_SIZE + ", 1, 't', 'primary_key', 1, " + SLEEP_MS + ","
+                        + " NULL, false, 3, 1000)";
             }
         },
 
@@ -250,7 +272,8 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
             String call(String label) {
                 return "CALL dml_utils.run_function_over_table("
                         + "'dml_utils_fixtures', 'test_bigint', 'public', '" + MARK_FUNCTION + "',"
-                        + " 1000, 1, '" + label + "', NULL, 'primary_key', 1, 400,"
+                        + " " + CHUNK_SIZE + ", 1, '" + label + "', NULL, 'primary_key', 1, "
+                        + SLEEP_MS + ","
                         + " NULL, false, 3, 1000)";
             }
         };
