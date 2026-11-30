@@ -126,12 +126,12 @@ FROM dml_utils.explain_migration_chunks(
 --    archived (and cancelled, if unfinished) at the top so the example re-runs
 --    from scratch.
 CALL dml_utils.run_migration_chunks(
-               i_sql_text => 'UPDATE <driving_table> SET status = ''reviewed'' WHERE <chunking_clause>',
-               i_driving_table_schema_name => 'dog_breeds',
-               i_driving_table_name => 'dogs',
-               i_label => 'dogs-status-backfill',
-               i_chunk_size => 10,
-               i_threads => 2);
+        i_sql_text => 'UPDATE <driving_table> SET status = ''reviewed'' WHERE <chunking_clause>',
+        i_driving_table_schema_name => 'dog_breeds',
+        i_driving_table_name => 'dogs',
+        i_label => 'dogs-status-backfill',
+        i_chunk_size => 10,
+        i_threads => 2);
 
 -- 5. Inspect the result: run summary, stored boundaries, status counts.
 \echo '--- migration run summary ---'

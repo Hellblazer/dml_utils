@@ -29,8 +29,7 @@ Liquibase loads three application schemas, layered so nothing lower depends on
 anything above it:
 
 - **`dml_utils`** — the caller-facing API: the `dml_utils.run_migration_chunks`
-  procedure and the `run_function_over_table` procedure, plus the run controls
-  (`set_migration_run_sql_text`,
+  procedure and the `run_function_over_table` procedure, plus the run controls (`set_migration_run_sql_text`,
   `set_migration_run_function`,
   `set_migration_run_threads`, `set_migration_run_sleep_ms`,
   `set_migration_run_retries`, `pause_migration_run`, `resume_migration_run`,
@@ -115,10 +114,10 @@ delegates to it.
 Measured on PostgreSQL 17 with autovacuum off on the driving table, 12,000 rows
 in chunks of 1,000 with a 400 ms delay and a `VACUUM (VERBOSE)` five chunks in:
 
-| Entry point                                            | Coordinator `backend_xmin` over the run              | `VACUUM (VERBOSE)` after 5 chunks committed              |
-|--------------------------------------------------------|------------------------------------------------------|----------------------------------------------------------|
-| function form (before this change)                     | one value in all 176 samples                          | 0 removed, 5,000 dead but not yet removable (all 5 chunks) |
-| `run_migration_chunks` (procedure)                     | 13 distinct values in 186 samples, renewed every step | 4,492 removed, 0 dead but not yet removable              |
+| Entry point                        | Coordinator `backend_xmin` over the run               | `VACUUM (VERBOSE)` after 5 chunks committed                |
+|------------------------------------|-------------------------------------------------------|------------------------------------------------------------|
+| function form (before this change) | one value in all 176 samples                          | 0 removed, 5,000 dead but not yet removable (all 5 chunks) |
+| `run_migration_chunks` (procedure) | 13 distinct values in 186 samples, renewed every step | 4,492 removed, 0 dead but not yet removable                |
 
 The coordinator still holds a snapshot while a statement is running (a wait or a
 100 ms slice of the delay), so `backend_xmin` is not null in most samples; what

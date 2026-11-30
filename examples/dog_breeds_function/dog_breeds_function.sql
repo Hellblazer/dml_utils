@@ -150,13 +150,13 @@ FROM dml_utils.explain_function_over_table(
 --    label resumes it, and an already-complete run is a no-op. An earlier run
 --    with the label was archived at the top so the example re-runs from scratch.
 CALL dml_utils.run_function_over_table(
-               i_driving_table_schema_name => 'dog_breeds_function',
-               i_driving_table_name => 'dogs',
-               i_function_schema_name => 'dog_breeds_function',
-               i_function_name => 'review_dog',
-               i_chunk_size => 10,
-               i_threads => 2,
-               i_label => 'dogs-review-function');
+        i_driving_table_schema_name => 'dog_breeds_function',
+        i_driving_table_name => 'dogs',
+        i_function_schema_name => 'dog_breeds_function',
+        i_function_name => 'review_dog',
+        i_chunk_size => 10,
+        i_threads => 2,
+        i_label => 'dogs-review-function');
 
 -- 6. Inspect the result: run summary, stored boundaries, status counts.
 \echo '--- migration run summary ---'

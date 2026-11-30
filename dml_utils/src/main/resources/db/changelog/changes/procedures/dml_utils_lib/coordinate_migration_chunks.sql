@@ -244,10 +244,9 @@ BEGIN
     LOOP
         BEGIN
             CASE l_phase
-                WHEN 'launch' THEN
-                    -- Poll the run's cancellation and pause flags at most every
-                    -- 100ms; the wait step polls too, so a change is noticed while
-                    -- a long chunk is still running.
+                WHEN 'launch' THEN -- Poll the run's cancellation and pause flags at most every
+                -- 100ms; the wait step polls too, so a change is noticed while
+                -- a long chunk is still running.
                     IF l_cancelled_at IS NULL
                         AND (l_last_state_check IS NULL
                             OR pg_catalog.clock_timestamp() - l_last_state_check >= interval '100 milliseconds')
@@ -340,22 +339,21 @@ BEGIN
                                            WHEN l_aborting THEN 'fail'
                                            WHEN l_paused_at IS NOT NULL THEN 'pause'
                                            ELSE 'finish'
-                                       END;
+                                END;
                         ELSE
                             l_phase := 'wait';
                         END IF;
                     END IF;
 
-                WHEN 'wait' THEN
-                    -- Wait for any in-flight worker to finish, polling with
-                    -- i_poll_timeout_ms and staying in this step until one does.
-                    -- The default of 1ms keeps per-chunk detection latency low; a
-                    -- larger value polls less often and so uses less coordinator
-                    -- CPU, which suits chunks that run in non-trivial time.
-                    -- pg_background_wait_any adds roughly 50ms of latency whenever
-                    -- timeout_ms is 2 or more (observed with pg_background 2.0),
-                    -- which is why the coordinator retries a short wait instead of
-                    -- waiting longer inside a single call.
+                WHEN 'wait' THEN -- Wait for any in-flight worker to finish, polling with
+                -- i_poll_timeout_ms and staying in this step until one does.
+                -- The default of 1ms keeps per-chunk detection latency low; a
+                -- larger value polls less often and so uses less coordinator
+                -- CPU, which suits chunks that run in non-trivial time.
+                -- pg_background_wait_any adds roughly 50ms of latency whenever
+                -- timeout_ms is 2 or more (observed with pg_background 2.0),
+                -- which is why the coordinator retries a short wait instead of
+                -- waiting longer inside a single call.
                     l_handle := public.pg_background_wait_any(l_in_flight, i_poll_timeout_ms);
 
                     IF l_handle IS NOT NULL THEN
@@ -377,12 +375,11 @@ BEGIN
                         END IF;
                     END IF;
 
-                WHEN 'settle' THEN
-                    -- Recover the boundary the finished worker was launched for. A
-                    -- NULL index would turn every following subscript into NULL
-                    -- and corrupt the scheduling arrays (the coordinator could
-                    -- then neither launch nor exit), so fail loudly instead of
-                    -- assuming the handle is present.
+                WHEN 'settle' THEN -- Recover the boundary the finished worker was launched for. A
+                -- NULL index would turn every following subscript into NULL
+                -- and corrupt the scheduling arrays (the coordinator could
+                -- then neither launch nor exit), so fail loudly instead of
+                -- assuming the handle is present.
                     l_worker_index := pg_catalog.array_position(l_in_flight, l_handle);
                     IF l_worker_index IS NULL THEN
                         RAISE EXCEPTION 'finished worker % is not in the in-flight set', l_handle
@@ -509,13 +506,12 @@ BEGIN
                         l_phase := 'sleep';
                     END IF;
 
-                WHEN 'sleep' THEN
-                    -- One 100ms slice per pass, so the COMMIT after the block
-                    -- falls between slices and the delay does not hold one
-                    -- snapshot for its whole length. This is
-                    -- sleep_between_migration_chunks' loop body, inlined because
-                    -- a snapshot taken for a call to that function would last the
-                    -- whole delay.
+                WHEN 'sleep' THEN -- One 100ms slice per pass, so the COMMIT after the block
+                -- falls between slices and the delay does not hold one
+                -- snapshot for its whole length. This is
+                -- sleep_between_migration_chunks' loop body, inlined because
+                -- a snapshot taken for a call to that function would last the
+                -- whole delay.
                     l_sleep_slice_ms := least(l_sleep_remaining_ms, 100);
                     PERFORM pg_catalog.pg_sleep(l_sleep_slice_ms::double precision / 1000.0);
                     l_sleep_remaining_ms := l_sleep_remaining_ms - l_sleep_slice_ms;
@@ -552,9 +548,8 @@ BEGIN
                         END IF;
                     END IF;
 
-                WHEN 'cancel' THEN
-                    -- Cancellation: stop the in-flight workers and record the
-                    -- cancellation.
+                WHEN 'cancel' THEN -- Cancellation: stop the in-flight workers and record the
+                -- cancellation.
                     l_pids := ARRAY(SELECT (h).pid FROM pg_catalog.unnest(l_in_flight) AS h);
                     l_cookies := ARRAY(SELECT (h).cookie FROM pg_catalog.unnest(l_in_flight) AS h);
                     PERFORM dml_utils_lib.stop_migration_workers(
@@ -596,18 +591,16 @@ BEGIN
                     RAISE NOTICE 'migration run % for label % cancelled', l_run_id, i_label;
                     RETURN;
 
-                WHEN 'fail' THEN
-                    -- l_aborting is the failure latch (not l_error_sqlstate, which a
-                    -- worker could in principle report as NULL).
+                WHEN 'fail' THEN -- l_aborting is the failure latch (not l_error_sqlstate, which a
+                -- worker could in principle report as NULL).
                     RAISE EXCEPTION 'chunk % for run % failed: %', l_error_boundary_no, l_run_id,
                         l_error_message
                         USING ERRCODE = COALESCE(l_error_sqlstate, 'P0001');
 
-                WHEN 'pause' THEN
-                    -- Pause: the in-flight workers have committed or rolled back
-                    -- their current chunk. If every chunk finished before the pause
-                    -- reached the coordinator, completion wins; otherwise leave the
-                    -- run resumable and return without marking anything cancelled.
+                WHEN 'pause' THEN -- Pause: the in-flight workers have committed or rolled back
+                -- their current chunk. If every chunk finished before the pause
+                -- reached the coordinator, completion wins; otherwise leave the
+                -- run resumable and return without marking anything cancelled.
                     PERFORM dml_utils_lib.complete_migration_run(i_run_id => l_run_id);
 
                     IF NOT EXISTS (SELECT 1
@@ -619,9 +612,8 @@ BEGIN
                     END IF;
                     RETURN;
 
-                WHEN 'finish' THEN
-                    EXIT;
-            END CASE;
+                WHEN 'finish' THEN EXIT;
+                END CASE;
         EXCEPTION
             WHEN OTHERS THEN
                 -- An unexpected error (a failed launch, a render error, ...) would

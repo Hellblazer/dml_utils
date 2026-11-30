@@ -63,7 +63,9 @@ i_max_retries               dml_utils_data.non_negative_integer DEFAULT 3
 i_retry_backoff_ms          dml_utils_data.non_negative_integer DEFAULT 1000
 ```
 
-This is a `PROCEDURE` (`CALL`, not `SELECT`), `VOLATILE`, `SECURITY INVOKER`. It `COMMIT`s after every launch, wait and settle step, so the calling session never holds one snapshot across chunks. Processes every chunk of the driving table, up to
+This is a `PROCEDURE` (`CALL`, not `SELECT`), `VOLATILE`, `SECURITY INVOKER`. It `COMMIT`s after every launch, wait and
+settle step, so the calling session never holds one snapshot across chunks. Processes every chunk of the driving table,
+up to
 `i_threads` `pg_background` workers at a time (default 1). `i_chunk_by` selects
 the strategy: `primary_key` (the default) chunks fixed rows in primary-key order;
 `ordered_key` chunks fixed rows in the order of `i_boundary_key_index`, a unique
@@ -148,7 +150,6 @@ wins over pause. Each completed boundary records the statement's `ROW_COUNT` in
 `migration_boundary.rows_affected` and advances `migration_run.total_rows_affected`
 in the same transaction.
 
-
 ### `dml_utils.run_function_over_table(...)`
 
 `dml_utils.run_function_over_table(i_driving_table_schema_name, i_driving_table_name, i_function_schema_name, i_function_name [, i_chunk_size, i_threads, i_label, i_filter, i_chunk_by, i_poll_timeout_ms, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms])`
@@ -171,7 +172,8 @@ i_max_retries               dml_utils_data.non_negative_integer DEFAULT 3
 i_retry_backoff_ms          dml_utils_data.non_negative_integer DEFAULT 1000
 ```
 
-This is a `PROCEDURE` (`CALL`, not `SELECT`), `VOLATILE`, `SECURITY INVOKER`. It delegates to `run_migration_chunks`, so it `COMMIT`s after every chunk and must be called at top level too. A wrapper for `run_migration_chunks` that calls
+This is a `PROCEDURE` (`CALL`, not `SELECT`), `VOLATILE`, `SECURITY INVOKER`. It delegates to `run_migration_chunks`, so
+it `COMMIT`s after every chunk and must be called at top level too. A wrapper for `run_migration_chunks` that calls
 a user-supplied function once per row of the driving table, chunk by chunk.
 Instead of a hand-written template, the caller supplies a function whose
 arguments are the driving table's primary-key columns, in key order, and which
@@ -207,7 +209,6 @@ so an ordered-key or partition-wise function run works like a template run; the
 function still receives the primary-key columns in key order. `i_max_retries` and
 `i_retry_backoff_ms` seed a new run's transient-retry policy; a resumed run uses
 the stored values.
-
 
 ## `dml_utils_lib`
 
