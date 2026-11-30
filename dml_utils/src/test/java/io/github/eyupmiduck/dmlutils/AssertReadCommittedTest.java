@@ -5,9 +5,15 @@ import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.function.Consumer;
 
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Verifies {@code dml_utils_lib.assert_read_committed()} and the runner entry
@@ -46,14 +52,16 @@ class AssertReadCommittedTest extends PostgresTestBase {
     }
 
     /**
-     * The coordinator fails before validating the template or creating a run when
-     * the caller is not READ COMMITTED.
+     * The committing entry point fails before validating the template or creating
+     * a run when the session's default isolation is not READ COMMITTED. The test
+     * sets the session default and CALLs on an autocommit connection: an explicit
+     * transaction block would fail earlier with 2D000, before the isolation check.
      */
     @Test
-    void runMigrationChunksRejectsANonReadCommittedTransaction() {
-        assertSqlState("0A000", () -> inIsolation("repeatable read", tx ->
-                tx.execute("SELECT dml_utils.run_migration_chunks("
-                        + "'SELECT 1', 'public', 'no_such_table', 'probe')")));
+    void runMigrationChunksRejectsANonReadCommittedSession() throws Exception {
+        assertEntryPointRejectedAtIsolation("repeatable read",
+                "CALL dml_utils.run_migration_chunks("
+                        + "'SELECT 1', 'public', 'no_such_table', 'probe')");
     }
 
     /**
@@ -61,10 +69,33 @@ class AssertReadCommittedTest extends PostgresTestBase {
      * reason, before it resolves the user function.
      */
     @Test
-    void runFunctionOverTableRejectsANonReadCommittedTransaction() {
-        assertSqlState("0A000", () -> inIsolation("serializable", tx ->
-                tx.execute("SELECT dml_utils.run_function_over_table("
-                        + "'public', 'no_such_table', 'public', 'no_such_function')")));
+    void runFunctionOverTableRejectsANonReadCommittedSession() throws Exception {
+        assertEntryPointRejectedAtIsolation("serializable",
+                "CALL dml_utils.run_function_over_table("
+                        + "'public', 'no_such_table', 'public', 'no_such_function')");
+    }
+
+    /**
+     * A committing procedure cannot run in a transaction block: its first COMMIT
+     * fails with {@code 2D000} before any run exists.
+     */
+    @Test
+    void runMigrationChunksRejectsATransactionBlock() throws Exception {
+        try (Connection connection = openTestConnection()) {
+            connection.setAutoCommit(false);
+            SQLException failure = assertThrows(SQLException.class, () -> {
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute("CALL dml_utils.run_migration_chunks("
+                            + "'SELECT 1', 'public', 'no_such_table', 'probe-in-tx')");
+                }
+            });
+            assertEquals("2D000", failure.getSQLState(),
+                    "invalid_transaction_termination is the transaction-block failure");
+            connection.rollback();
+        }
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN,
+                        MIGRATION_RUN.LABEL.eq("probe-in-tx")),
+                "a misplaced CALL must not create a run");
     }
 
     /**
@@ -112,5 +143,29 @@ class AssertReadCommittedTest extends PostgresTestBase {
             tx.execute("SET TRANSACTION ISOLATION LEVEL " + level);
             action.accept(tx);
         });
+    }
+
+    /**
+     * Runs a top-level CALL on a session whose default isolation is the given
+     * level, and asserts it fails with {@code 0A000}.
+     *
+     * @param level the PostgreSQL isolation level name
+     * @param call  the top-level CALL statement
+     * @throws SQLException if the setup or the assertion fails
+     */
+    private void assertEntryPointRejectedAtIsolation(String level, String call) throws SQLException {
+        try (Connection connection = openTestConnection()) {
+            connection.setAutoCommit(true);
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL " + level);
+            }
+            SQLException failure = assertThrows(SQLException.class, () -> {
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute(call);
+                }
+            });
+            assertEquals("0A000", failure.getSQLState(),
+                    "feature_not_supported is the READ COMMITTED guard's SQLSTATE");
+        }
     }
 }

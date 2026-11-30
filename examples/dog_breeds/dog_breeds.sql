@@ -125,7 +125,7 @@ FROM dml_utils.explain_migration_chunks(
 --    and an already-complete run is a no-op. An earlier run with the label was
 --    archived (and cancelled, if unfinished) at the top so the example re-runs
 --    from scratch.
-SELECT dml_utils.run_migration_chunks(
+CALL dml_utils.run_migration_chunks(
                i_sql_text => 'UPDATE <driving_table> SET status = ''reviewed'' WHERE <chunking_clause>',
                i_driving_table_schema_name => 'dog_breeds',
                i_driving_table_name => 'dogs',

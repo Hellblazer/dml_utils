@@ -283,10 +283,10 @@ class MigrationTablesTest extends PostgresTestBase {
     @Test
     void routineRollbacksDropTheCurrentSignatures() throws Exception {
         assertRollbackDropsFunction(
-                "db/changelog/changes/functions-rollback/dml_utils/run_migration_chunks-rollback.sql",
+                "db/changelog/changes/procedures-rollback/dml_utils/run_migration_chunks-rollback.sql",
                 "dml_utils", "run_migration_chunks");
         assertRollbackDropsFunction(
-                "db/changelog/changes/functions-rollback/dml_utils/run_function_over_table-rollback.sql",
+                "db/changelog/changes/procedures-rollback/dml_utils/run_function_over_table-rollback.sql",
                 "dml_utils", "run_function_over_table");
         assertRollbackDropsFunction(
                 "db/changelog/changes/functions-rollback/dml_utils_lib/resolve_migration_run-rollback.sql",

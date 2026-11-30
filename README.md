@@ -28,8 +28,9 @@ Docker required (see
 Liquibase loads three application schemas, layered so nothing lower depends on
 anything above it:
 
-- **`dml_utils`** — the caller-facing API: `dml_utils.run_migration_chunks` and
-  the `run_function_over_table` wrapper, plus the run controls (`set_migration_run_sql_text`,
+- **`dml_utils`** — the caller-facing API: the `dml_utils.run_migration_chunks`
+  procedure and the `run_function_over_table` procedure, plus the run controls
+  (`set_migration_run_sql_text`,
   `set_migration_run_function`,
   `set_migration_run_threads`, `set_migration_run_sleep_ms`,
   `set_migration_run_retries`, `pause_migration_run`, `resume_migration_run`,
@@ -84,15 +85,52 @@ worker's `COMMIT` is independent of the caller's transaction, so a chunk is
 committed while the calling `run_migration_chunks` is still running, and each
 worker is a separate backend.
 
-This could instead be a stored procedure that commits between chunks — functions
-cannot commit, so a procedure is the only in-database alternative. In practice
-that bloats the driving table badly. The whole procedure runs in one backend,
-and a backend's dead tuples are not reported to the shared buffer for reuse
-until its top-level call completes, so every chunk's old row versions pile up
-and `VACUUM` cannot reclaim them until the entire run returns. The end result is
-a table bloated by the full migration rather than one chunk at a time. Because
-each `pg_background` worker is its own backend, its dead tuples become reclaimable
-as soon as that chunk commits, so the bloat stays bounded by a single chunk.
+This used to be a function. The entry point is now a stored procedure that
+`COMMIT`s between chunks: a procedure is the only in-database way to commit, and
+without that commit each statement's snapshot would hold the vacuum horizon for
+the whole run. `run_migration_chunks` `COMMIT`s after every launch, wait and
+settle step, so the coordinator never holds one snapshot across chunks and its
+`backend_xmin` is renewed at every step. That matters because `VACUUM` removes a
+dead row only once no snapshot in the database can still see it, and a snapshot
+is held by every backend that is inside a statement or transaction, the
+coordinator included. A function would run the whole migration as one statement,
+and that statement's snapshot would hold the vacuum horizon until the call
+returned, so the table would bloat by the whole migration instead of one chunk.
+The next section covers the measured difference.
+
+Because each `pg_background` worker is its own backend, its dead tuples become
+reclaimable as soon as that chunk commits, so the bloat stays bounded by a single
+chunk. The committing coordinator is what lets `VACUUM` reclaim those chunks
+while the run is still going.
+
+### Keeping VACUUM effective
+
+`run_migration_chunks` is a **procedure**, not a function: a function cannot
+`COMMIT`, and one `SELECT` would run the whole migration as a single statement
+whose snapshot pins the vacuum horizon until it returns. The procedure `COMMIT`s
+after every launch, wait and settle step, so its `backend_xmin` is renewed at
+every step. `run_function_over_table` is a procedure for the same reason and
+delegates to it.
+
+Measured on PostgreSQL 17 with autovacuum off on the driving table, 12,000 rows
+in chunks of 1,000 with a 400 ms delay and a `VACUUM (VERBOSE)` five chunks in:
+
+| Entry point                                            | Coordinator `backend_xmin` over the run              | `VACUUM (VERBOSE)` after 5 chunks committed              |
+|--------------------------------------------------------|------------------------------------------------------|----------------------------------------------------------|
+| function form (before this change)                     | one value in all 176 samples                          | 0 removed, 5,000 dead but not yet removable (all 5 chunks) |
+| `run_migration_chunks` (procedure)                     | 13 distinct values in 186 samples, renewed every step | 4,492 removed, 0 dead but not yet removable              |
+
+The coordinator still holds a snapshot while a statement is running (a wait or a
+100 ms slice of the delay), so `backend_xmin` is not null in most samples; what
+changes is that each snapshot is new, taken after every earlier chunk committed,
+instead of one snapshot from the start of the call.
+
+Because the entry points `COMMIT`, they must be `CALL`ed at top level: not inside
+an explicit transaction block (`BEGIN ... COMMIT`), not from a function, and not
+through a client that wraps the call in a transaction. The first `COMMIT` then
+fails with `2D000` (`invalid_transaction_termination`) before any run exists; see
+[`procedures/README.md`](dml_utils/src/main/resources/db/changelog/changes/procedures/README.md).
+The design record is [`docs/adr/0004-committing-entry-points.md`](docs/adr/0004-committing-entry-points.md).
 
 ### How it works
 
@@ -203,7 +241,7 @@ CREATE TABLE app.orders
 CREATE UNIQUE INDEX orders_created_at_id_key
     ON app.orders (created_at, id);
 
-SELECT dml_utils.run_migration_chunks(
+CALL dml_utils.run_migration_chunks(
                i_sql_text =>
                    'UPDATE <driving_table> SET processed_at = now() WHERE <chunking_clause>',
                i_driving_table_schema_name => 'app',
@@ -244,7 +282,7 @@ CREATE TABLE app.events_2026_01 PARTITION OF app.events
 CREATE TABLE app.events_2026_02 PARTITION OF app.events
     FOR VALUES FROM ('2026-02-01') TO ('2026-03-01');
 
-SELECT dml_utils.run_migration_chunks(
+CALL dml_utils.run_migration_chunks(
                i_sql_text =>
                    'UPDATE <driving_table> SET payload = payload WHERE <chunking_clause>',
                i_driving_table_schema_name => 'app',
@@ -339,7 +377,7 @@ CREATE TABLE app.events
 Backfill `region` in chunks of 10,000 rows:
 
 ```sql
-SELECT dml_utils.run_migration_chunks(
+CALL dml_utils.run_migration_chunks(
                i_sql_text =>
                    'UPDATE <driving_table> SET region = ''unknown'' WHERE <chunking_clause>',
                i_driving_table_schema_name => 'app',
@@ -403,7 +441,7 @@ If the template refers to the driving table more than once, give it an alias so
 every reference resolves:
 
 ```sql
-SELECT dml_utils.run_migration_chunks(
+CALL dml_utils.run_migration_chunks(
                i_sql_text =>
                    'UPDATE <driving_table> SET payload = payload || ''{"migrated":true}'''
                        ' WHERE <chunking_clause>',
@@ -433,7 +471,7 @@ $$;
 ```
 
 ```sql
-SELECT dml_utils.run_function_over_table(
+CALL dml_utils.run_function_over_table(
                i_driving_table_schema_name => 'app',
                i_driving_table_name => 'dogs',
                i_function_schema_name => 'app',
@@ -456,6 +494,10 @@ function with `dml_utils.set_migration_run_function`. See
 - `pg_background` must be installed and the caller must hold
   `pgbackground_role` (the custom image's init script grants it to
   `dml_utils_caller`).
+- `run_migration_chunks` and `run_function_over_table` are procedures that
+  `COMMIT` between chunks, so `CALL` them at top level. Calling either inside an
+  explicit transaction block or from a function fails with `2D000`
+  (`invalid_transaction_termination`) before any run is created.
 - `run_migration_chunks` and `process_migration_chunk` are `SECURITY INVOKER`:
   the chunk SQL runs with the caller's privileges and needs whatever privileges
   that SQL needs on the driving table (typically `UPDATE`). The caller role is
