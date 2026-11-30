@@ -107,8 +107,8 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
     /**
      * A database that has applied 012 but not yet 013 and 014 holds the new checks
      * NOT VALID: they are already enforced for new rows (four columns pass, five
-     * are refused) and a run row recorded in that window validates when 013 and
-     * 014 run.
+     * are refused) and a four-column run row recorded in that window validates
+     * when 013 and 014 run.
      */
     @Test
     void validatesARowRecordedBetweenTheChangesets() throws Exception {
@@ -141,7 +141,7 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                             () -> insertRun(owner, 5, "window-five-" + primary, primary));
                     assertEquals("23514", five.getSQLState(),
                             "five columns are refused while the check is NOT VALID: " + five.getMessage());
-                    insertRun(owner, 3, "window-three-" + primary, primary);
+                    insertRun(owner, 4, "window-four-" + primary, primary);
                 }
 
                 applyChangelog(owner, new ClassLoaderResourceAccessor());
@@ -153,11 +153,11 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                 for (String check : List.of(ORDERED_CHECK, PRIMARY_CHECK)) {
                     assertEquals(1, count(owner, "SELECT count(*) FROM pg_catalog.pg_constraint"
                                     + " WHERE conname = '" + check + "' AND convalidated"),
-                            check + " validates with the three-column row in place");
+                            check + " validates with the four-column row in place");
                 }
                 assertEquals(2, count(owner, "SELECT count(*) FROM dml_utils_data.migration_run"
-                                + " WHERE label LIKE 'window-three-%'"),
-                        "the rows recorded in the window are kept");
+                                + " WHERE label LIKE 'window-four-%'"),
+                        "the four-column rows recorded in the window are kept");
             }
         } finally {
             dropDatabase(database);
