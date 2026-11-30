@@ -1,10 +1,5 @@
 package io.github.eyupmiduck.dmlutils;
 
-import io.github.eyupmiduck.changelogvalidator.testing.ChangelogTestSupport;
-import liquibase.Liquibase;
-import liquibase.database.Database;
-import liquibase.database.DatabaseFactory;
-import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
 import org.junit.jupiter.api.Test;
 
@@ -14,9 +9,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies the precondition on changeset {@code 008-add-bytea-key-kind}: a
@@ -45,7 +38,8 @@ class DdlUtilsPreconditionTest extends PostgresTestBase {
         try {
             prepare(database);
             try (Connection owner = openOwnerConnection(database)) {
-                Throwable failure = assertThrows(Exception.class, () -> applyChangelog(owner));
+                Throwable failure = assertThrows(Exception.class,
+                        () -> applyChangelog(owner, new ClassLoaderResourceAccessor()));
 
                 assertTrue(messages(failure).contains("008-add-bytea-key-kind"),
                         "the failure names the changeset that halted: " + messages(failure));
@@ -73,24 +67,9 @@ class DdlUtilsPreconditionTest extends PostgresTestBase {
      * installing ddl_utils.
      */
     private void prepare(String database) throws SQLException {
-        try (Connection admin = openAdminConnection(database);
-             Statement statement = admin.createStatement()) {
-            installProjectExtensions(admin);
-            statement.execute("GRANT CREATE ON DATABASE \"" + database + "\" TO " + OWNER_USER);
-            statement.execute("GRANT CREATE ON SCHEMA public TO " + OWNER_USER);
-            statement.execute("CREATE SCHEMA IF NOT EXISTS " + LIQUIBASE_SCHEMA
-                    + " AUTHORIZATION " + OWNER_USER);
+        try (Connection admin = openAdminConnection(database)) {
+            prepareScratchDatabaseForChangelog(admin, database, false);
         }
-    }
-
-    private static void applyChangelog(Connection owner) throws Exception {
-        Database database = DatabaseFactory.getInstance()
-                .findCorrectDatabaseImplementation(new JdbcConnection(owner));
-        database.setLiquibaseSchemaName(LIQUIBASE_SCHEMA);
-        database.setDatabaseChangeLogTableName(DATABASE_CHANGELOG_TABLE);
-        database.setDatabaseChangeLogLockTableName(DATABASE_CHANGELOG_LOCK_TABLE);
-        new Liquibase(ChangelogTestSupport.MASTER_RESOURCE, new ClassLoaderResourceAccessor(), database)
-                .update();
     }
 
     private static long count(Connection connection, String sql) throws SQLException {

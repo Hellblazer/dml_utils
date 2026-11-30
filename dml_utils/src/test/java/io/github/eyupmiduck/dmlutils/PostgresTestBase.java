@@ -11,6 +11,7 @@ import liquibase.database.Database;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import liquibase.resource.ResourceAccessor;
 import org.jooq.DSLContext;
 import org.jooq.JSON;
 import org.jooq.Table;
@@ -228,6 +229,52 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     static void installProjectExtensionsAndDdlUtils(Connection admin) throws SQLException {
         installProjectExtensions(admin);
         installDdlUtils(admin);
+    }
+
+    /**
+     * Applies the project master changelog to the given owner connection.
+     *
+     * @param owner    the owner connection
+     * @param accessor the resource accessor holding the changelog
+     * @throws Exception if Liquibase cannot apply the changelog
+     */
+    protected static void applyChangelog(Connection owner, ResourceAccessor accessor)
+            throws Exception {
+        Database database = DatabaseFactory.getInstance()
+                .findCorrectDatabaseImplementation(new JdbcConnection(owner));
+        database.setLiquibaseSchemaName(LIQUIBASE_SCHEMA);
+        database.setDatabaseChangeLogTableName(DATABASE_CHANGELOG_TABLE);
+        database.setDatabaseChangeLogLockTableName(DATABASE_CHANGELOG_LOCK_TABLE);
+        new Liquibase(ChangelogTestSupport.MASTER_RESOURCE, accessor, database).update();
+        // Liquibase leaves the connection in manual-commit mode; the seeding and
+        // the pg_background workers need what follows to be committed.
+        owner.setAutoCommit(true);
+    }
+
+    /**
+     * Prepares a scratch database for a changelog run the way the upgrade and
+     * precondition tests need it: the project extensions (and optionally the
+     * staged ddl_utils changelog), the owner's CREATE grants and the Liquibase
+     * tracking schema.
+     *
+     * @param admin           a superuser connection to the scratch database
+     * @param database        the scratch database name
+     * @param installDdlUtils whether to install ddl_utils as well
+     * @throws SQLException if a setup step fails
+     */
+    static void prepareScratchDatabaseForChangelog(Connection admin, String database,
+                                                   boolean installDdlUtils) throws SQLException {
+        if (installDdlUtils) {
+            installProjectExtensionsAndDdlUtils(admin);
+        } else {
+            installProjectExtensions(admin);
+        }
+        try (Statement statement = admin.createStatement()) {
+            statement.execute("GRANT CREATE ON DATABASE \"" + database + "\" TO " + OWNER_USER);
+            statement.execute("GRANT CREATE ON SCHEMA public TO " + OWNER_USER);
+            statement.execute("CREATE SCHEMA IF NOT EXISTS " + LIQUIBASE_SCHEMA
+                    + " AUTHORIZATION " + OWNER_USER);
+        }
     }
 
     /**

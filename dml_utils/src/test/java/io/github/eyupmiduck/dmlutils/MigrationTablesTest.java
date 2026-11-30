@@ -1151,6 +1151,7 @@ class MigrationTablesTest extends PostgresTestBase {
                     + " FROM pg_catalog.pg_constraint"
                     + " WHERE conname = ?"
                     + " AND conrelid = 'dml_utils_data.migration_run'::regclass", constraint);
+            assertNotNull(check, constraint + " should exist after the changelog");
 
             assertTrue(check.get("convalidated", Boolean.class), constraint + " is validated");
             String definition = check.get("definition", String.class);

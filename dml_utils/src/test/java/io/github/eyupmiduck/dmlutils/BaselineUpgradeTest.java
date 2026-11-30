@@ -1,15 +1,9 @@
 package io.github.eyupmiduck.dmlutils;
 
-import io.github.eyupmiduck.changelogvalidator.testing.ChangelogTestSupport;
 import io.github.eyupmiduck.changelogvalidator.testing.ProjectProfile;
 import io.github.eyupmiduck.changelogvalidator.testing.PublishedRelease;
 import io.github.eyupmiduck.changelogvalidator.testing.UpgradeContract;
-import liquibase.Liquibase;
-import liquibase.database.Database;
-import liquibase.database.DatabaseFactory;
-import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
-import liquibase.resource.ResourceAccessor;
 import org.junit.jupiter.api.Test;
 
 import java.net.URL;
@@ -123,6 +117,7 @@ class BaselineUpgradeTest extends UpgradeContract {
                             + " FROM pg_catalog.pg_constraint"
                             + " WHERE conname = '" + constraint + "'"
                             + " AND conrelid = 'dml_utils_data.migration_run'::regclass");
+            assertNotNull(check, "the upgraded " + constraint + " should exist");
             assertTrue(check.get("convalidated", Boolean.class),
                     "the upgraded " + constraint + " is validated");
             assertTrue(check.get("definition", String.class).contains("'bytea'::text"),
@@ -168,20 +163,14 @@ class BaselineUpgradeTest extends UpgradeContract {
         String database = "upgrade_resume_" + UUID.randomUUID().toString().replace('-', '_');
         createDatabase(database);
         try {
-            try (Connection admin = openAdminConnection(database);
-                 Statement statement = admin.createStatement()) {
-                PostgresTestBase.installProjectExtensionsAndDdlUtils(admin);
-                statement.execute("GRANT CREATE ON DATABASE \"" + database + "\" TO "
-                        + PostgresTestBase.OWNER_USER);
-                statement.execute("GRANT CREATE ON SCHEMA public TO " + PostgresTestBase.OWNER_USER);
-                statement.execute("CREATE SCHEMA IF NOT EXISTS " + PostgresTestBase.LIQUIBASE_SCHEMA
-                        + " AUTHORIZATION " + PostgresTestBase.OWNER_USER);
+            try (Connection admin = openAdminConnection(database)) {
+                PostgresTestBase.prepareScratchDatabaseForChangelog(admin, database, true);
             }
 
             try (Connection owner = openOwnerConnection(database)) {
                 try (URLClassLoader previous = new URLClassLoader(
                         new URL[]{previousJar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
-                    applyChangelog(owner, new ClassLoaderResourceAccessor(previous));
+                    PostgresTestBase.applyChangelog(owner, new ClassLoaderResourceAccessor(previous));
                 }
                 assertEquals(4, keyAttributes(owner), "the previous release has the four-array key");
                 seedPartitionedSource(owner);
@@ -204,7 +193,7 @@ class BaselineUpgradeTest extends UpgradeContract {
                 long runId = scalar(owner, "SELECT run_id FROM dml_utils_data.migration_run"
                         + " WHERE label = '" + label + "'");
 
-                applyChangelog(owner, new ClassLoaderResourceAccessor());
+                PostgresTestBase.applyChangelog(owner, new ClassLoaderResourceAccessor());
                 assertEquals(5, keyAttributes(owner), "the upgrade added the bytea attribute");
                 assertEquals(2, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run_leaf"
                         + " WHERE (terminal_boundary_id).bigint_values IS NOT NULL"
@@ -246,18 +235,6 @@ class BaselineUpgradeTest extends UpgradeContract {
 
     private static String quote(String text) {
         return "'" + text.replace("'", "''") + "'";
-    }
-
-    private static void applyChangelog(Connection owner, ResourceAccessor accessor) throws Exception {
-        Database database = DatabaseFactory.getInstance()
-                .findCorrectDatabaseImplementation(new JdbcConnection(owner));
-        database.setLiquibaseSchemaName(PostgresTestBase.LIQUIBASE_SCHEMA);
-        database.setDatabaseChangeLogTableName(PostgresTestBase.DATABASE_CHANGELOG_TABLE);
-        database.setDatabaseChangeLogLockTableName(PostgresTestBase.DATABASE_CHANGELOG_LOCK_TABLE);
-        new Liquibase(ChangelogTestSupport.MASTER_RESOURCE, accessor, database).update();
-        // Liquibase leaves the connection in manual-commit mode; the seeding and
-        // the pg_background workers need what follows to be committed.
-        owner.setAutoCommit(true);
     }
 
     private static void seedPartitionedSource(Connection owner) throws SQLException {

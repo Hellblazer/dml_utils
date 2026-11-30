@@ -122,6 +122,8 @@ class PrimaryKeyAttributesTest extends PostgresTestBase {
                 dsl.configuration(), FIXTURE_SCHEMA, "test_bytea_partitioned");
 
         assertEquals(3, rows.size());
+        assertAttribute(rows.get(0), 1, "tenant_id", "text");
+        assertAttribute(rows.get(1), 2, "collection", "text");
         assertAttribute(rows.get(2), 3, "chash", "bytea");
     }
 

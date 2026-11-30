@@ -77,7 +77,7 @@ BEGIN
                                   THEN 'uuid'
                               WHEN l_key.key_column_oid = 'pg_catalog.timestamptz'::pg_catalog.regtype
                                   THEN 'timestamptz'
-                              WHEN l_key.key_column_oid = 'bytea'::pg_catalog.regtype
+                              WHEN l_key.key_column_oid = 'pg_catalog.bytea'::pg_catalog.regtype
                                   THEN 'bytea'
                 END;
 

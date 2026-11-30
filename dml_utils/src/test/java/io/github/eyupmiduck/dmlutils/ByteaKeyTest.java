@@ -21,10 +21,7 @@ import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.Migration
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestByteaCompositePk.TEST_BYTEA_COMPOSITE_PK;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestByteaPartitioned.TEST_BYTEA_PARTITIONED;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestByteaPk.TEST_BYTEA_PK;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies bytea as a primary-key and ordered-key column: boundaries cut by row
@@ -179,7 +176,6 @@ class ByteaKeyTest extends PartitionTestBase {
      */
     @Test
     void rendersTheSameSqlUnderAnySessionStringSettings() throws SQLException {
-        seedSingle(EDGE_KEYS);
         seedComposite(EDGE_KEYS);
         long defaultRun = populate(TEST_BYTEA_COMPOSITE_PK, uniqueLabel("bytea-default"), 5);
         List<String> defaultSql = renderedChunkSql(defaultRun, TEST_BYTEA_COMPOSITE_PK,
@@ -402,33 +398,35 @@ class ByteaKeyTest extends PartitionTestBase {
     }
 
     private void seedSingle(List<byte[]> keys) {
+        var insert = dsl.insertInto(TEST_BYTEA_PK, TEST_BYTEA_PK.CHASH);
         for (byte[] key : keys) {
-            dsl.insertInto(TEST_BYTEA_PK, TEST_BYTEA_PK.CHASH).values(key).execute();
+            insert = insert.values(key);
         }
+        insert.execute();
     }
 
     private void seedComposite(List<byte[]> keys) {
+        var insert = dsl.insertInto(TEST_BYTEA_COMPOSITE_PK, TEST_BYTEA_COMPOSITE_PK.TENANT_ID,
+                TEST_BYTEA_COMPOSITE_PK.COLLECTION, TEST_BYTEA_COMPOSITE_PK.CHASH);
         for (String tenant : List.of("t0", "t1")) {
             for (String collection : List.of("a", "b")) {
                 for (byte[] key : keys) {
-                    dsl.insertInto(TEST_BYTEA_COMPOSITE_PK, TEST_BYTEA_COMPOSITE_PK.TENANT_ID,
-                                    TEST_BYTEA_COMPOSITE_PK.COLLECTION, TEST_BYTEA_COMPOSITE_PK.CHASH)
-                            .values(tenant, collection, key)
-                            .execute();
+                    insert = insert.values(tenant, collection, key);
                 }
             }
         }
+        insert.execute();
     }
 
     private void seedPartitioned(List<byte[]> keys) {
+        var insert = dsl.insertInto(TEST_BYTEA_PARTITIONED, TEST_BYTEA_PARTITIONED.TENANT_ID,
+                TEST_BYTEA_PARTITIONED.COLLECTION, TEST_BYTEA_PARTITIONED.CHASH);
         for (String collection : List.of("alpha", "beta")) {
             for (byte[] key : keys) {
-                dsl.insertInto(TEST_BYTEA_PARTITIONED, TEST_BYTEA_PARTITIONED.TENANT_ID,
-                                TEST_BYTEA_PARTITIONED.COLLECTION, TEST_BYTEA_PARTITIONED.CHASH)
-                        .values("t0", collection, key)
-                        .execute();
+                insert = insert.values("t0", collection, key);
             }
         }
+        insert.execute();
     }
 
     /**
