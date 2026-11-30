@@ -9,7 +9,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * Verifies {@code dml_utils_lib.boundary_key_descriptor_sql}: a one-to-three
+ * Verifies {@code dml_utils_lib.boundary_key_descriptor_sql}: a one-to-four
  * column boundary key is rendered as aliased {@code idN} select terms, matching
  * id and order lists, a fully descending order list and the
  * {@code migration_key} pack expression; malformed arrays and unsupported kinds

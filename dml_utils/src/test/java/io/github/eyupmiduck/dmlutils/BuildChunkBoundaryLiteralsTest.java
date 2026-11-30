@@ -181,6 +181,8 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
         assertEquals(3, result.getOFirstDifferencePosition());
         assertArrayEquals(new String[]{"'a'::text", "'b'::text", "pg_catalog.decode('00ff', 'hex')"},
                 result.getOStartLiterals());
+        assertArrayEquals(new String[]{"'a'::text", "'b'::text", "pg_catalog.decode('0100', 'hex')"},
+                result.getOEndLiterals());
     }
 
     /**

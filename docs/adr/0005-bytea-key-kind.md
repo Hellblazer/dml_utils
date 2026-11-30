@@ -1,4 +1,4 @@
-# ADR 0004: bytea as a key kind
+# ADR 0005: bytea as a key kind
 
 - **Status:** Accepted
 - **Date:** 2026-11-10
@@ -77,7 +77,8 @@ would keep the fifth attribute while the routines that build a key still
 construct the old, narrower row, and every new backend, pg_background workers
 included, would fail with `Input has too few columns`. Running 009 to 011 last
 keeps their failures out of that window, but a missing ddl_utils would still
-stop the migration there, after the type had changed. 008 therefore carries a precondition, `onFail="HALT"`, that requires the
+stop the migration there, after the type had changed. 008 therefore carries a precondition, `onFail="HALT"`, that
+requires the
 `ddl_utils` and `ddl_utils_lib` schemas, `USAGE` on both and `EXECUTE` for the
 migrating role on the three helpers and on the functions they call. A
 database that lacks them halts before anything changes and the migration can be

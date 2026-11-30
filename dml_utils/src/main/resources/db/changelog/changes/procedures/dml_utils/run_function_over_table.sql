@@ -1,4 +1,4 @@
-CREATE OR REPLACE FUNCTION dml_utils.run_function_over_table(
+CREATE OR REPLACE PROCEDURE dml_utils.run_function_over_table(
     i_driving_table_schema_name dml_utils_data.non_null_text,
     i_driving_table_name dml_utils_data.non_null_text,
     i_function_schema_name dml_utils_data.non_null_text,
@@ -33,7 +33,6 @@ CREATE OR REPLACE FUNCTION dml_utils.run_function_over_table(
     i_max_retries dml_utils_data.non_negative_integer DEFAULT 3,
     i_retry_backoff_ms dml_utils_data.non_negative_integer DEFAULT 1000
 )
-    RETURNS void
     LANGUAGE plpgsql
     SECURITY INVOKER
 AS
@@ -44,6 +43,13 @@ DECLARE
     l_label_parts             json[];
     l_label                   text;
 BEGIN
+    -- A procedure that COMMITs cannot run in a transaction block or be called from
+    -- a function; PostgreSQL then fails this statement with 2D000
+    -- (invalid_transaction_termination). Take that failure here, before any label
+    -- or run exists, so a misplaced CALL changes nothing. At top level this COMMIT
+    -- ends an empty transaction and is harmless.
+    COMMIT;
+
     -- Fail before any validation work when the caller's snapshot cannot observe
     -- the workers' autonomous commits.
     PERFORM dml_utils_lib.assert_read_committed();
@@ -73,7 +79,7 @@ BEGIN
     --
     -- The strategy is rendered from its text form (the bare enum label) rather
     -- than the enum value, so the label cannot pick up a session-dependent type
-    -- rendering. search_path is deliberately not pinned here: this function
+    -- rendering. search_path is deliberately not pinned here: this procedure
     -- forwards the caller's session into run_migration_chunks, which calls
     -- pg_background, and pg_background's own routines reference its
     -- pg_background_handle type unqualified.
@@ -120,7 +126,10 @@ BEGIN
     -- Delegate to the base engine: it owns resume, chunk scheduling, error
     -- recording and run completion. The generated template is a valid
     -- <driving_table>/<chunking_clause> template, so no special path is needed.
-    PERFORM dml_utils.run_migration_chunks(
+    -- run_migration_chunks is a committing procedure, so this call runs in its
+    -- own transaction and that procedure renews the transaction boundary after
+    -- every chunk.
+    CALL dml_utils.run_migration_chunks(
             i_sql_text => l_function_chunk_template,
             i_driving_table_schema_name => i_driving_table_schema_name,
             i_driving_table_name => i_driving_table_name,
@@ -137,7 +146,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION dml_utils.run_function_over_table IS
+COMMENT ON PROCEDURE dml_utils.run_function_over_table IS
     'Runs a user-supplied void function once per row of the driving table, chunk '
         'by chunk, resuming by label (derived from the table, function, filter, '
         'chunk key and partition flag when i_label is NULL; the filter is hashed so '
@@ -156,4 +165,6 @@ COMMENT ON FUNCTION dml_utils.run_function_over_table IS
         'values. A derived label includes the table, function and filter, so they '
         'select the run; with an explicit i_label, a resumed run reuses its stored '
         'SQL text and a different function or filter is ignored (use '
-        'set_migration_run_function to change it).';
+        'set_migration_run_function to change it). It delegates to '
+        'dml_utils.run_migration_chunks, so it COMMITs after every chunk and must '
+        'be CALLed at top level (2D000 otherwise), like that procedure.';

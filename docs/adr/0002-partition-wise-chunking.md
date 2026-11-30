@@ -266,7 +266,7 @@ CREATE TABLE app.events_2026_01 PARTITION OF app.events
 CREATE TABLE app.events_2026_02 PARTITION OF app.events
     FOR VALUES FROM ('2026-02-01') TO ('2026-03-01');
 
-SELECT dml_utils.run_migration_chunks(
+CALL dml_utils.run_migration_chunks(
     i_sql_text                  => 'UPDATE <driving_table> SET payload = ... WHERE <chunking_clause>',
     i_driving_table_schema_name => 'app',
     i_driving_table_name        => 'events',

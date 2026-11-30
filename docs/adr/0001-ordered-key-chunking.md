@@ -233,7 +233,7 @@ corrected.
 CREATE UNIQUE INDEX orders_created_at_id_key
     ON public.orders (created_at, id);
 
-SELECT dml_utils.run_migration_chunks(
+CALL dml_utils.run_migration_chunks(
     i_sql_text => 'UPDATE <driving_table> SET processed_at = now() WHERE <chunking_clause>',
     i_driving_table_schema_name => 'public',
     i_driving_table_name => 'orders',

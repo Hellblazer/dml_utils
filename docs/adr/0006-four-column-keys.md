@@ -6,7 +6,7 @@
 ## Context
 
 A primary key or ordered key of one to three columns was supported (ADR 0001).
-This builds on ADR 0004, which added the bytea kind: the key that motivated it
+This builds on ADR 0005, which added the bytea kind: the key that motivated it
 has a bytea column and four columns.
 The nexus chunk table is keyed by four: `(tenant_id text, collection text,
 chash bytea, embedding_model text)`. It is list-partitioned by `embedding_model`,
@@ -41,14 +41,14 @@ A fifth column is rejected with `22023`, as a fourth was before.
 `dml_utils_data.migration_key` holds one array per key kind, each as long as the
 key, so a four-column key fits the five arrays it has. No attribute is added and
 no stored boundary or leaf terminal is touched. The bytea array stays the last
-attribute, as ADR 0004 placed it. The bytea column may be in any position of the
+attribute, as ADR 0005 placed it. The bytea column may be in any position of the
 key: the nexus key has it third in the primary key and last in the ordered key
 over `(embedding_model, tenant_id, collection, chash)`.
 
 ### 3. New changesets for the table checks
 
 The routines and `migration_key_is_canonical` are edited in place under
-`runOnChange`, as in ADR 0004. The shape checks are constraints on an installed
+`runOnChange`, as in ADR 0005. The shape checks are constraints on an installed
 table, so they are replaced in new changesets and the shipped ones stay as they
 are:
 
@@ -72,7 +72,7 @@ rollback file says so.
 - A primary key or ordered key of one to four columns may be chunked, on a plain
   table and, partition-wise, on a partitioned parent of any depth.
 - An installed database upgrades by running the changelog: the routines are
-  replaced and 012 to 014 run. No run may be active, as for ADR 0004.
+  replaced and 012 to 014 run. No run may be active, as for ADR 0005.
 - The fixture that proved the rejection of a fourth column is now five columns.
   The benchmark scripts still build keys of one to three columns; they are not
   part of the library.

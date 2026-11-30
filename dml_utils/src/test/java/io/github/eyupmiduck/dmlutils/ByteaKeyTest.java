@@ -21,10 +21,7 @@ import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.Migration
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestByteaCompositePk.TEST_BYTEA_COMPOSITE_PK;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestByteaPartitioned.TEST_BYTEA_PARTITIONED;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestByteaPk.TEST_BYTEA_PK;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies bytea as a primary-key and ordered-key column: boundaries cut by row
@@ -60,6 +57,8 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
             bytes(0x01), bytes(0x01, 0x00), bytes(0x27), bytes(0x5c), bytes(0x5c, 0x78),
             bytes(0x7f), bytes(0x80), bytes(0x80, 0x00), bytes(0xfe), bytes(0xff),
             bytes(0xff, 0x00), bytes(0xff, 0xff), bytes(0xff, 0xff, 0xff));
+    private static final String COMPOSITE_ROW =
+            "t.tenant_id || '/' || t.collection || '/' || pg_catalog.encode(t.chash, 'hex')";
 
     private static byte[] bytes(int... values) {
         byte[] result = new byte[values.length];
@@ -67,6 +66,40 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
             result[i] = (byte) values[i];
         }
         return result;
+    }
+
+    private static List<String> hexes(List<byte[]> keys) {
+        List<String> result = new ArrayList<>();
+        for (byte[] key : keys) {
+            result.add(hex(key));
+        }
+        return sorted(result);
+    }
+
+    private static List<String> compositeRows(List<byte[]> keys) {
+        List<String> result = new ArrayList<>();
+        for (String tenant : List.of("t0", "t1")) {
+            for (String collection : List.of("a", "b")) {
+                for (byte[] key : keys) {
+                    result.add(tenant + "/" + collection + "/" + hex(key));
+                }
+            }
+        }
+        return sorted(result);
+    }
+
+    private static String hex(byte[] key) {
+        StringBuilder text = new StringBuilder();
+        for (byte value : key) {
+            text.append(String.format("%02x", value & 0xff));
+        }
+        return text.toString();
+    }
+
+    private static List<String> sorted(List<String> values) {
+        List<String> copy = new ArrayList<>(values);
+        Collections.sort(copy);
+        return copy;
     }
 
     /**
@@ -179,7 +212,6 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
      */
     @Test
     void rendersTheSameSqlUnderAnySessionStringSettings() throws SQLException {
-        seedSingle(EDGE_KEYS);
         seedComposite(EDGE_KEYS);
         long defaultRun = populate(TEST_BYTEA_COMPOSITE_PK, uniqueLabel("bytea-default"), 5);
         List<String> defaultSql = renderedChunkSql(defaultRun, TEST_BYTEA_COMPOSITE_PK,
@@ -386,9 +418,6 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
                 "one manifest leaf per partition");
     }
 
-    private static final String COMPOSITE_ROW =
-            "t.tenant_id || '/' || t.collection || '/' || pg_catalog.encode(t.chash, 'hex')";
-
     private void runPrimaryKey(String label, String template, Table<?> table, int chunkSize,
                                int threads) {
         Routines.runMigrationChunks(dsl.configuration(), template, schema(table), name(table), label,
@@ -402,33 +431,35 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
     }
 
     private void seedSingle(List<byte[]> keys) {
+        var insert = dsl.insertInto(TEST_BYTEA_PK, TEST_BYTEA_PK.CHASH);
         for (byte[] key : keys) {
-            dsl.insertInto(TEST_BYTEA_PK, TEST_BYTEA_PK.CHASH).values(key).execute();
+            insert = insert.values(key);
         }
+        insert.execute();
     }
 
     private void seedComposite(List<byte[]> keys) {
+        var insert = dsl.insertInto(TEST_BYTEA_COMPOSITE_PK, TEST_BYTEA_COMPOSITE_PK.TENANT_ID,
+                TEST_BYTEA_COMPOSITE_PK.COLLECTION, TEST_BYTEA_COMPOSITE_PK.CHASH);
         for (String tenant : List.of("t0", "t1")) {
             for (String collection : List.of("a", "b")) {
                 for (byte[] key : keys) {
-                    dsl.insertInto(TEST_BYTEA_COMPOSITE_PK, TEST_BYTEA_COMPOSITE_PK.TENANT_ID,
-                                    TEST_BYTEA_COMPOSITE_PK.COLLECTION, TEST_BYTEA_COMPOSITE_PK.CHASH)
-                            .values(tenant, collection, key)
-                            .execute();
+                    insert = insert.values(tenant, collection, key);
                 }
             }
         }
+        insert.execute();
     }
 
     private void seedPartitioned(List<byte[]> keys) {
+        var insert = dsl.insertInto(TEST_BYTEA_PARTITIONED, TEST_BYTEA_PARTITIONED.TENANT_ID,
+                TEST_BYTEA_PARTITIONED.COLLECTION, TEST_BYTEA_PARTITIONED.CHASH);
         for (String collection : List.of("alpha", "beta")) {
             for (byte[] key : keys) {
-                dsl.insertInto(TEST_BYTEA_PARTITIONED, TEST_BYTEA_PARTITIONED.TENANT_ID,
-                                TEST_BYTEA_PARTITIONED.COLLECTION, TEST_BYTEA_PARTITIONED.CHASH)
-                        .values("t0", collection, key)
-                        .execute();
+                insert = insert.values("t0", collection, key);
             }
         }
+        insert.execute();
     }
 
     /**
@@ -447,37 +478,4 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
                 context + ": every row processed exactly once (a repeat would hold xx)");
     }
 
-    private static List<String> hexes(List<byte[]> keys) {
-        List<String> result = new ArrayList<>();
-        for (byte[] key : keys) {
-            result.add(hex(key));
-        }
-        return sorted(result);
-    }
-
-    private static List<String> compositeRows(List<byte[]> keys) {
-        List<String> result = new ArrayList<>();
-        for (String tenant : List.of("t0", "t1")) {
-            for (String collection : List.of("a", "b")) {
-                for (byte[] key : keys) {
-                    result.add(tenant + "/" + collection + "/" + hex(key));
-                }
-            }
-        }
-        return sorted(result);
-    }
-
-    private static String hex(byte[] key) {
-        StringBuilder text = new StringBuilder();
-        for (byte value : key) {
-            text.append(String.format("%02x", value & 0xff));
-        }
-        return text.toString();
-    }
-
-    private static List<String> sorted(List<String> values) {
-        List<String> copy = new ArrayList<>(values);
-        Collections.sort(copy);
-        return copy;
-    }
 }

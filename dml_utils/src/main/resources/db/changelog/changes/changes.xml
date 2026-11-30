@@ -186,27 +186,30 @@
         <preConditions onFail="HALT" onError="HALT">
             <sqlCheck expectedResult="1">
                 SELECT CASE
-                    WHEN pg_catalog.to_regnamespace('ddl_utils') IS NULL THEN 0
-                    WHEN pg_catalog.to_regnamespace('ddl_utils_lib') IS NULL THEN 0
-                    WHEN NOT pg_catalog.has_schema_privilege(pg_catalog.current_user(), 'ddl_utils', 'USAGE') THEN 0
-                    WHEN NOT pg_catalog.has_schema_privilege(pg_catalog.current_user(), 'ddl_utils_lib', 'USAGE') THEN 0
-                    WHEN (SELECT pg_catalog.count(DISTINCT n.nspname || '.' || p.proname)
-                          FROM pg_catalog.pg_proc AS p
-                                   JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
-                          WHERE (n.nspname, p.proname) IN (
-                                ('ddl_utils', 'drop_constraint'),
-                                ('ddl_utils', 'add_check_constraint'),
-                                ('ddl_utils', 'ensure_check_constraint'),
-                                ('ddl_utils', 'get_lock_settings'),
-                                ('ddl_utils_lib', 'alter_table'),
-                                ('ddl_utils_lib', 'add_check_constraint'),
-                                ('ddl_utils_lib', 'drop_constraint'),
-                                ('ddl_utils_lib', 'validate_constraint'),
-                                ('ddl_utils_lib', 'assert_no_top_level_comma'))
-                            AND pg_catalog.has_function_privilege(pg_catalog.current_user(), p.oid, 'EXECUTE')) = 9
-                        THEN 1
-                    ELSE 0
-                END
+                           WHEN pg_catalog.to_regnamespace('ddl_utils') IS NULL THEN 0
+                           WHEN pg_catalog.to_regnamespace('ddl_utils_lib') IS NULL THEN 0
+                           WHEN NOT pg_catalog.has_schema_privilege(pg_catalog.current_user(), 'ddl_utils', 'USAGE')
+                               THEN 0
+                           WHEN NOT pg_catalog.has_schema_privilege(pg_catalog.current_user(), 'ddl_utils_lib', 'USAGE')
+                               THEN 0
+                           WHEN (SELECT pg_catalog.count(DISTINCT n.nspname || '.' || p.proname)
+                                 FROM pg_catalog.pg_proc AS p
+                                          JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+                                 WHERE (n.nspname, p.proname) IN (
+                                                                  ('ddl_utils', 'drop_constraint'),
+                                                                  ('ddl_utils', 'add_check_constraint'),
+                                                                  ('ddl_utils', 'ensure_check_constraint'),
+                                                                  ('ddl_utils', 'get_lock_settings'),
+                                                                  ('ddl_utils_lib', 'alter_table'),
+                                                                  ('ddl_utils_lib', 'add_check_constraint'),
+                                                                  ('ddl_utils_lib', 'drop_constraint'),
+                                                                  ('ddl_utils_lib', 'validate_constraint'),
+                                                                  ('ddl_utils_lib', 'assert_no_top_level_comma'))
+                                   AND pg_catalog.has_function_privilege(pg_catalog.current_user(), p.oid, 'EXECUTE')) =
+                                9
+                               THEN 1
+                           ELSE 0
+                           END
             </sqlCheck>
         </preConditions>
         <sqlFile path="sql_changes/008-add-bytea-key-kind.sql" relativeToChangelogFile="true"/>
@@ -245,8 +248,25 @@
          after the tables so routines may reference them. -->
     <include file="functions.xml" relativeToChangelogFile="true"/>
 
+    <!-- run_migration_chunks and run_function_over_table are procedures now, so
+         they can COMMIT between chunks. PostgreSQL cannot change a routine's
+         kind in place, so an upgraded database still holds the old functions
+         until this changeset drops them. A fresh database has none. -->
+    <changeSet id="008-drop-function-entry-points" author="lee.horner" dbms="postgresql">
+        <sqlFile path="sql_changes/008-drop-function-entry-points.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/008-drop-function-entry-points-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <!-- Procedures that need transaction control. They run after the functions
+         and the drop above, and before the triggers. -->
+    <include file="procedures.xml" relativeToChangelogFile="true"/>
+
     <!-- The tables' triggers, one per file. They call the routines defined
-         above, so they run after the functions include. -->
+         above, so they run after the function and procedure includes. -->
     <include file="triggers.xml" relativeToChangelogFile="true"/>
 
     <!-- Lets a run record bytea as a primary-key or ordered-key kind. It

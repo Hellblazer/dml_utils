@@ -1,10 +1,13 @@
 # Stored functions
 
-One function per `.sql` file, grouped by the schema that owns it:
+One function per `.sql` file, grouped by the schema that owns it. Routines that
+must `COMMIT` are procedures and live under [`../procedures/`](../procedures/README.md)
+instead; in particular, the two committing entry points
+`dml_utils.run_migration_chunks` and `dml_utils.run_function_over_table` are
+documented there.
 
-- `dml_utils/` — the caller-facing API (`run_migration_chunks`,
-  `run_function_over_table`, the run controls, the explain helpers and the
-  inspection/cleanup helpers).
+- `dml_utils/` — the caller-facing API (the run controls, the explain helpers
+  and the inspection/cleanup helpers).
 - `dml_utils_lib/` — the engine: the generic catalog and template helpers, and
   the internal routines that populate boundaries, run one chunk and record
   errors.
@@ -238,116 +241,8 @@ The routines intentionally read different subsets of the lifecycle:
 | `complete_migration_run`                                                | not completed or cancelled, boundaries calculated, all chunks completed                                            |
 | `archive_migration_run`                                                 | `archived_at IS NULL`; cancels an unfinished run first                                                             |
 | `delete_archived_migration_runs`                                        | `archived_at IS NOT NULL`                                                                                          |
-| `run_migration_chunks`                                                  | completed -> return; cancelled -> `55000`; paused -> drain and return; otherwise process                           |
 
 ## `dml_utils`
-
-### `dml_utils.run_migration_chunks(...)`
-
-`dml_utils.run_migration_chunks(i_sql_text, i_driving_table_schema_name, i_driving_table_name, i_label, i_chunk_size [, i_threads, i_driving_table_alias, i_chunk_by, i_poll_timeout_ms, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms])`
-
-```sql
-i_sql_text                  dml_utils_data.non_null_text
-i_driving_table_schema_name dml_utils_data.non_null_text
-i_driving_table_name        dml_utils_data.non_null_text
-i_label                     dml_utils_data.non_null_text
-i_chunk_size                dml_utils_data.positive_integer DEFAULT 1000
-i_threads                   dml_utils_data.positive_integer DEFAULT 1
-i_driving_table_alias       dml_utils_data.non_null_text DEFAULT 't'
-i_chunk_by                  dml_utils_data.chunking_strategy DEFAULT 'primary_key'
-i_poll_timeout_ms           dml_utils_data.positive_integer DEFAULT 1
-i_sleep_ms                  dml_utils_data.non_negative_integer DEFAULT 0
-i_boundary_key_index        name DEFAULT NULL
-i_partition_wise            dml_utils_data.non_null_boolean DEFAULT FALSE
-i_max_retries               dml_utils_data.non_negative_integer DEFAULT 3
-i_retry_backoff_ms          dml_utils_data.non_negative_integer DEFAULT 1000
-RETURNS void
-```
-
-`VOLATILE`, `SECURITY INVOKER`. Processes every chunk of the driving table, up to
-`i_threads` `pg_background` workers at a time (default 1). `i_chunk_by` selects
-the strategy: `primary_key` (the default) chunks fixed rows in primary-key order;
-`ordered_key` chunks fixed rows in the order of `i_boundary_key_index`, a unique
-btree index on the driving table; `blocks` chunks physical heap block ranges and
-requires a quiescent, read-only plain table (see "Chunking strategies" above).
-`i_boundary_key_index` is required for `ordered_key` and rejected for a new run of
-the other strategies (`22023`); when resuming an existing run the stored strategy
-and index win, and a differing index is ignored with a notice. With
-`i_partition_wise` the driving table is a declarative partitioned parent: the run
-and its deterministic leaf manifest are created first, each leaf's boundary
-starts are calculated in a separate committed worker transaction, the single
-terminal boundary is written at finalization, and every chunk is rendered and
-executed against its boundary's leaf. A chunk whose next boundary belongs to a
-different leaf ends at that leaf's calculation-time high-water snapshot, so
-deletes after calculation cannot regress the bound. A run whose
-`boundaries_calculated_at` is still NULL resumes calculation at its first
-pending/failed leaf instead of processing; the live leaf set/identity/bounds (and
-per-leaf block filepaths) are compared with the manifest before calculation and
-processing and any change raises `55000`. Calculation is serialized by a
-run-keyed advisory lock, so a concurrent resume fails closed rather than
-duplicating boundaries. Each
-worker runs one chunk in its own transaction; the coordinator only schedules
-and holds no locks on the driving table. On a failed chunk the coordinator
-records it after any configured transient retries are exhausted, stops launching
-new chunks, lets the workers already in flight
-commit their current chunk, and then re-raises the error, leaving the run
-incomplete so it can be resumed. `i_threads` must not exceed
-`max_worker_processes` (`22023` otherwise), and parallel execution is not
-always faster: the chunks never overlap, but they still contend for the same
-table's locks and pages. `i_sleep_ms` adds a delay after each successfully
-completed chunk (except the final one), which throttles WAL generation and
-therefore helps when replication lag is the constraint. A NULL or negative
-value is rejected by the `non_negative_integer` domain with a domain
-violation (`23514`); there is no arbitrary upper bound, so an operator can intentionally choose a very long
-delay (cancellation remains responsive). It is stored on the run
-like `i_threads`; a resumed run uses the stored value, and
-`set_migration_run_sleep_ms` adjusts it between calls. With several threads, up
-to that many chunks can still be in flight, so use a small thread count and/or
-smaller chunks for strict pacing. `i_sql_text` is a template with
-`<driving_table>` and `<chunking_clause>` (see `render_chunk_sql`). Reuses the
-current run for the label, or creates it by running
-`dml_utils_lib.populate_migration_boundaries` in a worker so its boundaries
-commit before the chunks run (run resolution is delegated to
-`dml_utils_lib.resolve_migration_run`). A resumed run uses the recorded SQL
-text, chunk size, strategy, key, threads, sleep and driving table; a differing
-input is ignored with a notice, so the boundaries and the rendered chunk SQL
-always refer to the same table. Use `set_migration_run_sql_text`,
-`set_migration_run_threads` or `set_migration_run_sleep_ms` to change the
-recorded SQL text, thread count or per-chunk delay of an unfinished run. Each chunk
-worker claims its boundary and commits autonomously, so a re-run resumes at the
-first unclaimed boundary. The run records three actual-server-time (`clock_timestamp()`) milestones: `started_at` when
-the run begins (the boundary
-calculation starts) and `boundaries_calculated_at` when the range calculation
-finishes, both written by `populate_migration_boundaries` in its worker's
-transaction so they commit with the run and persist across a failed processing
-attempt; and `completed_at` when the chunks finish, written in the caller's
-transaction so a failed attempt rolls it back. Raises `unique_violation` (`23505`)
-when another active run already exists for the label, and re-raises a chunk
-worker's failure
-with its original SQLSTATE. `RAISE NOTICE` and returns when the run is already
-complete. A run that is already cancelled when the call starts raises
-`object_not_in_prerequisite_state` (`55000`): cancellation is terminal, so
-archive it and create a new run instead of treating the call as a successful
-no-op. A run cancelled with `cancel_migration_run` while this call is running
-stops launching, cancels the in-flight workers, marks the run and its remaining
-boundaries cancelled and returns. Requires `READ COMMITTED` (`assert_read_committed`
-raises `0A000` otherwise), because the coordinator observes workers' autonomous
-commits and polls the run row; do not hold locks on the driving table across the
-call. `i_poll_timeout_ms` is how long the coordinator waits for a
-worker before re-checking (`pg_background_wait_any`): the default `1` keeps
-per-chunk detection latency low, and a larger value polls less often, cutting
-coordinator CPU for chunks that run in non-trivial time. It must be positive:
-`0` is rejected because `pg_background_wait_any` treats a non-positive timeout
-as wait-forever. A chunk that fails with `40001`, `40P01` or `55P03` is retried
-up to `i_max_retries` times after the first attempt, waiting
-`i_retry_backoff_ms` between attempts; any other SQLSTATE is recorded
-immediately. A successful retry leaves no error row. When `pause_migration_run`
-is observed, the coordinator stops launching new chunks, waits for the in-flight
-workers to commit their current chunk, leaves the run unfinished and resumable,
-and returns with a notice; calling again while paused is a no-op. Cancellation
-wins over pause. Each completed boundary records the statement's `ROW_COUNT` in
-`migration_boundary.rows_affected` and advances `migration_run.total_rows_affected`
-in the same transaction.
 
 ### `dml_utils.explain_migration_chunks(...)`
 
@@ -476,66 +371,6 @@ it is not), and raises
 this to adjust the SQL of an existing run (for example to fix a bad execution
 plan) instead of passing a changed template to a resumed `run_migration_chunks`
 call, which would ignore it.
-
-### `dml_utils.run_function_over_table(...)`
-
-`dml_utils.run_function_over_table(i_driving_table_schema_name, i_driving_table_name, i_function_schema_name, i_function_name [, i_chunk_size, i_threads, i_label, i_filter, i_chunk_by, i_poll_timeout_ms, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms])`
-
-```sql
-i_driving_table_schema_name dml_utils_data.non_null_text
-i_driving_table_name        dml_utils_data.non_null_text
-i_function_schema_name      dml_utils_data.non_null_text
-i_function_name             dml_utils_data.non_null_text
-i_chunk_size                dml_utils_data.positive_integer DEFAULT 1000
-i_threads                   dml_utils_data.positive_integer DEFAULT 1
-i_label                     text DEFAULT NULL
-i_filter                    text DEFAULT NULL
-i_chunk_by                  dml_utils_data.chunking_strategy DEFAULT 'primary_key'
-i_poll_timeout_ms           dml_utils_data.positive_integer DEFAULT 1
-i_sleep_ms                  dml_utils_data.non_negative_integer DEFAULT 0
-i_boundary_key_index        name DEFAULT NULL
-i_partition_wise            dml_utils_data.non_null_boolean DEFAULT FALSE
-i_max_retries               dml_utils_data.non_negative_integer DEFAULT 3
-i_retry_backoff_ms          dml_utils_data.non_negative_integer DEFAULT 1000
-RETURNS void
-```
-
-`VOLATILE`, `SECURITY INVOKER`. A wrapper for `run_migration_chunks` that calls
-a user-supplied function once per row of the driving table, chunk by chunk.
-Instead of a hand-written template, the caller supplies a function whose
-arguments are the driving table's primary-key columns, in key order, and which
-returns `void`. The wrapper builds the per-row template
-(`SELECT <fn>(t.<pk1>, ...) FROM <driving_table> WHERE <chunking_clause>`) and
-delegates to `run_migration_chunks`, so it resumes by label exactly like a base
-run and requires `READ COMMITTED` for the same reason. The function's argument types must equal the primary-key column
-types in key
-order and it must return `void`; a missing function, a non-`void` return, or
-mismatched argument types raise `invalid_parameter_value` (`22023`) before any
-run is created. When `i_label` is NULL a deterministic label is derived from the
-driving table, function, filter, chunking strategy, ordered-key index and
-partition flag, so re-running the same call resumes the same run and calls that
-differ only in those derive different runs. The strategy is rendered as its bare
-text label (not the enum value), so the derived label is identical from any
-session; `search_path` is not pinned here because the routine forwards the
-caller's session to `run_migration_chunks`, whose `pg_background` calls rely on
-their own unqualified type names. A non-NULL `i_filter` is ANDed onto every chunk's range predicate (referencing the
-driving table through the fixed
-alias `t`), so only the rows it
-matches are passed to the function; a filter that contains `<driving_table>` or
-`<chunking_clause>` is rejected when the template is validated. `i_chunk_by`
-selects the strategy; `blocks` requires a quiescent, read-only driving table and
-is unsafe when the function updates the driving table in place. Because a resumed
-run uses the recorded SQL text and strategy, use `set_migration_run_function` to
-point an unfinished run at a different function or filter. `i_poll_timeout_ms` and
-`i_sleep_ms` are passed through to `run_migration_chunks` (see there for their
-meaning); `i_sleep_ms` seeds a new run and a resumed run uses the stored value.
-A differing `i_chunk_by`, `i_boundary_key_index` or `i_partition_wise` is ignored
-on resume with a notice (the stored values win).
-`i_boundary_key_index` and `i_partition_wise` are forwarded to the base engine,
-so an ordered-key or partition-wise function run works like a template run; the
-function still receives the primary-key columns in key order. `i_max_retries` and
-`i_retry_backoff_ms` seed a new run's transient-retry policy; a resumed run uses
-the stored values.
 
 ### `dml_utils.explain_function_over_table(...)`
 

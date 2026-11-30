@@ -61,7 +61,7 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
         try {
             prepare(database);
             try (Connection owner = openOwnerConnection(database)) {
-                applyChangelog(owner);
+                applyChangelog(owner, new ClassLoaderResourceAccessor());
                 long changesetsBefore = count(owner, "SELECT count(*) FROM " + tracking());
                 restoreThreeColumnState(owner);
 
@@ -76,7 +76,7 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                             "check_violation: " + refused.getMessage());
                 }
 
-                applyChangelog(owner);
+                applyChangelog(owner, new ClassLoaderResourceAccessor());
 
                 assertEquals(3, count(owner, "SELECT count(*) FROM " + tracking() + " WHERE id IN "
                                 + changesetIds()),
@@ -117,7 +117,7 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
         try {
             prepare(database);
             try (Connection owner = openOwnerConnection(database)) {
-                applyChangelog(owner);
+                applyChangelog(owner, new ClassLoaderResourceAccessor());
                 restoreThreeColumnState(owner);
 
                 applyNextChangesets(owner, 1);
@@ -144,7 +144,7 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                     insertRun(owner, 3, "window-three-" + primary, primary);
                 }
 
-                applyChangelog(owner);
+                applyChangelog(owner, new ClassLoaderResourceAccessor());
 
                 assertEquals(2, count(owner, "SELECT count(*) FROM " + tracking()
                                 + " WHERE id IN ('013-validate-four-column-ordered-key-check',"
@@ -231,33 +231,11 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
      * the staged ddl_utils changelog and a Liquibase schema the owner can use.
      */
     private void prepare(String database) throws SQLException {
-        // The ddl_utils install closes the connection it is given, so the grants
-        // use a second one.
         try (Connection admin = openAdminConnection(database)) {
-            installProjectExtensionsAndDdlUtils(admin);
-        }
-        try (Connection admin = openAdminConnection(database);
-             Statement statement = admin.createStatement()) {
-            statement.execute("GRANT CREATE ON DATABASE \"" + database + "\" TO " + OWNER_USER);
-            statement.execute("GRANT CREATE ON SCHEMA public TO " + OWNER_USER);
+            prepareScratchDatabaseForChangelog(admin, database, true);
         }
     }
 
-    private static void applyChangelog(Connection owner) throws Exception {
-        Database database = DatabaseFactory.getInstance()
-                .findCorrectDatabaseImplementation(new JdbcConnection(owner));
-        database.setLiquibaseSchemaName(LIQUIBASE_SCHEMA);
-        database.setDatabaseChangeLogTableName(DATABASE_CHANGELOG_TABLE);
-        database.setDatabaseChangeLogLockTableName(DATABASE_CHANGELOG_LOCK_TABLE);
-        new Liquibase(ChangelogTestSupport.MASTER_RESOURCE, new ClassLoaderResourceAccessor(), database)
-                .update();
-        // Liquibase leaves the connection in manual-commit mode.
-        owner.setAutoCommit(true);
-    }
-
-    /**
-     * Applies only the next {@code count} changesets that have not run yet.
-     */
     private static void applyNextChangesets(Connection owner, int count) throws Exception {
         Database database = DatabaseFactory.getInstance()
                 .findCorrectDatabaseImplementation(new JdbcConnection(owner));

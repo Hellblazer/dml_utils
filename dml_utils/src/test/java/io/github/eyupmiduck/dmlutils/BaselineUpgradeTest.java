@@ -1,15 +1,9 @@
 package io.github.eyupmiduck.dmlutils;
 
-import io.github.eyupmiduck.changelogvalidator.testing.ChangelogTestSupport;
 import io.github.eyupmiduck.changelogvalidator.testing.ProjectProfile;
 import io.github.eyupmiduck.changelogvalidator.testing.PublishedRelease;
 import io.github.eyupmiduck.changelogvalidator.testing.UpgradeContract;
-import liquibase.Liquibase;
-import liquibase.database.Database;
-import liquibase.database.DatabaseFactory;
-import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
-import liquibase.resource.ResourceAccessor;
 import org.junit.jupiter.api.Test;
 
 import java.net.URL;
@@ -22,9 +16,7 @@ import java.sql.Statement;
 import java.util.List;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Exercises the incremental upgrade from the most recent published release of
@@ -62,6 +54,79 @@ class BaselineUpgradeTest extends UpgradeContract {
                             + "-Dupgrade.current.version=<revision>");
         }
         return version;
+    }
+
+    private static String runSql(String label, String template) {
+        return "CALL dml_utils.run_migration_chunks(" + quote(template) + ", 'public', 'upg_src', "
+                + quote(label) + ", 2, 1, 't', 'primary_key', 1, 0, NULL, true)";
+    }
+
+    /**
+     * A pre-1.24 release's function form, used only when the previous release
+     * still defines {@code run_migration_chunks} as a function.
+     *
+     * @param label    the run label
+     * @param template the chunk SQL template
+     * @return the SELECT statement the previous release accepts
+     */
+    private static String oldRunSql(String label, String template) {
+        return "SELECT dml_utils.run_migration_chunks(" + quote(template) + ", 'public', 'upg_src', "
+                + quote(label) + ", 2, 1, 't', 'primary_key', 1, 0, NULL, true)";
+    }
+
+    /**
+     * Builds the statement for the previous release's entry point, whatever kind
+     * that release used: 1.24.0 and later define a procedure, while earlier
+     * releases define a function.
+     *
+     * @param owner    the connection to the previous-release database
+     * @param label    the run label
+     * @param template the chunk SQL template
+     * @return the statement the previous release accepts
+     * @throws SQLException if the catalog probe fails
+     */
+    private static String previousRunSql(Connection owner, String label, String template)
+            throws SQLException {
+        long procedures = scalar(owner,
+                "SELECT count(*) FROM pg_catalog.pg_proc AS p"
+                        + " JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace"
+                        + " WHERE n.nspname = 'dml_utils'"
+                        + " AND p.proname = 'run_migration_chunks' AND p.prokind = 'p'");
+        return procedures > 0 ? runSql(label, template) : oldRunSql(label, template);
+    }
+
+    private static String quote(String text) {
+        return "'" + text.replace("'", "''") + "'";
+    }
+
+    private static void seedPartitionedSource(Connection owner) throws SQLException {
+        try (Statement statement = owner.createStatement()) {
+            statement.execute("CREATE TABLE public.upg_src (id bigint NOT NULL, payload text,"
+                    + " PRIMARY KEY (id)) PARTITION BY RANGE (id)");
+            statement.execute("CREATE TABLE public.upg_src_a PARTITION OF public.upg_src"
+                    + " FOR VALUES FROM (1) TO (4)");
+            statement.execute("CREATE TABLE public.upg_src_b PARTITION OF public.upg_src"
+                    + " FOR VALUES FROM (4) TO (7)");
+            statement.execute("INSERT INTO public.upg_src (id) SELECT g FROM generate_series(1, 6) AS g");
+            statement.execute("GRANT USAGE ON SCHEMA public TO dml_utils_caller");
+            statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.upg_src,"
+                    + " public.upg_src_a, public.upg_src_b TO dml_utils_caller");
+        }
+    }
+
+    private static long keyAttributes(Connection connection) throws SQLException {
+        return scalar(connection, "SELECT count(*) FROM pg_catalog.pg_attribute"
+                + " WHERE attrelid = (SELECT typrelid FROM pg_catalog.pg_type"
+                + " WHERE oid = 'dml_utils_data.migration_key'::regtype)"
+                + " AND attnum > 0 AND NOT attisdropped");
+    }
+
+    private static long scalar(Connection connection, String sql) throws SQLException {
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery(sql)) {
+            rows.next();
+            return rows.getLong(1);
+        }
     }
 
     @Override
@@ -125,6 +190,7 @@ class BaselineUpgradeTest extends UpgradeContract {
                             + " FROM pg_catalog.pg_constraint"
                             + " WHERE conname = '" + constraint + "'"
                             + " AND conrelid = 'dml_utils_data.migration_run'::regclass");
+            assertNotNull(check, "the upgraded " + constraint + " should exist");
             assertTrue(check.get("convalidated", Boolean.class),
                     "the upgraded " + constraint + " is validated");
             assertTrue(check.get("definition", String.class).contains("'bytea'::text"),
@@ -133,10 +199,10 @@ class BaselineUpgradeTest extends UpgradeContract {
                     "the upgraded " + constraint + " admits four columns");
         }
         assertEquals(5, upgradeDsl().fetchOne(
-                        "SELECT count(*) FROM pg_catalog.pg_attribute"
-                                + " WHERE attrelid = (SELECT typrelid FROM pg_catalog.pg_type"
-                                + " WHERE oid = 'dml_utils_data.migration_key'::regtype)"
-                                + " AND attnum > 0 AND NOT attisdropped")
+                                "SELECT count(*) FROM pg_catalog.pg_attribute"
+                                        + " WHERE attrelid = (SELECT typrelid FROM pg_catalog.pg_type"
+                                        + " WHERE oid = 'dml_utils_data.migration_key'::regtype)"
+                                        + " AND attnum > 0 AND NOT attisdropped")
                         .get(0, Integer.class),
                 "the upgraded migration_key has the bytea attribute");
     }
@@ -154,29 +220,25 @@ class BaselineUpgradeTest extends UpgradeContract {
         String database = "upgrade_resume_" + UUID.randomUUID().toString().replace('-', '_');
         createDatabase(database);
         try {
-            try (Connection admin = openAdminConnection(database);
-                 Statement statement = admin.createStatement()) {
-                PostgresTestBase.installProjectExtensionsAndDdlUtils(admin);
-                statement.execute("GRANT CREATE ON DATABASE \"" + database + "\" TO "
-                        + PostgresTestBase.OWNER_USER);
-                statement.execute("GRANT CREATE ON SCHEMA public TO " + PostgresTestBase.OWNER_USER);
-                statement.execute("CREATE SCHEMA IF NOT EXISTS " + PostgresTestBase.LIQUIBASE_SCHEMA
-                        + " AUTHORIZATION " + PostgresTestBase.OWNER_USER);
+            try (Connection admin = openAdminConnection(database)) {
+                PostgresTestBase.prepareScratchDatabaseForChangelog(admin, database, true);
             }
 
             try (Connection owner = openOwnerConnection(database)) {
                 try (URLClassLoader previous = new URLClassLoader(
                         new URL[]{previousJar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
-                    applyChangelog(owner, new ClassLoaderResourceAccessor(previous));
+                    PostgresTestBase.applyChangelog(owner, new ClassLoaderResourceAccessor(previous));
                 }
-                assertEquals(4, keyAttributes(owner), "the previous release has the four-array key");
+                long previousAttributes = keyAttributes(owner);
+                assertTrue(previousAttributes == 4 || previousAttributes == 5,
+                        "the previous release has a four- or five-array key: " + previousAttributes);
                 seedPartitionedSource(owner);
 
                 String label = "upgrade-resume-" + UUID.randomUUID();
                 try (Connection caller = openTestConnection(database);
                      Statement statement = caller.createStatement()) {
                     SQLException failure = assertThrows(
-                            SQLException.class, () -> statement.execute(runSql(label,
+                            SQLException.class, () -> statement.execute(previousRunSql(owner, label,
                                     "UPDATE <driving_table> SET payload = CASE WHEN t.id = 3"
                                             + " THEN (t.id / (t.id - 3))::text ELSE 'x' END"
                                             + " WHERE <chunking_clause>")));
@@ -185,16 +247,16 @@ class BaselineUpgradeTest extends UpgradeContract {
                 assertEquals(1, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_boundary"
                         + " WHERE completed_at IS NOT NULL"), "one chunk completed before the failure");
                 assertEquals(2, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run_leaf"
-                        + " WHERE (terminal_boundary_id).bigint_values IS NOT NULL"),
+                                + " WHERE (terminal_boundary_id).bigint_values IS NOT NULL"),
                         "both leaves stored a terminal key");
                 long runId = scalar(owner, "SELECT run_id FROM dml_utils_data.migration_run"
                         + " WHERE label = '" + label + "'");
 
-                applyChangelog(owner, new ClassLoaderResourceAccessor());
-                assertEquals(5, keyAttributes(owner), "the upgrade added the bytea attribute");
+                PostgresTestBase.applyChangelog(owner, new ClassLoaderResourceAccessor());
+                assertEquals(5, keyAttributes(owner), "the current key has the bytea attribute");
                 assertEquals(2, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run_leaf"
-                        + " WHERE (terminal_boundary_id).bigint_values IS NOT NULL"
-                        + " AND (terminal_boundary_id).bytea_values IS NULL"),
+                                + " WHERE (terminal_boundary_id).bigint_values IS NOT NULL"
+                                + " AND (terminal_boundary_id).bytea_values IS NULL"),
                         "stored terminal keys still read, with no bytea array");
 
                 try (Connection caller = openTestConnection(database);
@@ -227,57 +289,6 @@ class BaselineUpgradeTest extends UpgradeContract {
             }
         } finally {
             dropDatabase(database);
-        }
-    }
-
-    private static String runSql(String label, String template) {
-        return "SELECT dml_utils.run_migration_chunks(" + quote(template) + ", 'public', 'upg_src', "
-                + quote(label) + ", 2, 1, 't', 'primary_key', 1, 0, NULL, true)";
-    }
-
-    private static String quote(String text) {
-        return "'" + text.replace("'", "''") + "'";
-    }
-
-    private static void applyChangelog(Connection owner, ResourceAccessor accessor) throws Exception {
-        Database database = DatabaseFactory.getInstance()
-                .findCorrectDatabaseImplementation(new JdbcConnection(owner));
-        database.setLiquibaseSchemaName(PostgresTestBase.LIQUIBASE_SCHEMA);
-        database.setDatabaseChangeLogTableName(PostgresTestBase.DATABASE_CHANGELOG_TABLE);
-        database.setDatabaseChangeLogLockTableName(PostgresTestBase.DATABASE_CHANGELOG_LOCK_TABLE);
-        new Liquibase(ChangelogTestSupport.MASTER_RESOURCE, accessor, database).update();
-        // Liquibase leaves the connection in manual-commit mode; the seeding and
-        // the pg_background workers need what follows to be committed.
-        owner.setAutoCommit(true);
-    }
-
-    private static void seedPartitionedSource(Connection owner) throws SQLException {
-        try (Statement statement = owner.createStatement()) {
-            statement.execute("CREATE TABLE public.upg_src (id bigint NOT NULL, payload text,"
-                    + " PRIMARY KEY (id)) PARTITION BY RANGE (id)");
-            statement.execute("CREATE TABLE public.upg_src_a PARTITION OF public.upg_src"
-                    + " FOR VALUES FROM (1) TO (4)");
-            statement.execute("CREATE TABLE public.upg_src_b PARTITION OF public.upg_src"
-                    + " FOR VALUES FROM (4) TO (7)");
-            statement.execute("INSERT INTO public.upg_src (id) SELECT g FROM generate_series(1, 6) AS g");
-            statement.execute("GRANT USAGE ON SCHEMA public TO dml_utils_caller");
-            statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.upg_src,"
-                    + " public.upg_src_a, public.upg_src_b TO dml_utils_caller");
-        }
-    }
-
-    private static long keyAttributes(Connection connection) throws SQLException {
-        return scalar(connection, "SELECT count(*) FROM pg_catalog.pg_attribute"
-                + " WHERE attrelid = (SELECT typrelid FROM pg_catalog.pg_type"
-                + " WHERE oid = 'dml_utils_data.migration_key'::regtype)"
-                + " AND attnum > 0 AND NOT attisdropped");
-    }
-
-    private static long scalar(Connection connection, String sql) throws SQLException {
-        try (Statement statement = connection.createStatement();
-             ResultSet rows = statement.executeQuery(sql)) {
-            rows.next();
-            return rows.getLong(1);
         }
     }
 }
