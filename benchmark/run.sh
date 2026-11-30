@@ -258,7 +258,7 @@ run_once() {
         -v partition_clause="$partition_clause" \
         -f - >/dev/null <<'SQL'
 SET pg_background.max_workers = :threads;
-SELECT dml_utils.run_migration_chunks(
+CALL dml_utils.run_migration_chunks(
     i_sql_text => :'sql',
     i_driving_table_schema_name => :'schema',
     i_driving_table_name => :'table',

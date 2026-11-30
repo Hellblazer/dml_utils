@@ -700,7 +700,7 @@ GRANT EXECUTE ON FUNCTION dml_utils_lib.explain_chunk_plan(
     dml_utils_data.non_null_boolean
     ) TO dml_utils_caller;
 
-REVOKE EXECUTE ON FUNCTION dml_utils.run_migration_chunks(
+REVOKE EXECUTE ON PROCEDURE dml_utils_lib.coordinate_migration_chunks(
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text,
@@ -716,7 +716,7 @@ REVOKE EXECUTE ON FUNCTION dml_utils.run_migration_chunks(
     dml_utils_data.non_negative_integer,
     dml_utils_data.non_negative_integer
     ) FROM public;
-GRANT EXECUTE ON FUNCTION dml_utils.run_migration_chunks(
+GRANT EXECUTE ON PROCEDURE dml_utils_lib.coordinate_migration_chunks(
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text,
@@ -732,7 +732,39 @@ GRANT EXECUTE ON FUNCTION dml_utils.run_migration_chunks(
     dml_utils_data.non_negative_integer,
     dml_utils_data.non_negative_integer
     ) TO dml_utils_caller;
-REVOKE EXECUTE ON FUNCTION dml_utils.run_function_over_table(
+REVOKE EXECUTE ON PROCEDURE dml_utils.run_migration_chunks(
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.positive_integer,
+    dml_utils_data.positive_integer,
+    dml_utils_data.non_null_text,
+    dml_utils_data.chunking_strategy,
+    dml_utils_data.positive_integer,
+    dml_utils_data.non_negative_integer,
+    name,
+    dml_utils_data.non_null_boolean,
+    dml_utils_data.non_negative_integer,
+    dml_utils_data.non_negative_integer
+    ) FROM public;
+GRANT EXECUTE ON PROCEDURE dml_utils.run_migration_chunks(
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.positive_integer,
+    dml_utils_data.positive_integer,
+    dml_utils_data.non_null_text,
+    dml_utils_data.chunking_strategy,
+    dml_utils_data.positive_integer,
+    dml_utils_data.non_negative_integer,
+    name,
+    dml_utils_data.non_null_boolean,
+    dml_utils_data.non_negative_integer,
+    dml_utils_data.non_negative_integer
+    ) TO dml_utils_caller;
+REVOKE EXECUTE ON PROCEDURE dml_utils.run_function_over_table(
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text,
@@ -749,7 +781,7 @@ REVOKE EXECUTE ON FUNCTION dml_utils.run_function_over_table(
     dml_utils_data.non_negative_integer,
     dml_utils_data.non_negative_integer
     ) FROM public;
-GRANT EXECUTE ON FUNCTION dml_utils.run_function_over_table(
+GRANT EXECUTE ON PROCEDURE dml_utils.run_function_over_table(
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text,
