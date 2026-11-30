@@ -3,8 +3,20 @@ package io.github.eyupmiduck.dmlutils;
 import io.github.eyupmiduck.changelogvalidator.testing.ProjectProfile;
 import io.github.eyupmiduck.changelogvalidator.testing.PublishedRelease;
 import io.github.eyupmiduck.changelogvalidator.testing.UpgradeContract;
+import liquibase.resource.ClassLoaderResourceAccessor;
+import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Exercises the incremental upgrade from the most recent published release of
@@ -42,6 +54,58 @@ class BaselineUpgradeTest extends UpgradeContract {
                             + "-Dupgrade.current.version=<revision>");
         }
         return version;
+    }
+
+    private static String runSql(String label, String template) {
+        return "CALL dml_utils.run_migration_chunks(" + quote(template) + ", 'public', 'upg_src', "
+                + quote(label) + ", 2, 1, 't', 'primary_key', 1, 0, NULL, true)";
+    }
+
+    /**
+     * The previous release's function form, used only to create the failed run
+     * that this test resumes after applying the current changelog.
+     *
+     * @param label    the run label
+     * @param template the chunk SQL template
+     * @return the SELECT statement the previous release accepts
+     */
+    private static String oldRunSql(String label, String template) {
+        return "SELECT dml_utils.run_migration_chunks(" + quote(template) + ", 'public', 'upg_src', "
+                + quote(label) + ", 2, 1, 't', 'primary_key', 1, 0, NULL, true)";
+    }
+
+    private static String quote(String text) {
+        return "'" + text.replace("'", "''") + "'";
+    }
+
+    private static void seedPartitionedSource(Connection owner) throws SQLException {
+        try (Statement statement = owner.createStatement()) {
+            statement.execute("CREATE TABLE public.upg_src (id bigint NOT NULL, payload text,"
+                    + " PRIMARY KEY (id)) PARTITION BY RANGE (id)");
+            statement.execute("CREATE TABLE public.upg_src_a PARTITION OF public.upg_src"
+                    + " FOR VALUES FROM (1) TO (4)");
+            statement.execute("CREATE TABLE public.upg_src_b PARTITION OF public.upg_src"
+                    + " FOR VALUES FROM (4) TO (7)");
+            statement.execute("INSERT INTO public.upg_src (id) SELECT g FROM generate_series(1, 6) AS g");
+            statement.execute("GRANT USAGE ON SCHEMA public TO dml_utils_caller");
+            statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.upg_src,"
+                    + " public.upg_src_a, public.upg_src_b TO dml_utils_caller");
+        }
+    }
+
+    private static long keyAttributes(Connection connection) throws SQLException {
+        return scalar(connection, "SELECT count(*) FROM pg_catalog.pg_attribute"
+                + " WHERE attrelid = (SELECT typrelid FROM pg_catalog.pg_type"
+                + " WHERE oid = 'dml_utils_data.migration_key'::regtype)"
+                + " AND attnum > 0 AND NOT attisdropped");
+    }
+
+    private static long scalar(Connection connection, String sql) throws SQLException {
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery(sql)) {
+            rows.next();
+            return rows.getLong(1);
+        }
     }
 
     @Override
@@ -96,6 +160,110 @@ class BaselineUpgradeTest extends UpgradeContract {
                     () -> "the changed routine " + signature.get("nspname", String.class)
                             + "." + signature.get("proname", String.class)
                             + " must have one signature after upgrade");
+        }
+
+        for (String constraint : List.of("migration_run_ordered_key_shape_check",
+                "migration_run_primary_key_shape_check")) {
+            var check = upgradeDsl().fetchOne(
+                    "SELECT convalidated, pg_catalog.pg_get_constraintdef(oid) AS definition"
+                            + " FROM pg_catalog.pg_constraint"
+                            + " WHERE conname = '" + constraint + "'"
+                            + " AND conrelid = 'dml_utils_data.migration_run'::regclass");
+            assertNotNull(check, "the upgraded " + constraint + " should exist");
+            assertTrue(check.get("convalidated", Boolean.class),
+                    "the upgraded " + constraint + " is validated");
+            assertTrue(check.get("definition", String.class).contains("'bytea'::text"),
+                    "the upgraded " + constraint + " admits bytea");
+        }
+        assertEquals(5, upgradeDsl().fetchOne(
+                                "SELECT count(*) FROM pg_catalog.pg_attribute"
+                                        + " WHERE attrelid = (SELECT typrelid FROM pg_catalog.pg_type"
+                                        + " WHERE oid = 'dml_utils_data.migration_key'::regtype)"
+                                        + " AND attnum > 0 AND NOT attisdropped")
+                        .get(0, Integer.class),
+                "the upgraded migration_key has the bytea attribute");
+    }
+
+    /**
+     * A partition-wise run that failed part way on the previous release, with its
+     * leaf terminals stored in the four-attribute key, resumes after the upgrade:
+     * the stored boundaries and terminals stay readable, {@code next_migration_chunk}
+     * returns the failed chunk ending at the stored terminal, and finishing the
+     * run processes every row exactly once.
+     */
+    @Test
+    void resumesARunStoppedOnThePreviousRelease() throws Exception {
+        Path previousJar = previousReleaseJar().orElseThrow();
+        String database = "upgrade_resume_" + UUID.randomUUID().toString().replace('-', '_');
+        createDatabase(database);
+        try {
+            try (Connection admin = openAdminConnection(database)) {
+                PostgresTestBase.prepareScratchDatabaseForChangelog(admin, database, true);
+            }
+
+            try (Connection owner = openOwnerConnection(database)) {
+                try (URLClassLoader previous = new URLClassLoader(
+                        new URL[]{previousJar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
+                    PostgresTestBase.applyChangelog(owner, new ClassLoaderResourceAccessor(previous));
+                }
+                assertEquals(4, keyAttributes(owner), "the previous release has the four-array key");
+                seedPartitionedSource(owner);
+
+                String label = "upgrade-resume-" + UUID.randomUUID();
+                try (Connection caller = openTestConnection(database);
+                     Statement statement = caller.createStatement()) {
+                    SQLException failure = assertThrows(
+                            SQLException.class, () -> statement.execute(oldRunSql(label,
+                                    "UPDATE <driving_table> SET payload = CASE WHEN t.id = 3"
+                                            + " THEN (t.id / (t.id - 3))::text ELSE 'x' END"
+                                            + " WHERE <chunking_clause>")));
+                    assertEquals("22012", failure.getSQLState(), "the first run fails on id 3: " + failure.getMessage());
+                }
+                assertEquals(1, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_boundary"
+                        + " WHERE completed_at IS NOT NULL"), "one chunk completed before the failure");
+                assertEquals(2, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run_leaf"
+                                + " WHERE (terminal_boundary_id).bigint_values IS NOT NULL"),
+                        "both leaves stored a terminal key");
+                long runId = scalar(owner, "SELECT run_id FROM dml_utils_data.migration_run"
+                        + " WHERE label = '" + label + "'");
+
+                PostgresTestBase.applyChangelog(owner, new ClassLoaderResourceAccessor());
+                assertEquals(5, keyAttributes(owner), "the upgrade added the bytea attribute");
+                assertEquals(2, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run_leaf"
+                                + " WHERE (terminal_boundary_id).bigint_values IS NOT NULL"
+                                + " AND (terminal_boundary_id).bytea_values IS NULL"),
+                        "stored terminal keys still read, with no bytea array");
+
+                try (Connection caller = openTestConnection(database);
+                     Statement statement = caller.createStatement()) {
+                    try (ResultSet next = statement.executeQuery(
+                            "SELECT o_boundary_no, o_chunk_table_name, o_start_values::text,"
+                                    + " o_end_values::text, o_is_final"
+                                    + " FROM dml_utils_lib.next_migration_chunk("
+                                    + runId + ", true, ARRAY['bigint'], ARRAY[]::bigint[], 'public', 'upg_src')")) {
+                        assertTrue(next.next(), "the failed chunk is next");
+                        assertEquals(1L, next.getLong(1), "the failed chunk");
+                        assertEquals("upg_src_a", next.getString(2), "it belongs to the first leaf");
+                        assertEquals("{3}", next.getString(3), "it starts at id 3");
+                        assertEquals("{3}", next.getString(4),
+                                "it ends at the leaf terminal stored by the previous release");
+                        assertTrue(next.getBoolean(5), "the last chunk of a leaf is inclusive");
+                    }
+                    statement.execute("SELECT dml_utils.set_migration_run_sql_text(" + quote(label) + ", "
+                            + quote("UPDATE <driving_table> SET payload = coalesce(payload, '') || 'x'"
+                            + " WHERE <chunking_clause>") + ")");
+                    statement.execute(runSql(label,
+                            "UPDATE <driving_table> SET payload = coalesce(payload, '') || 'x'"
+                                    + " WHERE <chunking_clause>"));
+                }
+                assertEquals(6, scalar(owner, "SELECT count(*) FROM public.upg_src WHERE payload = 'x'"),
+                        "every row is processed exactly once across the upgrade");
+                assertEquals(1, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run"
+                        + " WHERE run_id = " + runId + " AND completed_at IS NOT NULL"
+                        + " AND total_chunks_completed = total_chunks"), "the resumed run completes");
+            }
+        } finally {
+            dropDatabase(database);
         }
     }
 }

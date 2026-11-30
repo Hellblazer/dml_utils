@@ -11,8 +11,11 @@ import liquibase.database.Database;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import liquibase.resource.ResourceAccessor;
+import org.jooq.DSLContext;
 import org.jooq.JSON;
 import org.jooq.Table;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
 
@@ -229,6 +232,52 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
+     * Applies the project master changelog to the given owner connection.
+     *
+     * @param owner    the owner connection
+     * @param accessor the resource accessor holding the changelog
+     * @throws Exception if Liquibase cannot apply the changelog
+     */
+    protected static void applyChangelog(Connection owner, ResourceAccessor accessor)
+            throws Exception {
+        Database database = DatabaseFactory.getInstance()
+                .findCorrectDatabaseImplementation(new JdbcConnection(owner));
+        database.setLiquibaseSchemaName(LIQUIBASE_SCHEMA);
+        database.setDatabaseChangeLogTableName(DATABASE_CHANGELOG_TABLE);
+        database.setDatabaseChangeLogLockTableName(DATABASE_CHANGELOG_LOCK_TABLE);
+        new Liquibase(ChangelogTestSupport.MASTER_RESOURCE, accessor, database).update();
+        // Liquibase leaves the connection in manual-commit mode; the seeding and
+        // the pg_background workers need what follows to be committed.
+        owner.setAutoCommit(true);
+    }
+
+    /**
+     * Prepares a scratch database for a changelog run the way the upgrade and
+     * precondition tests need it: the project extensions (and optionally the
+     * staged ddl_utils changelog), the owner's CREATE grants and the Liquibase
+     * tracking schema.
+     *
+     * @param admin           a superuser connection to the scratch database
+     * @param database        the scratch database name
+     * @param installDdlUtils whether to install ddl_utils as well
+     * @throws SQLException if a setup step fails
+     */
+    static void prepareScratchDatabaseForChangelog(Connection admin, String database,
+                                                   boolean installDdlUtils) throws SQLException {
+        if (installDdlUtils) {
+            installProjectExtensionsAndDdlUtils(admin);
+        } else {
+            installProjectExtensions(admin);
+        }
+        try (Statement statement = admin.createStatement()) {
+            statement.execute("GRANT CREATE ON DATABASE \"" + database + "\" TO " + OWNER_USER);
+            statement.execute("GRANT CREATE ON SCHEMA public TO " + OWNER_USER);
+            statement.execute("CREATE SCHEMA IF NOT EXISTS " + LIQUIBASE_SCHEMA
+                    + " AUTHORIZATION " + OWNER_USER);
+        }
+    }
+
+    /**
      * A synthetic uuid for the uuid-key fixtures, with the given value in its
      * final twelve digits. Shared so every test builds the same values.
      *
@@ -255,6 +304,31 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      */
     protected static OffsetDateTime timestamp(int second) {
         return OffsetDateTime.parse("2026-01-01T00:00:00Z").plusSeconds(second);
+    }
+
+    /**
+     * Sets {@code standard_conforming_strings = off} on a session. PostgreSQL 19
+     * removed non-standard string literals and rejects the setting, so only on a
+     * 19 or newer server is a failure tolerated (there is nothing to be
+     * independent of, and the session is left as it is); on an older server a
+     * failed SET is a test failure, not a quietly weaker test.
+     *
+     * @param session a session on an autocommit connection
+     * @return {@code true} when the setting took effect, {@code false} on a
+     * server that no longer supports it
+     */
+    protected static boolean tryDisableStandardConformingStrings(DSLContext session) {
+        try {
+            session.execute("SET standard_conforming_strings = off");
+            return true;
+        } catch (DataAccessException unsupported) {
+            int major = Integer.parseInt(
+                    session.fetchOne("SHOW server_version_num").get(0, String.class)) / 10000;
+            if (major < 19) {
+                throw unsupported;
+            }
+            return false;
+        }
     }
 
     /**
