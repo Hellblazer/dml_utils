@@ -1,4 +1,4 @@
-# ADR 0004: bytea as a key kind
+# ADR 0005: bytea as a key kind
 
 - **Status:** Accepted
 - **Date:** 2026-11-10

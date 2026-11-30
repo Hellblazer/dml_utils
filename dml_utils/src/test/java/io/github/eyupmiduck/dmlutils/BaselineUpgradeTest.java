@@ -22,9 +22,7 @@ import java.sql.Statement;
 import java.util.List;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Exercises the incremental upgrade from the most recent published release of
@@ -139,6 +137,24 @@ class BaselineUpgradeTest extends UpgradeContract {
                 "the upgraded migration_key has the bytea attribute");
     }
 
+    private static String runSql(String label, String template) {
+        return "CALL dml_utils.run_migration_chunks(" + quote(template) + ", 'public', 'upg_src', "
+                + quote(label) + ", 2, 1, 't', 'primary_key', 1, 0, NULL, true)";
+    }
+
+    /**
+     * The previous release's function form, used only to create the failed run
+     * that this test resumes after applying the current changelog.
+     *
+     * @param label    the run label
+     * @param template the chunk SQL template
+     * @return the SELECT statement the previous release accepts
+     */
+    private static String oldRunSql(String label, String template) {
+        return "SELECT dml_utils.run_migration_chunks(" + quote(template) + ", 'public', 'upg_src', "
+                + quote(label) + ", 2, 1, 't', 'primary_key', 1, 0, NULL, true)";
+    }
+
     /**
      * A partition-wise run that failed part way on the previous release, with its
      * leaf terminals stored in the four-attribute key, resumes after the upgrade:
@@ -174,7 +190,7 @@ class BaselineUpgradeTest extends UpgradeContract {
                 try (Connection caller = openTestConnection(database);
                      Statement statement = caller.createStatement()) {
                     SQLException failure = assertThrows(
-                            SQLException.class, () -> statement.execute(runSql(label,
+                            SQLException.class, () -> statement.execute(oldRunSql(label,
                                     "UPDATE <driving_table> SET payload = CASE WHEN t.id = 3"
                                             + " THEN (t.id / (t.id - 3))::text ELSE 'x' END"
                                             + " WHERE <chunking_clause>")));
@@ -226,11 +242,6 @@ class BaselineUpgradeTest extends UpgradeContract {
         } finally {
             dropDatabase(database);
         }
-    }
-
-    private static String runSql(String label, String template) {
-        return "SELECT dml_utils.run_migration_chunks(" + quote(template) + ", 'public', 'upg_src', "
-                + quote(label) + ", 2, 1, 't', 'primary_key', 1, 0, NULL, true)";
     }
 
     private static String quote(String text) {

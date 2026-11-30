@@ -726,8 +726,8 @@ migration does not hold an unbounded `ACCESS EXCLUSIVE` lock.
 The helpers the changelog calls are `ddl_utils.drop_constraint`,
 `ddl_utils.add_check_constraint` and `ddl_utils.ensure_check_constraint`, which
 in turn call `ddl_utils.get_lock_settings` and the `ddl_utils_lib` helpers.
-dml_utils is built and tested against the `ddl-utils.version` in the root POM
-(v1.10.0); use v1.0.0 or later. The three helpers have the same signatures in
+dml_utils is built and tested against the `ddl-utils.version` pinned in the
+root POM; use v1.0.0 or later. The three helpers have the same signatures in
 every release back to v0.1.0, but v1.0.0 is the first release whose
 `ensure_check_constraint` takes its advisory lock with the table-qualified
 64-bit key that the later releases use. The changelog checks for the helpers,
