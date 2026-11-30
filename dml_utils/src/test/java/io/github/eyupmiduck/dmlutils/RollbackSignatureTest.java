@@ -19,15 +19,17 @@ import java.util.List;
 class RollbackSignatureTest extends RollbackSignatureContract {
 
     /**
-     * The rollback trees for the function changesets and the schema changesets.
-     * The latter is included because {@code migration_key_is_canonical} is
-     * created by a schema changeset rather than a routine changeset.
+     * The rollback trees for the function changesets, the procedure changesets
+     * and the schema changesets. The last is included because
+     * {@code migration_key_is_canonical} is created by a schema changeset rather
+     * than a routine changeset.
      *
      * @return the rollback directories
      */
     @Override
     protected Collection<String> rollbackDirectories() {
         return List.of("db/changelog/changes/functions-rollback",
+                "db/changelog/changes/procedures-rollback",
                 "db/changelog/changes/rollback");
     }
 
