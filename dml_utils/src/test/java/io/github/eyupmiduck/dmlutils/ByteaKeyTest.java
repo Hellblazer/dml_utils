@@ -57,6 +57,8 @@ class ByteaKeyTest extends PartitionTestBase {
             bytes(0x01), bytes(0x01, 0x00), bytes(0x27), bytes(0x5c), bytes(0x5c, 0x78),
             bytes(0x7f), bytes(0x80), bytes(0x80, 0x00), bytes(0xfe), bytes(0xff),
             bytes(0xff, 0x00), bytes(0xff, 0xff), bytes(0xff, 0xff, 0xff));
+    private static final String COMPOSITE_ROW =
+            "t.tenant_id || '/' || t.collection || '/' || pg_catalog.encode(t.chash, 'hex')";
 
     private static byte[] bytes(int... values) {
         byte[] result = new byte[values.length];
@@ -64,6 +66,40 @@ class ByteaKeyTest extends PartitionTestBase {
             result[i] = (byte) values[i];
         }
         return result;
+    }
+
+    private static List<String> hexes(List<byte[]> keys) {
+        List<String> result = new ArrayList<>();
+        for (byte[] key : keys) {
+            result.add(hex(key));
+        }
+        return sorted(result);
+    }
+
+    private static List<String> compositeRows(List<byte[]> keys) {
+        List<String> result = new ArrayList<>();
+        for (String tenant : List.of("t0", "t1")) {
+            for (String collection : List.of("a", "b")) {
+                for (byte[] key : keys) {
+                    result.add(tenant + "/" + collection + "/" + hex(key));
+                }
+            }
+        }
+        return sorted(result);
+    }
+
+    private static String hex(byte[] key) {
+        StringBuilder text = new StringBuilder();
+        for (byte value : key) {
+            text.append(String.format("%02x", value & 0xff));
+        }
+        return text.toString();
+    }
+
+    private static List<String> sorted(List<String> values) {
+        List<String> copy = new ArrayList<>(values);
+        Collections.sort(copy);
+        return copy;
     }
 
     /**
@@ -382,9 +418,6 @@ class ByteaKeyTest extends PartitionTestBase {
                 "one manifest leaf per partition");
     }
 
-    private static final String COMPOSITE_ROW =
-            "t.tenant_id || '/' || t.collection || '/' || pg_catalog.encode(t.chash, 'hex')";
-
     private void runPrimaryKey(String label, String template, Table<?> table, int chunkSize,
                                int threads) {
         Routines.runMigrationChunks(dsl.configuration(), template, schema(table), name(table), label,
@@ -445,40 +478,6 @@ class ByteaKeyTest extends PartitionTestBase {
                 context + ": every row processed exactly once (a repeat would hold xx)");
     }
 
-    private static List<String> hexes(List<byte[]> keys) {
-        List<String> result = new ArrayList<>();
-        for (byte[] key : keys) {
-            result.add(hex(key));
-        }
-        return sorted(result);
-    }
-
-    private static List<String> compositeRows(List<byte[]> keys) {
-        List<String> result = new ArrayList<>();
-        for (String tenant : List.of("t0", "t1")) {
-            for (String collection : List.of("a", "b")) {
-                for (byte[] key : keys) {
-                    result.add(tenant + "/" + collection + "/" + hex(key));
-                }
-            }
-        }
-        return sorted(result);
-    }
-
-    private static String hex(byte[] key) {
-        StringBuilder text = new StringBuilder();
-        for (byte value : key) {
-            text.append(String.format("%02x", value & 0xff));
-        }
-        return text.toString();
-    }
-
-    private static List<String> sorted(List<String> values) {
-        List<String> copy = new ArrayList<>(values);
-        Collections.sort(copy);
-        return copy;
-    }
-
     /**
      * Renders every chunk of a run as {@code SELECT <rowExpr> FROM <driving_table>
      * WHERE <chunking_clause>} with the run's own boundaries, then executes each
@@ -503,21 +502,21 @@ class ByteaKeyTest extends PartitionTestBase {
         String template = "SELECT " + rowExpression + " FROM <driving_table> WHERE <chunking_clause>";
         String[] columns = keyColumns.split(",\\s*");
         return context.fetch(
-                "SELECT dml_utils_lib.render_chunk_sql("
-                        + " i_sql_text => ?, i_schema_name => ?, i_table_name => ?, i_table_alias => 't',"
-                        + " i_key_columns => ?::name[], i_key_kinds => ?::text[],"
-                        + " i_start_values => pair.o_start_values, i_end_values => pair.o_end_values,"
-                        + " i_is_final => e.boundary_no = last.n) AS sql"
-                        + " FROM dml_utils_data.migration_boundary AS s"
-                        + " JOIN dml_utils_data.migration_boundary AS e"
-                        + "   ON e.run_id = s.run_id AND e.boundary_no = s.boundary_no + 1"
-                        + " CROSS JOIN (SELECT max(boundary_no) AS n FROM dml_utils_data.migration_boundary"
-                        + "             WHERE run_id = ?) AS last"
-                        + " CROSS JOIN LATERAL dml_utils_lib.migration_key_pair_values("
-                        + "   i_start_key => s.boundary_id, i_end_key => e.boundary_id,"
-                        + "   i_key_kinds => ?::text[]) AS pair"
-                        + " WHERE s.run_id = ? ORDER BY s.boundary_no",
-                template, schema(table), name(table), columns, kinds, runId, kinds, runId)
+                        "SELECT dml_utils_lib.render_chunk_sql("
+                                + " i_sql_text => ?, i_schema_name => ?, i_table_name => ?, i_table_alias => 't',"
+                                + " i_key_columns => ?::name[], i_key_kinds => ?::text[],"
+                                + " i_start_values => pair.o_start_values, i_end_values => pair.o_end_values,"
+                                + " i_is_final => e.boundary_no = last.n) AS sql"
+                                + " FROM dml_utils_data.migration_boundary AS s"
+                                + " JOIN dml_utils_data.migration_boundary AS e"
+                                + "   ON e.run_id = s.run_id AND e.boundary_no = s.boundary_no + 1"
+                                + " CROSS JOIN (SELECT max(boundary_no) AS n FROM dml_utils_data.migration_boundary"
+                                + "             WHERE run_id = ?) AS last"
+                                + " CROSS JOIN LATERAL dml_utils_lib.migration_key_pair_values("
+                                + "   i_start_key => s.boundary_id, i_end_key => e.boundary_id,"
+                                + "   i_key_kinds => ?::text[]) AS pair"
+                                + " WHERE s.run_id = ? ORDER BY s.boundary_no",
+                        template, schema(table), name(table), columns, kinds, runId, kinds, runId)
                 .getValues("sql", String.class);
     }
 }

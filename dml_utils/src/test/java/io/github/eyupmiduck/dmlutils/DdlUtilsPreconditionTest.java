@@ -25,6 +25,27 @@ class DdlUtilsPreconditionTest extends PostgresTestBase {
                     + "                     WHERE oid = 'dml_utils_data.migration_key'::regtype)"
                     + " AND a.attnum > 0 AND NOT a.attisdropped";
 
+    private static String trackedChangeSets(String id) {
+        return "SELECT count(*) FROM " + LIQUIBASE_SCHEMA + "." + DATABASE_CHANGELOG_TABLE
+                + " WHERE id = '" + id + "'";
+    }
+
+    private static long count(Connection connection, String sql) throws SQLException {
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery(sql)) {
+            rows.next();
+            return rows.getLong(1);
+        }
+    }
+
+    private static String messages(Throwable failure) {
+        StringBuilder text = new StringBuilder();
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            text.append(cause.getMessage()).append('\n');
+        }
+        return text.toString();
+    }
+
     /**
      * Applying the changelog to a database that has no ddl_utils schema fails at
      * 008, leaves {@code migration_key} with its four original attributes and
@@ -57,11 +78,6 @@ class DdlUtilsPreconditionTest extends PostgresTestBase {
         }
     }
 
-    private static String trackedChangeSets(String id) {
-        return "SELECT count(*) FROM " + LIQUIBASE_SCHEMA + "." + DATABASE_CHANGELOG_TABLE
-                + " WHERE id = '" + id + "'";
-    }
-
     /**
      * Prepares a scratch database the way the upgrade test does, but without
      * installing ddl_utils.
@@ -70,21 +86,5 @@ class DdlUtilsPreconditionTest extends PostgresTestBase {
         try (Connection admin = openAdminConnection(database)) {
             prepareScratchDatabaseForChangelog(admin, database, false);
         }
-    }
-
-    private static long count(Connection connection, String sql) throws SQLException {
-        try (Statement statement = connection.createStatement();
-             ResultSet rows = statement.executeQuery(sql)) {
-            rows.next();
-            return rows.getLong(1);
-        }
-    }
-
-    private static String messages(Throwable failure) {
-        StringBuilder text = new StringBuilder();
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            text.append(cause.getMessage()).append('\n');
-        }
-        return text.toString();
     }
 }
