@@ -56,6 +56,48 @@ class BaselineUpgradeTest extends UpgradeContract {
         return version;
     }
 
+    /**
+     * A four-column key runs after the real previous release has been upgraded to
+     * the current changelog: the shape checks and the routines accept the key, and
+     * the procedure processes every row.
+     */
+    @Test
+    void runsAFourColumnKeyAfterUpgrade() throws Exception {
+        Path previousJar = previousReleaseJar().orElseThrow();
+        String database = "upgrade_four_" + UUID.randomUUID().toString().replace('-', '_');
+        createDatabase(database);
+        try {
+            try (Connection admin = openAdminConnection(database)) {
+                PostgresTestBase.prepareScratchDatabaseForChangelog(admin, database, true);
+            }
+            try (Connection owner = openOwnerConnection(database)) {
+                try (URLClassLoader previous = new URLClassLoader(
+                        new URL[]{previousJar.toUri().toURL()}, ClassLoader.getPlatformClassLoader())) {
+                    PostgresTestBase.applyChangelog(owner, new ClassLoaderResourceAccessor(previous));
+                }
+                PostgresTestBase.applyChangelog(owner, new ClassLoaderResourceAccessor());
+                seedFourColumnSource(owner);
+
+                String label = "upgrade-four-" + UUID.randomUUID();
+                try (Connection caller = openTestConnection(database);
+                     Statement statement = caller.createStatement()) {
+                    statement.execute("CALL dml_utils.run_migration_chunks("
+                            + quote("UPDATE <driving_table> SET payload = 'x'"
+                                    + " WHERE <chunking_clause>")
+                            + ", 'public', 'upg_four', " + quote(label)
+                            + ", 2, 1, 't', 'primary_key', 1, 0, NULL, false, 3, 1000)");
+                }
+                assertEquals(6, scalar(owner, "SELECT count(*) FROM public.upg_four"
+                        + " WHERE payload = 'x'"), "every row is processed exactly once");
+                assertEquals(1, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run"
+                                + " WHERE label = '" + label + "' AND completed_at IS NOT NULL"),
+                        "the four-column run completes after the upgrade");
+            }
+        } finally {
+            dropDatabase(database);
+        }
+    }
+
     private static String runSql(String label, String template) {
         return "CALL dml_utils.run_migration_chunks(" + quote(template) + ", 'public', 'upg_src', "
                 + quote(label) + ", 2, 1, 't', 'primary_key', 1, 0, NULL, true)";
@@ -111,6 +153,30 @@ class BaselineUpgradeTest extends UpgradeContract {
             statement.execute("GRANT USAGE ON SCHEMA public TO dml_utils_caller");
             statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.upg_src,"
                     + " public.upg_src_a, public.upg_src_b TO dml_utils_caller");
+        }
+    }
+
+    /**
+     * Seeds a plain table with the four-column chunks key, for the post-upgrade
+     * run.
+     *
+     * @param owner the owner connection
+     * @throws SQLException if the table cannot be created or seeded
+     */
+    private static void seedFourColumnSource(Connection owner) throws SQLException {
+        try (Statement statement = owner.createStatement()) {
+            statement.execute("CREATE TABLE public.upg_four (tenant_id text NOT NULL,"
+                    + " collection text NOT NULL, chash bytea NOT NULL,"
+                    + " embedding_model text NOT NULL, payload text,"
+                    + " PRIMARY KEY (tenant_id, collection, chash, embedding_model))");
+            statement.execute("INSERT INTO public.upg_four"
+                    + " (tenant_id, collection, chash, embedding_model)"
+                    + " SELECT 't' || (g % 2), 'c' || (g % 2),"
+                    + " pg_catalog.decode(pg_catalog.md5(g::text), 'hex'), 'm' || (g % 2)"
+                    + " FROM pg_catalog.generate_series(1, 6) AS g");
+            statement.execute("GRANT USAGE ON SCHEMA public TO dml_utils_caller");
+            statement.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.upg_four"
+                    + " TO dml_utils_caller");
         }
     }
 
