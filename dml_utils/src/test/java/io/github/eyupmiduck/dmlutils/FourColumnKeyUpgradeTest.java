@@ -17,7 +17,6 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies that changesets {@code 012-allow-four-column-keys},
@@ -52,6 +51,87 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                 + "     THEN pg_catalog.array_position(" + prefix + "_kinds, NULL::text) IS NULL"
                 + "     ELSE FALSE END"
                 + " AND " + prefix + "_kinds <@ ARRAY ['bigint', 'text', 'uuid', 'timestamptz', 'bytea']::text[])";
+    }
+
+    private static String tracking() {
+        return LIQUIBASE_SCHEMA + "." + DATABASE_CHANGELOG_TABLE;
+    }
+
+    private static String changesetIds() {
+        return FOUR_COLUMN_CHANGESETS.stream()
+                .map(id -> "'" + id + "'")
+                .collect(java.util.stream.Collectors.joining(", ", "(", ")"));
+    }
+
+    private static String checkDefinitionContains(String check, String text) {
+        return "SELECT count(*) FROM pg_catalog.pg_constraint WHERE conname = '" + check
+                + "' AND conrelid = 'dml_utils_data.migration_run'::regclass"
+                + " AND pg_catalog.pg_get_constraintdef(oid) LIKE '%" + text + "%'";
+    }
+
+    /**
+     * Puts the database back in the state before 012: the three-column checks, and
+     * no record that 012 to 014 ran.
+     */
+    private static void restoreThreeColumnState(Connection owner) throws SQLException {
+        try (Statement statement = owner.createStatement()) {
+            for (String[] check : new String[][]{{ORDERED_CHECK, "ordered_key"},
+                    {PRIMARY_CHECK, "primary_key"}}) {
+                statement.execute("ALTER TABLE dml_utils_data.migration_run DROP CONSTRAINT " + check[0]);
+                statement.execute("ALTER TABLE dml_utils_data.migration_run ADD CONSTRAINT " + check[0]
+                        + " CHECK (" + threeColumnCheck(check[1]) + ")");
+            }
+            statement.execute("DELETE FROM " + tracking() + " WHERE id IN " + changesetIds());
+        }
+    }
+
+    /**
+     * Inserts a run whose key has the given number of text columns, in its own
+     * statement so a refusal leaves no partial state.
+     *
+     * @param primary {@code true} for a primary-key run, {@code false} for an
+     *                ordered-key run
+     */
+    private static void insertRun(Connection owner, int columns, String label, boolean primary)
+            throws SQLException {
+        StringBuilder names = new StringBuilder();
+        StringBuilder kinds = new StringBuilder();
+        for (int i = 1; i <= columns; i++) {
+            names.append(i > 1 ? "," : "").append("'k").append(i).append("'");
+            kinds.append(i > 1 ? "," : "").append("'text'");
+        }
+        String strategy = primary ? "primary_key" : "ordered_key";
+        String keyColumns = primary
+                ? "primary_key_columns, primary_key_kinds"
+                : "ordered_key_index, ordered_key_columns, ordered_key_kinds";
+        String keyValues = (primary ? "" : "'src_idx', ")
+                + "ARRAY[" + names + "]::name[], ARRAY[" + kinds + "]::text[]";
+        try (Statement statement = owner.createStatement()) {
+            statement.execute("INSERT INTO dml_utils_data.migration_run (label, sql_text, chunk_size,"
+                    + " chunk_by, threads, driving_table_schema_name, driving_table_name,"
+                    + " " + keyColumns + ")"
+                    + " VALUES ('" + label + "', 'SELECT 1', 1, '" + strategy + "', 1, 'public', 'src',"
+                    + " " + keyValues + ")");
+        }
+    }
+
+    private static void applyNextChangesets(Connection owner, int count) throws Exception {
+        Database database = DatabaseFactory.getInstance()
+                .findCorrectDatabaseImplementation(new JdbcConnection(owner));
+        database.setLiquibaseSchemaName(LIQUIBASE_SCHEMA);
+        database.setDatabaseChangeLogTableName(DATABASE_CHANGELOG_TABLE);
+        database.setDatabaseChangeLogLockTableName(DATABASE_CHANGELOG_LOCK_TABLE);
+        new Liquibase(ChangelogTestSupport.MASTER_RESOURCE, new ClassLoaderResourceAccessor(), database)
+                .update(count, "");
+        owner.setAutoCommit(true);
+    }
+
+    private static long count(Connection connection, String sql) throws SQLException {
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery(sql)) {
+            rows.next();
+            return rows.getLong(1);
+        }
     }
 
     /**
@@ -170,68 +250,6 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
         }
     }
 
-    private static String tracking() {
-        return LIQUIBASE_SCHEMA + "." + DATABASE_CHANGELOG_TABLE;
-    }
-
-    private static String changesetIds() {
-        return FOUR_COLUMN_CHANGESETS.stream()
-                .map(id -> "'" + id + "'")
-                .collect(java.util.stream.Collectors.joining(", ", "(", ")"));
-    }
-
-    private static String checkDefinitionContains(String check, String text) {
-        return "SELECT count(*) FROM pg_catalog.pg_constraint WHERE conname = '" + check
-                + "' AND conrelid = 'dml_utils_data.migration_run'::regclass"
-                + " AND pg_catalog.pg_get_constraintdef(oid) LIKE '%" + text + "%'";
-    }
-
-    /**
-     * Puts the database back in the state before 012: the three-column checks, and
-     * no record that 012 to 014 ran.
-     */
-    private static void restoreThreeColumnState(Connection owner) throws SQLException {
-        try (Statement statement = owner.createStatement()) {
-            for (String[] check : new String[][]{{ORDERED_CHECK, "ordered_key"},
-                    {PRIMARY_CHECK, "primary_key"}}) {
-                statement.execute("ALTER TABLE dml_utils_data.migration_run DROP CONSTRAINT " + check[0]);
-                statement.execute("ALTER TABLE dml_utils_data.migration_run ADD CONSTRAINT " + check[0]
-                        + " CHECK (" + threeColumnCheck(check[1]) + ")");
-            }
-            statement.execute("DELETE FROM " + tracking() + " WHERE id IN " + changesetIds());
-        }
-    }
-
-    /**
-     * Inserts a run whose key has the given number of text columns, in its own
-     * statement so a refusal leaves no partial state.
-     *
-     * @param primary {@code true} for a primary-key run, {@code false} for an
-     *                ordered-key run
-     */
-    private static void insertRun(Connection owner, int columns, String label, boolean primary)
-            throws SQLException {
-        StringBuilder names = new StringBuilder();
-        StringBuilder kinds = new StringBuilder();
-        for (int i = 1; i <= columns; i++) {
-            names.append(i > 1 ? "," : "").append("'k").append(i).append("'");
-            kinds.append(i > 1 ? "," : "").append("'text'");
-        }
-        String strategy = primary ? "primary_key" : "ordered_key";
-        String keyColumns = primary
-                ? "primary_key_columns, primary_key_kinds"
-                : "ordered_key_index, ordered_key_columns, ordered_key_kinds";
-        String keyValues = (primary ? "" : "'src_idx', ")
-                + "ARRAY[" + names + "]::name[], ARRAY[" + kinds + "]::text[]";
-        try (Statement statement = owner.createStatement()) {
-            statement.execute("INSERT INTO dml_utils_data.migration_run (label, sql_text, chunk_size,"
-                    + " chunk_by, threads, driving_table_schema_name, driving_table_name,"
-                    + " " + keyColumns + ")"
-                    + " VALUES ('" + label + "', 'SELECT 1', 1, '" + strategy + "', 1, 'public', 'src',"
-                    + " " + keyValues + ")");
-        }
-    }
-
     /**
      * Prepares a scratch database the way the upgrade test does: the extensions,
      * the staged ddl_utils changelog and a Liquibase schema the owner can use.
@@ -239,25 +257,6 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
     private void prepare(String database) throws SQLException {
         try (Connection admin = openAdminConnection(database)) {
             prepareScratchDatabaseForChangelog(admin, database, true);
-        }
-    }
-
-    private static void applyNextChangesets(Connection owner, int count) throws Exception {
-        Database database = DatabaseFactory.getInstance()
-                .findCorrectDatabaseImplementation(new JdbcConnection(owner));
-        database.setLiquibaseSchemaName(LIQUIBASE_SCHEMA);
-        database.setDatabaseChangeLogTableName(DATABASE_CHANGELOG_TABLE);
-        database.setDatabaseChangeLogLockTableName(DATABASE_CHANGELOG_LOCK_TABLE);
-        new Liquibase(ChangelogTestSupport.MASTER_RESOURCE, new ClassLoaderResourceAccessor(), database)
-                .update(count, "");
-        owner.setAutoCommit(true);
-    }
-
-    private static long count(Connection connection, String sql) throws SQLException {
-        try (Statement statement = connection.createStatement();
-             ResultSet rows = statement.executeQuery(sql)) {
-            rows.next();
-            return rows.getLong(1);
         }
     }
 }

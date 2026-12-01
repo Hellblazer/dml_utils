@@ -906,7 +906,7 @@ type and collapsed boundary kind (`bigint`, `text`, `uuid`, `timestamptz` or `by
 | Missing schema / table                                                                                                                                      | `3F000` / `42P01` |
 | Non-plain (partitioned) table, non-btree, non-unique, partial, expression, DESC / NULLS FIRST, non-default opclass, collation mismatch, nullable key column | `0A000`           |
 | Index not valid/ready/live                                                                                                                                  | `55000`           |
-| Wrong arity (more than four key columns) or unsupported key type                                                                                           | `22023`           |
+| Wrong arity (more than four key columns) or unsupported key type                                                                                            | `22023`           |
 
 The index must be a valid, live, unique btree index on one to four simple
 `NOT NULL` columns using the type's default btree operator class and the

@@ -129,9 +129,9 @@ class BoundaryKeyDescriptorSqlTest extends PostgresTestBase {
         assertEquals("tenant_id, collection, chash, embedding_model", row.getOOrderBy());
         assertEquals("id1 DESC, id2 DESC, id3 DESC, id4 DESC", row.getOOrderByDesc());
         assertEquals("ROW(NULL::bigint[],"
-                + " ARRAY[id1::text, id2::text, NULL, id4::text]::text[],"
-                + " NULL::uuid[], NULL::timestamptz[],"
-                + " ARRAY[NULL, NULL, id3::bytea, NULL]::bytea[])::dml_utils_data.migration_key",
+                        + " ARRAY[id1::text, id2::text, NULL, id4::text]::text[],"
+                        + " NULL::uuid[], NULL::timestamptz[],"
+                        + " ARRAY[NULL, NULL, id3::bytea, NULL]::bytea[])::dml_utils_data.migration_key",
                 row.getOPackExpression());
     }
 

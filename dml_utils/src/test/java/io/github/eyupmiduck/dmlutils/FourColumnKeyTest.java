@@ -11,25 +11,13 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-import static io.github.eyupmiduck.dmlutils.ChunksFixture.BYTEA_FIRST;
-import static io.github.eyupmiduck.dmlutils.ChunksFixture.PARTITIONED;
-import static io.github.eyupmiduck.dmlutils.ChunksFixture.PARTITIONED_ORDERED_INDEX;
-import static io.github.eyupmiduck.dmlutils.ChunksFixture.PLAIN;
-import static io.github.eyupmiduck.dmlutils.ChunksFixture.PLAIN_MIDDLE_INDEX;
-import static io.github.eyupmiduck.dmlutils.ChunksFixture.PLAIN_ORDERED_INDEX;
-import static io.github.eyupmiduck.dmlutils.ChunksFixture.ROWS;
-import static io.github.eyupmiduck.dmlutils.ChunksFixture.ROW_EXPRESSION;
-import static io.github.eyupmiduck.dmlutils.ChunksFixture.SCHEMA;
+import static io.github.eyupmiduck.dmlutils.ChunksFixture.*;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunLeaf.MIGRATION_RUN_LEAF;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestChunksFour.TEST_CHUNKS_FOUR;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestChunksFourByteaFirst.TEST_CHUNKS_FOUR_BYTEA_FIRST;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestChunksPartitioned.TEST_CHUNKS_PARTITIONED;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies a primary key or ordered key of four columns, the supported maximum,
@@ -60,6 +48,12 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
     private static final String ORDERED_COLUMNS = "embedding_model, tenant_id, collection, chash";
     private static final String[] MIDDLE_KINDS = {"text", "bytea", "text", "text"};
     private static final String MIDDLE_COLUMNS = "embedding_model, chash, tenant_id, collection";
+
+    private static List<String> sorted(List<String> values) {
+        List<String> copy = new ArrayList<>(values);
+        Collections.sort(copy);
+        return copy;
+    }
 
     /**
      * Seeds both fixtures, so a test works on a table with a known population.
@@ -432,11 +426,5 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
         assertEquals(ROWS, dsl.fetchCount(table), context + ": row count");
         assertEquals(ROWS, payloadCount(table, "x"),
                 context + ": every row processed exactly once (a repeat would hold xx)");
-    }
-
-    private static List<String> sorted(List<String> values) {
-        List<String> copy = new ArrayList<>(values);
-        Collections.sort(copy);
-        return copy;
     }
 }
