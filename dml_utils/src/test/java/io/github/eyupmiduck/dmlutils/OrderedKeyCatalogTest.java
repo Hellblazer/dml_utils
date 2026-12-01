@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies the ordered-key catalog resolution: a unique btree index on one to
- * three simple NOT NULL columns of a supported type resolves to its key columns
+ * four simple NOT NULL columns of a supported type resolves to its key columns
  * and kinds in index order, while every unsafe index or table shape is rejected
  * with a documented SQLSTATE.
  *
