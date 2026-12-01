@@ -21,7 +21,7 @@ if [ -f "$here/config.local.env" ] && [ "${BENCH_IGNORE_LOCAL_CONFIG:-0}" != 1 ]
 fi
 
 # Derive and validate the effective configuration only now: doing it in config.env
-# would ignore a config.local.env override (for example BENCH_PK_COLUMNS=3).
+# would ignore a config.local.env override (for example BENCH_PK_COLUMNS=4).
 bench_derive
 bench_validate || exit 2
 

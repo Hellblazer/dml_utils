@@ -43,7 +43,7 @@ BENCH_WARMUP_RUNS=1
 ```
 
 Set `BENCH_CHUNK_BY=blocks` to benchmark the physical block (ctid) strategy
-instead, and `BENCH_PK_COLUMNS` to `2` or `3` for a two- or three-column bigint
+instead, and `BENCH_PK_COLUMNS` to `2`, `3` or `4` for a two-, three- or four-column bigint
 primary key (see [Parameters](#parameters)). Set `BENCH_CHUNK_BY=ordered_key` to
 benchmark a UUIDv4 primary key with a `(created_at, id)` unique index on
 `bench_ordered_source`; `BENCH_PK_COLUMNS` does not apply to it, and
@@ -231,7 +231,7 @@ personal overrides in a gitignored `config.local.env` (copy
 | parameter                                 | default                                       | purpose                                                                                    |
 |-------------------------------------------|-----------------------------------------------|--------------------------------------------------------------------------------------------|
 | `BENCH_ROWS`                              | `1000000`                                     | synthetic source rows                                                                      |
-| `BENCH_PK_COLUMNS`                        | `1`                                           | number of bigint primary-key columns (1 to 3)                                              |
+| `BENCH_PK_COLUMNS`                        | `1`                                           | number of bigint primary-key columns (1 to 4)                                              |
 | `BENCH_ORDERED_SOURCE_TABLE`              | `bench_ordered_source`                        | UUIDv4-keyed ordered-key source                                                            |
 | `BENCH_ORDERED_TARGET_TABLE`              | `bench_ordered_target`                        | throwaway ordered-key destination                                                          |
 | `BENCH_ORDERED_INDEX`                     | `bench_ordered_created_at_id_idx`             | the `(created_at, id)` unique index                                                        |

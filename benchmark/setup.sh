@@ -29,7 +29,7 @@ if [ -f "$here/config.local.env" ] && [ "${BENCH_IGNORE_LOCAL_CONFIG:-0}" != 1 ]
 fi
 
 # Derive and validate the effective configuration only now: doing it in config.env
-# would ignore a config.local.env override (for example BENCH_PK_COLUMNS=3).
+# would ignore a config.local.env override (for example BENCH_PK_COLUMNS=4).
 bench_derive
 bench_validate || exit 2
 
@@ -250,14 +250,14 @@ docker run --rm --network "$BENCH_NETWORK" \
         update"
 
 # Build the primary-key SQL fragments from BENCH_PK_COLUMNS, the number of key
-# columns (1 to 3; all bigint, named k1..kN). The row number g maps to a unique
+# columns (1 to 4; all bigint, named k1..kN). The row number g maps to a unique
 # key tuple by base-mod digits: with p columns and modulus m = ceil(rows^(1/p)),
 # the i-th column is ((g - 1) / m^(p-i)) % m + 1, so m^p >= rows makes the tuples
 # unique.
 case "$BENCH_PK_COLUMNS" in
-    1|2|3) ;;
+    1|2|3|4) ;;
     *)
-        echo "BENCH_PK_COLUMNS must be 1, 2 or 3: $BENCH_PK_COLUMNS" >&2
+        echo "BENCH_PK_COLUMNS must be 1, 2, 3 or 4: $BENCH_PK_COLUMNS" >&2
         exit 2
         ;;
 esac

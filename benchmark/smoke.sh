@@ -42,7 +42,7 @@ BENCH_NETWORK="dml_utils_benchmark_smoke_net_$suffix"
 # must not collide on a fixed host port.
 BENCH_HOST_PORT=
 BENCH_ROWS=2000
-BENCH_PK_COLUMNS=3
+BENCH_PK_COLUMNS=4
 BENCH_CHUNK_SIZE=500
 BENCH_THREADS_FROM=1
 BENCH_THREADS_TO=2
@@ -133,15 +133,15 @@ BENCH_RESULTS_DIR="$BENCH_RESULTS_DIR/smoke-report" BENCH_CSV=combined.csv \
     "$here/report.sh" >/dev/null
 # A non-partitioned group must exist (the first loop pins
 # BENCH_PARTITION_WISE=0), and the partition-wise groups must stay separate.
-grep -q '^### strategy `primary_key`, key k1+k2+k3, chunk_size 500 rows$' \
+grep -q '^### strategy `primary_key`, key k1+k2+k3+k4, chunk_size 500 rows$' \
     "$report_dir/report.md"
-grep -q '^### strategy `blocks`, key k1+k2+k3, chunk_size 500 blocks$' \
+grep -q '^### strategy `blocks`, key k1+k2+k3+k4, chunk_size 500 blocks$' \
     "$report_dir/report.md"
 grep -q '^### strategy `ordered_key`, key created_at+id, chunk_size 500 rows$' \
     "$report_dir/report.md"
-grep -q '^### strategy `primary_key`, key k1+k2+k3, chunk_size 500 rows (partition-wise)$' \
+grep -q '^### strategy `primary_key`, key k1+k2+k3+k4, chunk_size 500 rows (partition-wise)$' \
     "$report_dir/report.md"
-grep -q '^### strategy `blocks`, key k1+k2+k3, chunk_size 500 blocks (partition-wise)$' \
+grep -q '^### strategy `blocks`, key k1+k2+k3+k4, chunk_size 500 blocks (partition-wise)$' \
     "$report_dir/report.md"
 grep -q '^### strategy `ordered_key`, key created_at+id, chunk_size 500 rows (partition-wise)' \
     "$report_dir/report.md"
