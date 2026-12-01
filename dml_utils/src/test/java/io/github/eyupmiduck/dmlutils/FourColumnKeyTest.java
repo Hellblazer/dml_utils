@@ -28,6 +28,7 @@ import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestChunksPartit
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -229,6 +230,24 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
                 "the synthetic chunk carries the bytea range: " + plans.get(1).getOSqlText());
         assertTrue(plans.get(1).getOSqlText().contains("embedding_model"),
                 "the synthetic chunk reaches the fourth key column");
+    }
+
+    /**
+     * A stored four-column chunk is explained by run id and boundary number, with
+     * the same rendered predicate the runner would execute.
+     */
+    @Test
+    void explainsAStoredChunkOverAFourColumnKey() {
+        long runId = populate(PLAIN, "four-explain-run", 10, ChunkingStrategy.primary_key, null);
+
+        var plan = Routines.explainMigrationRunChunk(dsl.configuration(), runId, 0L).getFirst();
+
+        assertEquals("chunk_non_final", plan.getOPlanKind());
+        assertTrue(plan.getOSqlText().contains("embedding_model"),
+                "the stored chunk reaches the fourth key column: " + plan.getOSqlText());
+        assertTrue(plan.getOSqlText().contains("pg_catalog.decode("),
+                "the stored chunk renders the bytea range: " + plan.getOSqlText());
+        assertNotNull(plan.getOPlan(), "the row carries the JSON plan");
     }
 
     /**
