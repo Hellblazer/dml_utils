@@ -11,9 +11,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import static io.github.eyupmiduck.dmlutils.ChunksFixture.BYTEA_FIRST;
 import static io.github.eyupmiduck.dmlutils.ChunksFixture.PARTITIONED;
 import static io.github.eyupmiduck.dmlutils.ChunksFixture.PARTITIONED_ORDERED_INDEX;
 import static io.github.eyupmiduck.dmlutils.ChunksFixture.PLAIN;
+import static io.github.eyupmiduck.dmlutils.ChunksFixture.PLAIN_MIDDLE_INDEX;
 import static io.github.eyupmiduck.dmlutils.ChunksFixture.PLAIN_ORDERED_INDEX;
 import static io.github.eyupmiduck.dmlutils.ChunksFixture.ROWS;
 import static io.github.eyupmiduck.dmlutils.ChunksFixture.ROW_EXPRESSION;
@@ -21,6 +23,7 @@ import static io.github.eyupmiduck.dmlutils.ChunksFixture.SCHEMA;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunLeaf.MIGRATION_RUN_LEAF;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestChunksFour.TEST_CHUNKS_FOUR;
+import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestChunksFourByteaFirst.TEST_CHUNKS_FOUR_BYTEA_FIRST;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestChunksPartitioned.TEST_CHUNKS_PARTITIONED;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -54,6 +57,8 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
     private static final String PRIMARY_COLUMNS = "tenant_id, collection, chash, embedding_model";
     private static final String[] ORDERED_KINDS = {"text", "text", "text", "bytea"};
     private static final String ORDERED_COLUMNS = "embedding_model, tenant_id, collection, chash";
+    private static final String[] MIDDLE_KINDS = {"text", "bytea", "text", "text"};
+    private static final String MIDDLE_COLUMNS = "embedding_model, chash, tenant_id, collection";
 
     /**
      * Seeds both fixtures, so a test works on a table with a known population.
@@ -61,8 +66,10 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
     @BeforeEach
     void seed() {
         dsl.truncate(TEST_CHUNKS_FOUR).execute();
+        dsl.truncate(TEST_CHUNKS_FOUR_BYTEA_FIRST).execute();
         dsl.truncate(TEST_CHUNKS_PARTITIONED).execute();
         ChunksFixture.seed(dsl, PLAIN);
+        ChunksFixture.seed(dsl, BYTEA_FIRST);
         ChunksFixture.seed(dsl, PARTITIONED);
     }
 
@@ -80,6 +87,7 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
     @Test
     void theFixturesAreSeeded() {
         assertEquals(ROWS, dsl.fetchCount(TEST_CHUNKS_FOUR), "plain table rows");
+        assertEquals(ROWS, dsl.fetchCount(TEST_CHUNKS_FOUR_BYTEA_FIRST), "bytea-first table rows");
         assertEquals(ROWS, dsl.fetchCount(TEST_CHUNKS_PARTITIONED), "partitioned table rows");
         assertEquals(ROWS / 2, dsl.fetchOne("SELECT count(*) FROM " + SCHEMA
                 + ".test_chunks_partitioned_m1").get(0, Integer.class), "rows under model m1");
@@ -148,6 +156,41 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
                             ORDERED_COLUMNS, ROW_EXPRESSION, ORDERED_KINDS, dsl)),
                     "ordered key, chunk size " + chunkSize + ": each row in exactly one chunk");
         }
+    }
+
+    /**
+     * A four-column primary key with the bytea column first processes every row
+     * exactly once, so the packing and rendering are not only correct with bytea
+     * third.
+     */
+    @Test
+    void processesAFourColumnPrimaryKeyWithByteaFirstExactlyOnce() {
+        String label = uniqueLabel("four-primary-bytea-first");
+
+        Routines.runMigrationChunks(dsl.configuration(), APPEND, SCHEMA, BYTEA_FIRST, label,
+                7, 2, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+
+        assertEveryRowDoneOnce(TEST_CHUNKS_FOUR_BYTEA_FIRST, "bytea first");
+        assertTrue(runCompleted(label), "the bytea-first run completes");
+    }
+
+    /**
+     * An ordered-key run over a four-column unique index with the bytea column in
+     * the middle records every column and processes every row exactly once.
+     */
+    @Test
+    void processesAFourColumnOrderedKeyWithByteaMiddleExactlyOnce() {
+        String label = uniqueLabel("four-ordered-middle");
+
+        Routines.runMigrationChunks(dsl.configuration(), APPEND, SCHEMA, PLAIN, label, 7, 2, "t",
+                ChunkingStrategy.ordered_key, 1, 0, PLAIN_MIDDLE_INDEX, false, 3, 1000);
+
+        assertEveryRowDoneOnce(TEST_CHUNKS_FOUR, "ordered key with bytea middle");
+        assertTrue(runCompleted(label), "the bytea-middle ordered-key run completes");
+        var run = dsl.selectFrom(MIGRATION_RUN).where(MIGRATION_RUN.LABEL.eq(label)).fetchOne();
+        assertArrayEquals(new String[]{"embedding_model", "chash", "tenant_id", "collection"},
+                run.getOrderedKeyColumns(), "the key columns in index order");
+        assertArrayEquals(MIDDLE_KINDS, run.getOrderedKeyKinds(), "the key kinds, bytea middle");
     }
 
     /**

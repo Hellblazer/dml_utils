@@ -23,7 +23,9 @@ final class ChunksFixture {
     static final String SCHEMA = "dml_utils_fixtures";
     static final String PLAIN = "test_chunks_four";
     static final String PARTITIONED = "test_chunks_partitioned";
+    static final String BYTEA_FIRST = "test_chunks_four_bytea_first";
     static final String PLAIN_ORDERED_INDEX = "test_chunks_four_model_idx";
+    static final String PLAIN_MIDDLE_INDEX = "test_chunks_four_middle_idx";
     static final String PARTITIONED_ORDERED_INDEX = "test_chunks_partitioned_model_idx";
 
     /**

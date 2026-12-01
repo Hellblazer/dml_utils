@@ -990,6 +990,37 @@ CREATE UNIQUE INDEX IF NOT EXISTS test_chunks_four_model_idx
 COMMENT ON INDEX dml_utils_fixtures.test_chunks_four_model_idx IS
     'Fixture: a valid four-column ordered key (text, text, text, bytea) with the bytea column last.';
 
+CREATE UNIQUE INDEX IF NOT EXISTS test_chunks_four_middle_idx
+    ON dml_utils_fixtures.test_chunks_four (embedding_model, chash, tenant_id, collection);
+
+COMMENT ON INDEX dml_utils_fixtures.test_chunks_four_middle_idx IS
+    'Fixture: a valid four-column ordered key (text, bytea, text, text) with the bytea column in the middle.';
+
+-- The same four columns with the bytea column first, so a primary-key run covers
+-- a bytea key position other than third.
+CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_chunks_four_bytea_first
+(
+    tenant_id       text  NOT NULL,
+    collection      text  NOT NULL,
+    chash           bytea NOT NULL,
+    embedding_model text  NOT NULL,
+    payload         text,
+    PRIMARY KEY (chash, tenant_id, collection, embedding_model)
+);
+
+COMMENT ON TABLE dml_utils_fixtures.test_chunks_four_bytea_first IS
+    'Fixture: the nexus.chunks columns with a four-column primary key whose bytea column is first.';
+COMMENT ON COLUMN dml_utils_fixtures.test_chunks_four_bytea_first.tenant_id IS
+    'Fixture second primary-key column (text).';
+COMMENT ON COLUMN dml_utils_fixtures.test_chunks_four_bytea_first.collection IS
+    'Fixture third primary-key column (text).';
+COMMENT ON COLUMN dml_utils_fixtures.test_chunks_four_bytea_first.chash IS
+    'Fixture first primary-key column (bytea).';
+COMMENT ON COLUMN dml_utils_fixtures.test_chunks_four_bytea_first.embedding_model IS
+    'Fixture fourth primary-key column (text).';
+COMMENT ON COLUMN dml_utils_fixtures.test_chunks_four_bytea_first.payload IS
+    'Fixture payload column.';
+
 -- The same table partitioned two levels, as nexus.chunks is: list-partitioned by
 -- embedding_model, then each model's partition by tenant_id, with a default leaf
 -- under each model for the other tenants. Every partition key is in the primary

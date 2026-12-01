@@ -9,6 +9,7 @@ DROP TABLE IF EXISTS
     dml_utils_fixtures.test_chunks_partitioned_m2,
     dml_utils_fixtures.test_chunks_partitioned,
     dml_utils_fixtures.test_chunks_four,
+    dml_utils_fixtures.test_chunks_four_bytea_first,
     dml_utils_fixtures.test_bytea_partitioned_alpha,
     dml_utils_fixtures.test_bytea_partitioned_beta,
     dml_utils_fixtures.test_bytea_partitioned,
