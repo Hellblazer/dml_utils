@@ -76,3 +76,8 @@ rollback file says so.
 - The fixture that proved the rejection of a fourth column is now five columns.
   The benchmark scripts still build keys of one to three columns; they are not
   part of the library.
+- The comments in `005-create-domains.sql` and `008-add-bytea-key-kind.sql`
+  still describe the original three-column limit. They are left unchanged
+  deliberately: those changesets are already applied, and editing an applied
+  changeset changes its Liquibase checksum. The current limit is defined by this
+  ADR, the four-column shape checks and changesets 012 to 014.
