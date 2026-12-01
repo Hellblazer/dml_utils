@@ -80,6 +80,7 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
     @AfterEach
     void dropHelperFunction() {
         dsl.execute("DROP FUNCTION IF EXISTS public.mark_chunk(text, text, bytea, text)");
+        dsl.execute("DROP FUNCTION IF EXISTS public.mark_chunk_partitioned(text, text, bytea, text)");
     }
 
     /**
@@ -248,6 +249,58 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
         assertTrue(plan.getOSqlText().contains("pg_catalog.decode("),
                 "the stored chunk renders the bytea range: " + plan.getOSqlText());
         assertNotNull(plan.getOPlan(), "the row carries the JSON plan");
+    }
+
+    /**
+     * A function over a four-column key works with the ordered-key strategy: the
+     * wrapper resolves the four-column index and passes the key columns in index
+     * order.
+     */
+    @Test
+    void appliesAFunctionOverAFourColumnOrderedKey() {
+        createFunction("mark_chunk", PLAIN);
+        String label = uniqueLabel("four-function-ordered");
+
+        Routines.runFunctionOverTable(dsl.configuration(), SCHEMA, PLAIN, "public", "mark_chunk",
+                50, 2, label, null, ChunkingStrategy.ordered_key, 1, 0, PLAIN_ORDERED_INDEX,
+                false, 3, 1000);
+
+        assertTrue(runCompleted(label), "the ordered-key function run completes");
+        assertEveryRowDoneOnce(TEST_CHUNKS_FOUR, "function over an ordered four-column key");
+    }
+
+    /**
+     * A function over a four-column key works partition-wise: each leaf is chunked
+     * by its four-column primary key and the function is called for every row.
+     */
+    @Test
+    void appliesAFunctionOverAFourColumnPartitionWise() {
+        createFunction("mark_chunk_partitioned", PARTITIONED);
+        String label = uniqueLabel("four-function-partition-wise");
+
+        Routines.runFunctionOverTable(dsl.configuration(), SCHEMA, PARTITIONED, "public",
+                "mark_chunk_partitioned", 50, 2, label, null, ChunkingStrategy.primary_key,
+                1, 0, null, true, 3, 1000);
+
+        assertTrue(runCompleted(label), "the partition-wise function run completes");
+        assertEveryRowDoneOnce(TEST_CHUNKS_PARTITIONED,
+                "function over a partition-wise four-column key");
+    }
+
+    /**
+     * Creates the four-column mark function for one of the fixtures.
+     *
+     * @param functionName the function name in the public schema
+     * @param table        the driving table's name
+     */
+    private void createFunction(String functionName, String table) {
+        dsl.execute("CREATE OR REPLACE FUNCTION public." + functionName
+                + "(tenant text, coll text, h bytea, model text)"
+                + " RETURNS void LANGUAGE sql AS $$"
+                + " UPDATE dml_utils_fixtures." + table
+                + " SET payload = coalesce(payload, '') || 'x'"
+                + " WHERE tenant_id = tenant AND collection = coll AND chash = h"
+                + " AND embedding_model = model $$");
     }
 
     /**
