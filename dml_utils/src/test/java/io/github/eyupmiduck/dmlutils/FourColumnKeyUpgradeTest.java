@@ -45,6 +45,12 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                 + " OR (pg_catalog.cardinality(" + prefix + "_columns) BETWEEN 1 AND 3"
                 + " AND pg_catalog.cardinality(" + prefix + "_kinds)"
                 + "     = pg_catalog.cardinality(" + prefix + "_columns)"
+                + " AND CASE WHEN pg_catalog.array_ndims(" + prefix + "_columns) = 1"
+                + "     THEN pg_catalog.array_position(" + prefix + "_columns, NULL::name) IS NULL"
+                + "     ELSE FALSE END"
+                + " AND CASE WHEN pg_catalog.array_ndims(" + prefix + "_kinds) = 1"
+                + "     THEN pg_catalog.array_position(" + prefix + "_kinds, NULL::text) IS NULL"
+                + "     ELSE FALSE END"
                 + " AND " + prefix + "_kinds <@ ARRAY ['bigint', 'text', 'uuid', 'timestamptz', 'bytea']::text[])";
     }
 
