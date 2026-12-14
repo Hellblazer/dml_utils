@@ -55,7 +55,7 @@
         <liquibase.version>5.0.4</liquibase.version>
         <jooq.version>3.21.10</jooq.version>
         <jakarta-xml-bind.version>4.0.6</jakarta-xml-bind.version>
-        <testcontainers-jooq-codegen.version>0.0.4</testcontainers-jooq-codegen.version>
+        <testcontainers-jooq-codegen.version>0.0.5</testcontainers-jooq-codegen.version>
         <liquibase-validation.version>1.15.2</liquibase-validation.version>
         <flatten.version>1.10.1</flatten.version>
         <build-helper.version>3.9.0</build-helper.version>
