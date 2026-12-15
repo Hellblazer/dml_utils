@@ -3,7 +3,8 @@
 Status: Implemented (ADR 0007). Date: 2026-12-14.
 
 Design: [ADR 0007](../adr/0007-chunk-execution-in-long-lived-workers.md).
-Before-implementation real-routine baseline: [`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
+Before-implementation real-routine baseline: [
+`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
 Post-implementation benchmark sweep: tracked by `dml-azl.12` (the implementation and
 documentation landed first; when that sweep runs, link its results alongside the
 baseline above). The stripped-down probe measurements in ADR 0007 show the

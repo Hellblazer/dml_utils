@@ -217,8 +217,8 @@ and a run that is already complete is a no-op. To change the SQL of an existing 
 
 Every chunk pays a fixed per-chunk cost (claim, render, execute, completion
 update and commit). The post-implementation worker-pool probe measured that
-fixed cost at about **2.4 ms per chunk** at one thread with long-lived workers
-(versus about 10 ms/chunk with a fresh worker per chunk; about 0.5 ms/chunk with
+fixed cost at about **2.4 ms per chunk** at one thread with long-lived workers (versus about 10 ms/chunk with a fresh
+worker per chunk; about 0.5 ms/chunk with
 `synchronous_commit = off` in that probe). The full real-routine benchmark sweep
 is tracked separately.
 
@@ -644,8 +644,8 @@ function with `dml_utils.set_migration_run_function`. See
   needs. The run stores the resolved descriptor; a resume re-validates it and
   fails with `55000` if the index changed. The chunk SQL must not modify the key
   columns.
-- Metadata writes are delegated to owner-owned `SECURITY DEFINER` helpers
-  (`claim_next_migration_boundary`, `complete_migration_boundary`,
+- Metadata writes are delegated to owner-owned `SECURITY DEFINER` helpers (`claim_next_migration_boundary`,
+  `complete_migration_boundary`,
   `complete_migration_run`, `mark_migration_run_cancelled`, and
   `record_migration_error`) so the invoker-owned worker does not need direct DML
   on `dml_utils_data`. Those helpers are callable by the caller because the
@@ -819,7 +819,8 @@ SELECT dml_utils.cancel_migration_run(i_label => 'events-region-backfill');
 ```
 
 Cancellation is terminal and wins over pause: the coordinator stops/cancels the
-running workers and marks the run and its remaining boundaries cancelled. Archive it before starting a new run with the same label.
+running workers and marks the run and its remaining boundaries cancelled. Archive it before starting a new run with the
+same label.
 
 To re-run a label from scratch (for example after changing the chunk size),
 archive the current run first; then the label is free again:
