@@ -15,8 +15,8 @@ Findings:
    commits. Every statement the chunk runs (the wrapper `SELECT`, the PL/pgSQL
    helpers, the chunk SQL itself) is parsed and planned in a process whose
    catalog, relation and plan caches are empty.
-2. **Parse and plan count is not the cost; the cold backend is.** In a probe
-   (method below), parsing and planning the chunk SQL in a warm backend cost
+2. **Parse and plan count is not the cost; the cold backend is.** In a probe (method below), parsing and planning the
+   chunk SQL in a warm backend cost
    roughly 0.05 ms or less per chunk; a literal statement, `EXECUTE ... USING`
    and a `PREPARE`d statement were within noise of each other. Starting a fresh
    worker and planning in it cost about **7.5 ms per chunk**, about three
@@ -56,9 +56,9 @@ session (a `CALL` with `COMMIT`s between steps):
 - **Key strategies** (`primary_key`, `ordered_key`):
   `functions/dml_utils_lib/prepare_chunk_sql_render.sql` (`:229` in the
   coordinator):
-  - validates the template;
-  - replaces `<driving_table>` and `<chunking_clause>` with sentinel characters;
-  - quotes the key columns and resolves their collations.
+    - validates the template;
+    - replaces `<driving_table>` and `<chunking_clause>` with sentinel characters;
+    - quotes the key columns and resolves their collations.
 - **`blocks`**: no run-level preparation.
 
 ### Once per chunk, in the coordinator
@@ -67,18 +67,17 @@ session (a `CALL` with `COMMIT`s between steps):
    boundary that is not in flight. It returns the start and end key values as
    text arrays, and the leaf for a partition-wise run.
 2. The chunk is rendered to a complete SQL string with literal values:
-   - **Key strategies:** `functions/dml_utils_lib/render_prepared_chunk_sql.sql`
-     calls `build_chunk_boundary_literals` (validated, explicitly cast literals)
-     and `build_chunk_range_boxes`. That builds a disjunction of axis-aligned
-     boxes, for example
-     `(t.a = 1 AND t.b >= 5) OR (t.a > 1 AND t.a < 9) OR (t.a = 9 AND t.b < 3)`.
-     Its shape depends on the first key column where start and end differ, and
-     on whether the chunk is the final one.
-   - **`blocks`:** `functions/dml_utils_lib/render_block_chunk_sql.sql` renders
-     `t.ctid >= '(s,0)'::tid AND t.ctid < '(e,0)'::tid`. It re-runs
-     `assert_chunking_template` on every chunk.
-3. The coordinator launches a worker with the rendered SQL as a literal
-   (`coordinate_migration_chunks.sql:322-327`):
+    - **Key strategies:** `functions/dml_utils_lib/render_prepared_chunk_sql.sql`
+      calls `build_chunk_boundary_literals` (validated, explicitly cast literals)
+      and `build_chunk_range_boxes`. That builds a disjunction of axis-aligned
+      boxes, for example
+      `(t.a = 1 AND t.b >= 5) OR (t.a > 1 AND t.a < 9) OR (t.a = 9 AND t.b < 3)`.
+      Its shape depends on the first key column where start and end differ, and
+      on whether the chunk is the final one.
+    - **`blocks`:** `functions/dml_utils_lib/render_block_chunk_sql.sql` renders
+      `t.ctid >= '(s,0)'::tid AND t.ctid < '(e,0)'::tid`. It re-runs
+      `assert_chunking_template` on every chunk.
+3. The coordinator launches a worker with the rendered SQL as a literal (`coordinate_migration_chunks.sql:322-327`):
 
    ```sql
    SELECT dml_utils_lib.process_migration_chunk(<run_id>, <boundary_no>, '<rendered chunk SQL>')
@@ -103,13 +102,13 @@ The worker is a new background process; it exits after this one statement.
 
 All of the work below happens in a cold backend:
 
-| Statement | Parsed/planned per chunk | Why it is not reused |
-|-----------|--------------------------|----------------------|
-| Wrapper `SELECT dml_utils_lib.process_migration_chunk(...)` | 1 | New backend; also a unique literal string |
-| PL/pgSQL compile of `process_migration_chunk`, `claim_migration_boundary`, `complete_migration_boundary` | 3 compiles | The PL/pgSQL function cache is per backend |
-| Static SQL inside those helpers (claim, complete, run-counter update) | one plan per statement | The SPI plan cache is per backend |
-| Chunk SQL via `EXECUTE` | 1 | `EXECUTE` never caches; the backend is new anyway |
-| Catalog, relcache and statistics lookups for the driving table, its indexes, the target and the metadata tables | every one is a cache miss | Caches are per backend |
+| Statement                                                                                                       | Parsed/planned per chunk  | Why it is not reused                              |
+|-----------------------------------------------------------------------------------------------------------------|---------------------------|---------------------------------------------------|
+| Wrapper `SELECT dml_utils_lib.process_migration_chunk(...)`                                                     | 1                         | New backend; also a unique literal string         |
+| PL/pgSQL compile of `process_migration_chunk`, `claim_migration_boundary`, `complete_migration_boundary`        | 3 compiles                | The PL/pgSQL function cache is per backend        |
+| Static SQL inside those helpers (claim, complete, run-counter update)                                           | one plan per statement    | The SPI plan cache is per backend                 |
+| Chunk SQL via `EXECUTE`                                                                                         | 1                         | `EXECUTE` never caches; the backend is new anyway |
+| Catalog, relcache and statistics lookups for the driving table, its indexes, the target and the metadata tables | every one is a cache miss | Caches are per backend                            |
 
 The coordinator's own static SQL is planned once and then reused, because it
 runs in a long-lived session. Its per-chunk work is string building and a
@@ -122,9 +121,9 @@ same structure, run to separate the costs. Use them to compare options, not as
 absolute figures.
 
 - **Environment:**
-  - the repo's `dml-utils-postgres:17-alpine` image (PostgreSQL 17.11, `pg_background` 2.0);
-  - defaults: `fsync` and `synchronous_commit` on;
-  - Docker on the benchmark laptop (i7-12700H, 20 CPUs).
+    - the repo's `dml-utils-postgres:17-alpine` image (PostgreSQL 17.11, `pg_background` 2.0);
+    - defaults: `fsync` and `synchronous_commit` on;
+    - Docker on the benchmark laptop (i7-12700H, 20 CPUs).
 - **Data:** a 300,000-row `src(id bigint primary key, payload text)` table.
 - **Workload:** 300 chunks of 1,000 rows each. Each chunk runs
   `INSERT INTO tgt SELECT ... WHERE (t.id >= <lo>::bigint AND t.id < <hi>::bigint)`,
@@ -132,20 +131,20 @@ absolute figures.
   boundary table.
 - **Runs:** each variant ran twice; per-chunk figures are total time / 300.
 
-| Variant | ms per chunk | What it isolates |
-|---------|-------------:|------------------|
-| A. Fresh worker per chunk, PL/pgSQL wrapper (today's shape) | 9.96–10.32 | Baseline |
-| I. Fresh worker per chunk, bare literal `INSERT` (no PL/pgSQL) | 9.89 | PL/pgSQL compile cost is negligible |
-| G. Fresh worker running `SELECT 1` | 4.25–4.29 | Process start, attach and result-queue floor |
-| H. One session loop, `COMMIT` per chunk, literal `EXECUTE` | 2.39 | Chunk work plus one WAL flush per chunk |
-| E. One long-lived worker, `COMMIT` per chunk, literal `EXECUTE` | 2.38–3.05 | **Proposed design** |
-| F. As E, static SQL (cached plan) | 2.34–2.36 | Plan reuse saves almost nothing over E |
-| J. As E, `synchronous_commit = off` | 0.50 | Removes the WAL flush wait |
-| B. One session, no commits, literal `EXECUTE` | 0.46–0.51 | Parse, plan and execute in a warm backend |
-| C. One session, no commits, `EXECUTE ... USING` | 0.44–0.46 | Parameterised; no plan cache |
-| D. One session, no commits, `PREPARE` once and `EXECUTE` per chunk | 0.45–0.51 | Plan cache |
-| L. Four slots, fresh worker per chunk (today's shape) | 3.81 wall | Today's design at four threads |
-| K. Four long-lived workers, `COMMIT` per chunk | 1.51 wall | Proposed design at four threads |
+| Variant                                                            | ms per chunk | What it isolates                             |
+|--------------------------------------------------------------------|-------------:|----------------------------------------------|
+| A. Fresh worker per chunk, PL/pgSQL wrapper (today's shape)        |   9.96–10.32 | Baseline                                     |
+| I. Fresh worker per chunk, bare literal `INSERT` (no PL/pgSQL)     |         9.89 | PL/pgSQL compile cost is negligible          |
+| G. Fresh worker running `SELECT 1`                                 |    4.25–4.29 | Process start, attach and result-queue floor |
+| H. One session loop, `COMMIT` per chunk, literal `EXECUTE`         |         2.39 | Chunk work plus one WAL flush per chunk      |
+| E. One long-lived worker, `COMMIT` per chunk, literal `EXECUTE`    |    2.38–3.05 | **Proposed design**                          |
+| F. As E, static SQL (cached plan)                                  |    2.34–2.36 | Plan reuse saves almost nothing over E       |
+| J. As E, `synchronous_commit = off`                                |         0.50 | Removes the WAL flush wait                   |
+| B. One session, no commits, literal `EXECUTE`                      |    0.46–0.51 | Parse, plan and execute in a warm backend    |
+| C. One session, no commits, `EXECUTE ... USING`                    |    0.44–0.46 | Parameterised; no plan cache                 |
+| D. One session, no commits, `PREPARE` once and `EXECUTE` per chunk |    0.45–0.51 | Plan cache                                   |
+| L. Four slots, fresh worker per chunk (today's shape)              |    3.81 wall | Today's design at four threads               |
+| K. Four long-lived workers, `COMMIT` per chunk                     |    1.51 wall | Proposed design at four threads              |
 
 Reading the table:
 
@@ -185,29 +184,29 @@ The coordinator launches up to `i_threads` workers once per run. Each runs
 loops:
 
 1. **Check run state.**
-   - Read `migration_run.cancelled_at` and `paused_at`, and a new run-level
-     abort flag (see "Failure" below).
-   - Exit if the run is cancelled, paused or aborting.
+    - Read `migration_run.cancelled_at` and `paused_at`, and a new run-level
+      abort flag (see "Failure" below).
+    - Exit if the run is cancelled, paused or aborting.
 2. **Claim the next boundary.** Call a new `SECURITY DEFINER` helper,
    `claim_next_migration_boundary`. It uses the same query as
    `next_migration_chunk`, but selects with `ORDER BY boundary_no LIMIT 1 FOR
    UPDATE SKIP LOCKED` instead of excluding an in-flight array, and returns the
    boundary, leaf, start/end values and final flag.
-   - `SKIP LOCKED` replaces the coordinator's `l_in_flight_boundaries`
-     bookkeeping.
-   - It also replaces the `P0C01` "another coordinator won" path: a locked row
-     is skipped, and a completed one is not selected.
-   - Exit when nothing is left.
+    - `SKIP LOCKED` replaces the coordinator's `l_in_flight_boundaries`
+      bookkeeping.
+    - It also replaces the `P0C01` "another coordinator won" path: a locked row
+      is skipped, and a completed one is not selected.
+    - Exit when nothing is left.
 3. **Render the chunk.** The worker calls `prepare_chunk_sql_render` once at
    start (per leaf, for a partition-wise run), then `render_prepared_chunk_sql`
    or `render_block_chunk_sql` for each boundary. That is the same literal SQL
    as today, rendered in the worker instead of the coordinator.
 4. **Execute the chunk.** `EXECUTE` the rendered SQL, read `ROW_COUNT`, and call
    `complete_migration_boundary`.
-   - The DML and its completion stay in one transaction, as today.
-   - Run this inside a `BEGIN ... EXCEPTION` block so a transient error can be
-     retried. `COMMIT` must stay outside the block, the same constraint that
-     shaped the coordinator's state machine (ADR 0004).
+    - The DML and its completion stay in one transaction, as today.
+    - Run this inside a `BEGIN ... EXCEPTION` block so a transient error can be
+      retried. `COMMIT` must stay outside the block, the same constraint that
+      shaped the coordinator's state machine (ADR 0004).
 5. **`COMMIT`.**
 6. **Throttle.** Sleep `sleep_ms` in 100 ms slices that re-check pause and
    cancel. This preserves today's meaning: wait after a successful chunk before
@@ -249,18 +248,18 @@ thousands of chunks.
   start before an earlier, locked one finishes, but that is also true today
   with several threads.
 - **Partition-wise runs.**
-  - The worker reads the leaf from the claimed row, as `next_migration_chunk`
-    does now.
-  - The live-tree check against the manifest, `assert_live_leaf_matches_manifest`,
-    can run per leaf change in the worker. That gives a stronger guarantee than
-    today's once-per-`CALL` check (see the review finding about checking the
-    tree once per call).
+    - The worker reads the leaf from the claimed row, as `next_migration_chunk`
+      does now.
+    - The live-tree check against the manifest, `assert_live_leaf_matches_manifest`,
+      can run per leaf change in the worker. That gives a stronger guarantee than
+      today's once-per-`CALL` check (see the review finding about checking the
+      tree once per call).
 - **Security.**
-  - Unchanged: the worker runs as the launching role, and the chunk SQL still
-    runs `SECURITY INVOKER`.
-  - The new claim helper is `SECURITY DEFINER`, so it needs the same
-    `SET search_path` and grant treatment as `claim_migration_boundary` (see
-    the `search_path` issue `dml-aw7.30`).
+    - Unchanged: the worker runs as the launching role, and the chunk SQL still
+      runs `SECURITY INVOKER`.
+    - The new claim helper is `SECURITY DEFINER`, so it needs the same
+      `SET search_path` and grant treatment as `claim_migration_boundary` (see
+      the `search_path` issue `dml-aw7.30`).
 - **Cancellation and timeouts.** A statement timeout or cancel now hits a
   worker that may be partway through many chunks. Committed chunks stay done;
   the in-progress chunk rolls back. That is the same guarantee as today, per
@@ -270,13 +269,13 @@ thousands of chunks.
   skips the drain, would be rewritten here. Fix them together rather than
   twice.
 - **Tests.** Existing behaviour tests should carry over:
-  - resume, pause, cancel, retry, failure latch, throttle;
-  - partition-wise manifests;
-  - `ROW_COUNT` for the `run_function_over_table` SELECT template.
+    - resume, pause, cancel, retry, failure latch, throttle;
+    - partition-wise manifests;
+    - `ROW_COUNT` for the `run_function_over_table` SELECT template.
 
   New tests are needed for:
-  - the worker's `backend_xmin` advancing between chunks;
-  - two concurrent coordinators sharing a run through `SKIP LOCKED`.
+    - the worker's `backend_xmin` advancing between chunks;
+    - two concurrent coordinators sharing a run through `SKIP LOCKED`.
 
 ### 2. Asynchronous commit for chunk transactions (optional, after option 1)
 
@@ -290,11 +289,11 @@ should stay `on`.
   crash, and loses each one whole. After recovery those boundaries are simply
   pending again, and a resume redoes them consistently.
 - **What it costs.**
-  - Up to about three times `wal_writer_delay` of committed chunk work can be
-    lost on a crash and must be redone.
-  - Chunk SQL with external side effects (notifications, calls out through
-    extensions) could repeat.
-  - With synchronous replication, the standby wait is skipped too.
+    - Up to about three times `wal_writer_delay` of committed chunk work can be
+      lost on a crash and must be redone.
+    - Chunk SQL with external side effects (notifications, calls out through
+      extensions) could repeat.
+    - With synchronous replication, the standby wait is skipped too.
 - **Benefit.** In the probe it removed about 1.9 ms per chunk, from 2.4 ms to
   0.5 ms. It matters most for small chunks and many threads.
 
@@ -316,17 +315,17 @@ should stay `on`.
 - **Generic plans lose the per-chunk estimates.** A prepared statement switches
   to a generic plan after five executions if the generic plan's estimated cost
   is not worse.
-  - The generic plan estimates `col >= $1 AND col < $2` with default range
-    selectivity, not the chunk's actual range.
-  - The box predicate with explicitly cast literals was chosen so the planner
-    gets accurate per-chunk estimates. `RenderChunkSqlTest.estimatesAMidTableChunkAccurately`
-    covers this, and it is why the row-comparison form was rejected.
-  - Under skew, or for templates that join other tables, a generic plan can be
-    much worse than any custom plan.
-  - `plan_cache_mode = force_custom_plan` avoids that risk, but then every chunk
-    is planned anyway and only the parse is saved.
+    - The generic plan estimates `col >= $1 AND col < $2` with default range
+      selectivity, not the chunk's actual range.
+    - The box predicate with explicitly cast literals was chosen so the planner
+      gets accurate per-chunk estimates. `RenderChunkSqlTest.estimatesAMidTableChunkAccurately`
+      covers this, and it is why the row-comparison form was rejected.
+    - Under skew, or for templates that join other tables, a generic plan can be
+      much worse than any custom plan.
+    - `plan_cache_mode = force_custom_plan` avoids that risk, but then every chunk
+      is planned anyway and only the parse is saved.
 - **Many shapes.** The box predicate's text depends on the first differing key
-  column and on the final-chunk flag. An n-column key has up to about 2(n+1)
+  column and on the final-chunk flag. An n-column key has up to about 2 (n+1)
   shapes, so a prepared design needs one statement per shape plus padding
   rules. That is significant complexity for a sub-0.05 ms gain.
 
@@ -377,19 +376,20 @@ Before and after implementing option 1, measure with the existing
    `SELECT 1 FROM <driving_table> WHERE <chunking_clause> AND false`. The chunk
    time is then almost entirely fixed per-chunk overhead.
 2. Record, per run:
-   - mean chunk time at chunk sizes 100, 1,000 and 10,000 rows, for 1, 4 and 16
-     threads;
-   - with `pg_stat_statements` and `pg_stat_statements.track_planning = on`, the
-     planning time and call counts of the chunk statements;
-   - the WAL volume (`pg_stat_wal`) and the peak `backend_xmin` age while the run
-     is active.
+    - mean chunk time at chunk sizes 100, 1,000 and 10,000 rows, for 1, 4 and 16
+      threads;
+    - with `pg_stat_statements` and `pg_stat_statements.track_planning = on`, the
+      planning time and call counts of the chunk statements;
+    - the WAL volume (`pg_stat_wal`) and the peak `backend_xmin` age while the run
+      is active.
 3. Expected result: today's fixed overhead on the near-free template should be
    roughly 8–12 ms per chunk, falling to roughly 2–3 ms with option 1 (and under
    1 ms with option 2) on the same hardware. If not, the probe misjudged where
    the time goes, and the design should be revisited before going further.
 
 The baseline (before implementation) is recorded in
-[`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
+[
+`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
 
 ## Suggested work items
 
@@ -400,10 +400,10 @@ The baseline (before implementation) is recorded in
 3. Simplify the coordinator to launch, wait, cancel and finalize. Fold in the
    open review items about drain and cancellation.
 4. Add tests:
-   - the worker horizon advances between chunks;
-   - two coordinators share a run;
-   - retry and failure-latch behaviour in the worker;
-   - throttle semantics.
+    - the worker horizon advances between chunks;
+    - two coordinators share a run;
+    - retry and failure-latch behaviour in the worker;
+    - throttle semantics.
 5. Optional: add the `synchronous_commit` run setting, with documentation of
    the redo-on-crash trade-off.
 6. Validate the `blocks` template once per run.

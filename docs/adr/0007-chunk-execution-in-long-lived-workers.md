@@ -16,21 +16,22 @@ process start-up, attach and teardown.
 A stripped-down probe with the same structure (300 chunks of 1,000 rows,
 PostgreSQL 17, `pg_background` 2.0, 300,000-row source) isolated the costs:
 
-| Shape | ms per chunk |
-|-------|-------------:|
-| Fresh worker per chunk (today's shape) | ~10 |
-| Fresh worker running `SELECT 1` (process floor) | ~4.3 |
-| One long-lived worker, `COMMIT` per chunk | ~2.4 |
-| The same with `synchronous_commit = off` | ~0.5 |
+| Shape                                                     | ms per chunk |
+|-----------------------------------------------------------|-------------:|
+| Fresh worker per chunk (today's shape)                    |          ~10 |
+| Fresh worker running `SELECT 1` (process floor)           |         ~4.3 |
+| One long-lived worker, `COMMIT` per chunk                 |         ~2.4 |
+| The same with `synchronous_commit = off`                  |         ~0.5 |
 | Literal vs `EXECUTE ... USING` vs `PREPARE`, warm backend | within ~0.05 |
-| Four threads: fresh workers vs long-lived workers (wall) | 3.8 vs 1.5 |
+| Four threads: fresh workers vs long-lived workers (wall)  |   3.8 vs 1.5 |
 
 The probe also verified that `pg_background` 2.0 workers can `COMMIT` inside a
 top-level `CALL`, and that a looping worker's `backend_xmin` advances after every
 commit.
 
 The real-routines baseline is recorded in
-[`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
+[
+`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
 On 100,000 rows and a one-column primary key at one thread, `primary_key` took
 17.31 / 18.48 / 19.93 ms/chunk for `noop` chunks of 100 / 1,000 / 10,000 rows and
 17.06 / 18.32 / 26.58 ms/chunk for the `insert` workload. Fresh workers planned
@@ -169,8 +170,8 @@ chunk. Two PostgreSQL behaviours were verified on PG17 and PG19:
 
 - `pg_background` workers inherit role/database/session GUCs at launch (the
   extension overwrites `application_name` at launch; the worker sets it again);
-- `set_config('statement_timeout', '0', false)` inside the worker's `CALL` does
-  **not** disarm the timer already armed for that top-level statement. A
+- `set_config('statement_timeout', '0', false)` inside the worker's `CALL` does **not** disarm the timer already armed
+  for that top-level statement. A
   multi-statement launch such as `SET statement_timeout TO 0; CALL ...` runs in
   an implicit transaction block, so the worker's internal `COMMIT` fails with
   `2D000`.
@@ -284,4 +285,5 @@ run-level view. Note that `pg_stat_activity.backend_type` for these workers is
   PG17+, but its violation is a FATAL with an outcome that looks clean unless
   `finished_at`/outcome coherence is checked explicitly.
 - The benchmark baseline and raw per-run statistics are in
-  [`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
+  [
+  `benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).

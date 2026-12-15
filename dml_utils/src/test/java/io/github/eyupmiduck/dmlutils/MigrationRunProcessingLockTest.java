@@ -208,23 +208,23 @@ class MigrationRunProcessingLockTest extends PostgresTestBase {
 
             Routines.acquireMigrationRunProcessingLock(firstDsl.configuration(), runId);
             assertTrue(Routines.migrationRunCoordinatorAlive(
-                    dsl.configuration(), runId, firstPid),
+                            dsl.configuration(), runId, firstPid),
                     "the holder pid is alive while it holds the lock");
             assertFalse(Routines.migrationRunCoordinatorAlive(
-                    dsl.configuration(), runId, secondPid),
+                            dsl.configuration(), runId, secondPid),
                     "a different pid is not the coordinator");
 
             Routines.releaseMigrationRunProcessingLock(firstDsl.configuration(), runId);
             assertFalse(Routines.migrationRunCoordinatorAlive(
-                    dsl.configuration(), runId, firstPid),
+                            dsl.configuration(), runId, firstPid),
                     "release makes the old pid not alive");
 
             Routines.acquireMigrationRunProcessingLock(secondDsl.configuration(), runId);
             assertTrue(Routines.migrationRunCoordinatorAlive(
-                    dsl.configuration(), runId, secondPid),
+                            dsl.configuration(), runId, secondPid),
                     "the new holder pid is alive after takeover");
             assertFalse(Routines.migrationRunCoordinatorAlive(
-                    dsl.configuration(), runId, firstPid),
+                            dsl.configuration(), runId, firstPid),
                     "the old pid is not mistaken for the new coordinator");
             Routines.releaseMigrationRunProcessingLock(secondDsl.configuration(), runId);
         }
