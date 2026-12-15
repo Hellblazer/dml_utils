@@ -1,6 +1,6 @@
 # Proposal: reduce per-chunk execution overhead (worker reuse, not prepared statements)
 
-Status: proposal, not implemented. Date: 2026-12-14.
+Status: Accepted, see [ADR 0007](../adr/0007-chunk-execution-in-long-lived-workers.md). Date: 2026-12-14.
 
 ## Summary
 
