@@ -9,12 +9,10 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.migration_run_attempt_failed(
     SET search_path = pg_catalog, pg_temp
 AS
 $$
-SELECT EXISTS (
-    SELECT 1
-    FROM dml_utils_data.migration_error AS error_row
-    WHERE error_row.run_id = i_run_id
-      AND error_row.created_at >= i_attempt_started_at
-);
+SELECT EXISTS (SELECT 1
+               FROM dml_utils_data.migration_error AS error_row
+               WHERE error_row.run_id = i_run_id
+                 AND error_row.created_at >= i_attempt_started_at);
 $$;
 
 COMMENT ON FUNCTION dml_utils_lib.migration_run_attempt_failed IS

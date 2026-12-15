@@ -726,6 +726,7 @@ non-heap relation.
 so the worker can complete it.
 
 ###
+
 `dml_utils_lib.claim_next_migration_boundary(i_run_id, i_partition_wise, i_key_kinds, i_default_schema_name, i_default_table_name)`
 
 ```sql
@@ -1131,6 +1132,7 @@ not aligned; the argument domain rejects a NULL element or a non-1-D/non-1-based
 kinds array with `23514`.
 
 ###
+
 `dml_utils_lib.migration_chunk_render_inputs(i_run_id, i_boundary_no, i_partition_wise, i_key_kinds, i_default_schema_name, i_default_table_name)`
 
 ```sql

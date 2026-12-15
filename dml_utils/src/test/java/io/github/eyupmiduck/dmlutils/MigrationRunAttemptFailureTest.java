@@ -66,7 +66,7 @@ class MigrationRunAttemptFailureTest extends PostgresTestBase {
         OffsetDateTime attempt = clockTimestamp();
 
         assertFalse(Routines.migrationRunAttemptFailed(
-                dsl.configuration(), runId, attempt),
+                        dsl.configuration(), runId, attempt),
                 "an error from an earlier processing call must be ignored");
     }
 
