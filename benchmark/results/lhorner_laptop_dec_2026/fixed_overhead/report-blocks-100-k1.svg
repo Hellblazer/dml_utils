@@ -1,23 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420" font-family="sans-serif">
-  <rect width="760" height="420" fill="white"/>
-  <text x="402" y="26" font-size="16" font-weight="bold" text-anchor="middle">run_migration_chunks (blocks, key k1, chunk_size 100): mean total time vs threads</text>
-  <line x1="64" y1="356.0" x2="740" y2="356.0" stroke="#e6e6e6"/>
-  <text x="56" y="356.0" font-size="11" text-anchor="end" dominant-baseline="middle">0</text>
-  <line x1="64" y1="48.0" x2="740" y2="48.0" stroke="#e6e6e6"/>
-  <text x="56" y="48.0" font-size="11" text-anchor="end" dominant-baseline="middle">1</text>
-  <line x1="64" y1="48" x2="64" y2="356" stroke="#333"/>
-  <line x1="64" y1="356" x2="740" y2="356" stroke="#333"/>
-  <line x1="64.0" y1="356" x2="64.0" y2="360" stroke="#333"/>
-  <text x="64.0" y="374" font-size="10" text-anchor="middle">1</text>
-  <line x1="402.0" y1="356" x2="402.0" y2="360" stroke="#333"/>
-  <text x="402.0" y="374" font-size="10" text-anchor="middle">4</text>
-  <line x1="740.0" y1="356" x2="740.0" y2="360" stroke="#333"/>
-  <text x="740.0" y="374" font-size="10" text-anchor="middle">16</text>
-  <text x="402" y="408" font-size="12" text-anchor="middle">threads</text>
-  <text x="16" y="202" font-size="12" text-anchor="middle" transform="rotate(-90 16 202)">seconds (mean)</text>
-  <polyline fill="none" stroke="#2ca02c" stroke-width="2" points="64.0,274.8 402.0,318.7 740.0,328.1 "/>
-  <circle cx="64.0" cy="274.8" r="3" fill="#2ca02c"/>
-  <circle cx="402.0" cy="318.7" r="3" fill="#2ca02c"/>
-  <circle cx="740.0" cy="328.1" r="3" fill="#2ca02c"/>
-  <line x1="76" y1="60" x2="96" y2="60" stroke="#2ca02c" stroke-width="2"/><text x="102" y="60" font-size="12" dominant-baseline="middle">total elapsed time</text>
+    <rect width="760" height="420" fill="white"/>
+    <text x="402" y="26" font-size="16" font-weight="bold" text-anchor="middle">run_migration_chunks (blocks, key k1,
+        chunk_size 100): mean total time vs threads
+    </text>
+    <line x1="64" y1="356.0" x2="740" y2="356.0" stroke="#e6e6e6"/>
+    <text x="56" y="356.0" font-size="11" text-anchor="end" dominant-baseline="middle">0</text>
+    <line x1="64" y1="48.0" x2="740" y2="48.0" stroke="#e6e6e6"/>
+    <text x="56" y="48.0" font-size="11" text-anchor="end" dominant-baseline="middle">1</text>
+    <line x1="64" y1="48" x2="64" y2="356" stroke="#333"/>
+    <line x1="64" y1="356" x2="740" y2="356" stroke="#333"/>
+    <line x1="64.0" y1="356" x2="64.0" y2="360" stroke="#333"/>
+    <text x="64.0" y="374" font-size="10" text-anchor="middle">1</text>
+    <line x1="402.0" y1="356" x2="402.0" y2="360" stroke="#333"/>
+    <text x="402.0" y="374" font-size="10" text-anchor="middle">4</text>
+    <line x1="740.0" y1="356" x2="740.0" y2="360" stroke="#333"/>
+    <text x="740.0" y="374" font-size="10" text-anchor="middle">16</text>
+    <text x="402" y="408" font-size="12" text-anchor="middle">threads</text>
+    <text x="16" y="202" font-size="12" text-anchor="middle" transform="rotate(-90 16 202)">seconds (mean)</text>
+    <polyline fill="none" stroke="#2ca02c" stroke-width="2" points="64.0,274.8 402.0,318.7 740.0,328.1 "/>
+    <circle cx="64.0" cy="274.8" r="3" fill="#2ca02c"/>
+    <circle cx="402.0" cy="318.7" r="3" fill="#2ca02c"/>
+    <circle cx="740.0" cy="328.1" r="3" fill="#2ca02c"/>
+    <line x1="76" y1="60" x2="96" y2="60" stroke="#2ca02c" stroke-width="2"/>
+    <text x="102" y="60" font-size="12" dominant-baseline="middle">total elapsed time</text>
 </svg>

@@ -171,7 +171,7 @@ Each run calls `run_migration_chunks` once and reads the run's timestamps back:
 | `total_seconds`   | `completed_at - started_at`                                                        |
 | `pk_columns`      | the key columns, joined by `+` (`k1+k2`, or `created_at+id` for `ordered_key`)     |
 | `partition_wise`  | `yes` for a run inside the partitioned fixture, `no` otherwise                     |
-| `workload`        | the workload name (`insert` by default, `noop` for the near-free template)          |
+| `workload`        | the workload name (`insert` by default, `noop` for the near-free template)         |
 
 Warm-up runs are not recorded. `report.sh` groups the rows by `(strategy,
 chunk_size, pk_columns, partition_wise, workload)` and averages the timing
@@ -276,8 +276,8 @@ personal overrides in a gitignored `config.local.env` (copy
 | `BENCH_WARMUP_RUNS`                       | `1`                                           | unrecorded warm-up runs per thread value                                                   |
 | `BENCH_SQL`                               | INSERT into the target                        | the workload run once per chunk                                                            |
 | `BENCH_SQL_TEMPLATE`                      | empty                                         | optional template override applied to every strategy instead of the default INSERT         |
-| `BENCH_WORKLOAD`                          | `insert`                                      | workload name recorded in the CSV/report; `noop` selects the near-free preset             |
-| `BENCH_COLLECT_STATS`                     | `0`                                           | `1` collects planning, WAL and horizon statistics into `BENCH_STATS_CSV`                  |
+| `BENCH_WORKLOAD`                          | `insert`                                      | workload name recorded in the CSV/report; `noop` selects the near-free preset              |
+| `BENCH_COLLECT_STATS`                     | `0`                                           | `1` collects planning, WAL and horizon statistics into `BENCH_STATS_CSV`                   |
 | `BENCH_STATS_CSV`                         | `benchmark-stats.csv`                         | filename of the optional statistics CSV                                                    |
 | `BENCH_ORDERED_SQL`                       | INSERT into the ordered target                | the ordered-key workload                                                                   |
 | `BENCH_MAX_WORKER_PROCESSES`              | `30`                                          | must cover `BENCH_THREADS_TO`                                                              |
