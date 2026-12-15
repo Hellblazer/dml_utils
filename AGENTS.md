@@ -282,7 +282,7 @@ jOOQ codegen and tests. CI: GitHub Actions (`.github/workflows/maven.yml`) runs
   privileges and can do nothing the caller could not do by running its SQL
   directly. Consequently the routines deliberately do *not* verify the caller's
   privileges, and a helper that executes caller-supplied SQL (for example
-  `process_migration_chunk`) is safe precisely because it is no more privileged
+  `run_migration_worker`) is safe precisely because it is no more privileged
   than the caller's own statements — it is not a sandbox. `dml_utils_caller`
   receives only the `EXECUTE`/`USAGE`/DML grants it needs for that, via
   `999-grant-privileges.sql`; least privilege is enforced by that explicit grant
@@ -296,13 +296,20 @@ jOOQ codegen and tests. CI: GitHub Actions (`.github/workflows/maven.yml`) runs
 - Routines run inside the caller's transaction: use `SET LOCAL` for
   transaction-scoped settings and never assume state survives a rollback.
 - **The runner requires READ COMMITTED.** `run_migration_chunks`,
-  `run_function_over_table`, `resolve_migration_run`,
+  `run_function_over_table`, `run_migration_worker`, `resolve_migration_run`,
   `sleep_between_migration_chunks` and `calculate_migration_run_boundaries` call
   `dml_utils_lib.assert_read_committed()` first. They observe state that
   `pg_background` workers commit autonomously (run creation, leaf calculation)
   and poll the run row for pause/cancel, so a REPEATABLE READ or SERIALIZABLE
   snapshot would stay stale; a non-READ COMMITTED caller fails with `0A000`
   instead.
+- **Worker loops must not hold a portal across `COMMIT`.** The long-lived worker
+  issues single-row queries per iteration, keeps `COMMIT` outside blocks with an
+  `EXCEPTION` clause, and commits between 100 ms sleep slices; it also disables
+  `statement_timeout` for its session, while the launching coordinator pins
+  `statement_timeout = 0` transaction-locally around `pg_background_launch` so
+  the worker's single top-level `CALL` inherits it. `lock_timeout` remains
+  inherited and applies per lock wait.
 
 ## Liquibase
 

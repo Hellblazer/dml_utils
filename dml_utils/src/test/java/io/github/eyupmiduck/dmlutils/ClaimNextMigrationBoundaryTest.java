@@ -6,7 +6,7 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.Migratio
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.ClaimNextMigrationBoundary;
-import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.NextMigrationChunk;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.MigrationChunkRenderInputs;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
 import org.jooq.Table;
@@ -33,8 +33,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies {@code dml_utils_lib.claim_next_migration_boundary}: it selects in
- * boundary order, returns the same render inputs as {@code next_migration_chunk},
- * uses {@code FOR NO KEY UPDATE SKIP LOCKED} without blocking a migration_error
+ * boundary order, returns the shared migration_chunk_render_inputs values, uses
+ * {@code FOR NO KEY UPDATE SKIP LOCKED} without blocking a migration_error
  * foreign-key insert, returns all NULLs when exhausted or cancelled, handles
  * partition-wise leaves in manifest order with leaf terminal snapshots, and is
  * callable by {@code dml_utils_caller} without metadata write grants.
@@ -43,18 +43,17 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
 
     private static final String TEMPLATE =
             "SELECT 1 FROM <driving_table> WHERE <chunking_clause>";
-    private static final Long[] ARRAY_EMPTY = new Long[0];
     private static final OffsetDateTime ATTEMPT_STARTED_AT =
             OffsetDateTime.parse("2026-01-01T00:00:00Z");
 
-    private static void assertClaimMatchesOld(ClaimNextMigrationBoundary claim,
-                                              NextMigrationChunk old) {
-        assertEquals(old.getOBoundaryNo(), claim.getOBoundaryNo());
-        assertEquals(old.getOChunkSchemaName(), claim.getOChunkSchemaName());
-        assertEquals(old.getOChunkTableName(), claim.getOChunkTableName());
-        assertArrayEquals(old.getOStartValues(), claim.getOStartValues());
-        assertArrayEquals(old.getOEndValues(), claim.getOEndValues());
-        assertEquals(old.getOIsFinal(), claim.getOIsFinal());
+    private static void assertClaimMatchesRenderInputs(ClaimNextMigrationBoundary claim,
+                                                       MigrationChunkRenderInputs inputs) {
+        assertEquals(inputs.getOChunkSchemaName(), claim.getOChunkSchemaName());
+        assertEquals(inputs.getOChunkTableName(), claim.getOChunkTableName());
+        assertArrayEquals(inputs.getOStartValues(), claim.getOStartValues());
+        assertArrayEquals(inputs.getOEndValues(), claim.getOEndValues());
+        assertEquals(inputs.getOIsFinal(), claim.getOIsFinal());
+        assertEquals(inputs.getOLeafOrdinal(), claim.getOLeafOrdinal());
     }
 
     private static MigrationBoundaryRecord boundaryOf(DSLContext context, long runId,
@@ -65,11 +64,6 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 .fetchOne();
     }
 
-    private static Long[] append(Long[] values, long value) {
-        Long[] copy = java.util.Arrays.copyOf(values, values.length + 1);
-        copy[values.length] = value;
-        return copy;
-    }
 
     private static void assertAllNull(ClaimNextMigrationBoundary claim, String context) {
         assertNotNull(claim, context);
@@ -100,25 +94,25 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
 
     /**
      * A one-column primary-key run claims and completes every boundary in order,
-     * and each claim's render inputs match {@code next_migration_chunk}.
+     * and each claim's render inputs match {@code migration_chunk_render_inputs}.
      *
      * @throws Exception if a connection fails
      */
     @Test
-    void claimsPrimaryKeyOneColumnInOrderAndMatchesNextChunk() throws Exception {
+    void claimsPrimaryKeyOneColumnInOrder() throws Exception {
         seedBigint(1, 2, 3, 4, 5);
         long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 2);
 
-        assertEquals(3L, claimAllAndCompare(runId));
+        assertEquals(3L, claimAll(runId));
     }
 
     /**
-     * A two-column primary-key run claims the same values as the old selector.
+     * A two-column primary-key run claims the boundaries in order with matching render inputs.
      *
      * @throws Exception if a connection fails
      */
     @Test
-    void claimsPrimaryKeyTwoColumnsInOrderAndMatchesNextChunk() throws Exception {
+    void claimsPrimaryKeyTwoColumnsInOrder() throws Exception {
         for (int i = 0; i < 5; i++) {
             dsl.insertInto(TEST_COMPOSITE_PK, TEST_COMPOSITE_PK.A, TEST_COMPOSITE_PK.B)
                     .values((long) (i / 2 + 1), (long) (i % 2 + 1))
@@ -126,16 +120,16 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
         }
         long runId = populate(TEST_COMPOSITE_PK, ChunkingStrategy.primary_key, null, 2);
 
-        assertEquals(3L, claimAllAndCompare(runId));
+        assertEquals(3L, claimAll(runId));
     }
 
     /**
-     * A three-column primary-key run claims the same values as the old selector.
+     * A three-column primary-key run claims the boundaries in order with matching render inputs.
      *
      * @throws Exception if a connection fails
      */
     @Test
-    void claimsPrimaryKeyThreeColumnsInOrderAndMatchesNextChunk() throws Exception {
+    void claimsPrimaryKeyThreeColumnsInOrder() throws Exception {
         for (int i = 1; i <= 5; i++) {
             dsl.insertInto(TEST_COMPOSITE_THREE,
                             TEST_COMPOSITE_THREE.B, TEST_COMPOSITE_THREE.A,
@@ -145,17 +139,17 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
         }
         long runId = populate(TEST_COMPOSITE_THREE, ChunkingStrategy.primary_key, null, 2);
 
-        assertEquals(3L, claimAllAndCompare(runId));
+        assertEquals(3L, claimAll(runId));
     }
 
     /**
-     * A four-column mixed-kind primary-key run claims the same values as the old
-     * selector, preserving the key order rather than column order.
+     * A four-column mixed-kind primary-key run claims the boundaries in order
+     * with matching render inputs, preserving the key order rather than column order.
      *
      * @throws Exception if a connection fails
      */
     @Test
-    void claimsPrimaryKeyFourColumnsInOrderAndMatchesNextChunk() throws Exception {
+    void claimsPrimaryKeyFourColumnsInOrder() throws Exception {
         for (int i = 1; i <= 5; i++) {
             dsl.insertInto(TEST_COMPOSITE_FOUR,
                             TEST_COMPOSITE_FOUR.A, TEST_COMPOSITE_FOUR.B,
@@ -165,31 +159,31 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
         }
         long runId = populate(TEST_COMPOSITE_FOUR, ChunkingStrategy.primary_key, null, 2);
 
-        assertEquals(3L, claimAllAndCompare(runId));
+        assertEquals(3L, claimAll(runId));
     }
 
     /**
-     * An ordered-key run claims the same values as the old selector.
+     * An ordered-key run claims the boundaries in order with matching render inputs.
      *
      * @throws Exception if a connection fails
      */
     @Test
-    void claimsOrderedKeyInOrderAndMatchesNextChunk() throws Exception {
+    void claimsOrderedKeyInOrder() throws Exception {
         seedOrderedKey(5);
         long runId = populate(TEST_ORDERED_KEY, ChunkingStrategy.ordered_key,
                 "test_ordered_key_created_at_id_idx", 2);
 
-        assertEquals(3L, claimAllAndCompare(runId));
+        assertEquals(3L, claimAll(runId));
     }
 
     /**
-     * A blocks run claims its ctid boundaries in order and matches the old
-     * selector.
+     * A blocks run claims its ctid boundaries in order with matching render
+     * inputs.
      *
      * @throws Exception if a connection fails
      */
     @Test
-    void claimsBlocksInOrderAndMatchesNextChunk() throws Exception {
+    void claimsBlocksInOrder() throws Exception {
         dsl.execute("INSERT INTO " + schema(TEST_BIGINT) + "." + name(TEST_BIGINT)
                 + " (id, payload) SELECT g, repeat('x', 100)"
                 + " FROM generate_series(1, 500) AS g");
@@ -197,7 +191,7 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
 
         assertTrue(migrationRun(runId).getTotalChunks() > 1,
                 "the fixture should produce multiple block chunks");
-        assertTrue(claimAllAndCompare(runId) > 1);
+        assertTrue(claimAll(runId) > 1);
     }
 
     /**
@@ -214,7 +208,7 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 seedBigint(id);
             }
             long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, shape[1]);
-            long total = claimAllAndCompare(runId);
+            long total = claimAll(runId);
             assertEquals((shape[0] + shape[1] - 1) / shape[1], total,
                     "chunk count for " + shape[0] + " rows at size " + shape[1]);
         }
@@ -361,7 +355,6 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 .toList();
         List<Integer> claimedLeafOrder = new ArrayList<>();
         java.util.Map<Integer, Boolean> finalByLeaf = new java.util.HashMap<>();
-        Long[] completed = ARRAY_EMPTY;
         long total = run.getTotalChunks();
 
         try (Connection connection = openTestConnection()) {
@@ -373,8 +366,10 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 assertEquals(expected < total - 1, claim.getOHasMore().booleanValue());
                 assertEquals(boundaryOf(tx, runId, expected).getLeafOrdinal(),
                         claim.getOLeafOrdinal());
-                NextMigrationChunk old = nextChunk(tx, run, keyKinds, completed);
-                assertClaimMatchesOld(claim, old);
+                assertClaimMatchesRenderInputs(claim,
+                        Routines.migrationChunkRenderInputs(tx.configuration(), runId,
+                                expected, run.getPartitionWise(), keyKinds,
+                                run.getDrivingTableSchemaName(), run.getDrivingTableName()));
                 MigrationRunLeafRecord leaf = manifest.get(claim.getOLeafOrdinal() - 1);
                 assertEquals(PARTITION_SCHEMA, claim.getOChunkSchemaName());
                 assertEquals(leaf.getLeafName(), claim.getOChunkTableName());
@@ -392,7 +387,6 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 Routines.completeMigrationBoundary(tx.configuration(), runId, expected,
                         claim.getOClaimedAt(), 0L);
                 connection.commit();
-                completed = append(completed, expected);
             }
             assertAllNull(claimNext(tx, run, keyKinds), "partition-wise run exhausted");
         }
@@ -665,18 +659,10 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 run.getDrivingTableName(), attempt);
     }
 
-    private NextMigrationChunk nextChunk(DSLContext context, MigrationRunRecord run,
-                                         String[] keyKinds, Long[] inFlight) {
-        return Routines.nextMigrationChunk(context.configuration(), run.getRunId(),
-                run.getPartitionWise(), keyKinds, inFlight, run.getDrivingTableSchemaName(),
-                run.getDrivingTableName());
-    }
-
-    private long claimAllAndCompare(long runId) throws Exception {
+    private long claimAll(long runId) throws Exception {
         String[] keyKinds = keyKinds(runId);
         MigrationRunRecord run = migrationRun(runId);
         long total = run.getTotalChunks();
-        List<Long> completedList = new ArrayList<>();
         try (Connection connection = openTestConnection()) {
             connection.setAutoCommit(false);
             DSLContext tx = DSL.using(connection, SQLDialect.POSTGRES);
@@ -693,18 +679,17 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 }
                 assertEquals(boundaryOf(tx, runId, expected).getLeafOrdinal(),
                         claim.getOLeafOrdinal());
-                assertClaimMatchesOld(claim,
-                        nextChunk(tx, run, keyKinds, completedList.toArray(Long[]::new)));
+                assertClaimMatchesRenderInputs(claim,
+                        Routines.migrationChunkRenderInputs(tx.configuration(), runId,
+                                expected, run.getPartitionWise(), keyKinds,
+                                run.getDrivingTableSchemaName(), run.getDrivingTableName()));
 
                 Routines.completeMigrationBoundary(tx.configuration(), runId, expected,
                         claim.getOClaimedAt(), 0L);
                 connection.commit();
-                completedList.add(expected);
             }
             ClaimNextMigrationBoundary none = claimNext(tx, run, keyKinds);
             assertAllNull(none, "exhausted single-relation run");
-            assertNull(nextChunk(tx, run, keyKinds, completedList.toArray(Long[]::new))
-                    .getOBoundaryNo());
             connection.rollback();
         }
         return total;

@@ -160,6 +160,11 @@ BEGIN
         l_claimed_at := NULL;
         l_has_more := NULL;
 
+        -- Claim in its own subtransaction that succeeds, so the claimed row's
+        -- lock survives a later chunk subtransaction rollback and is held until
+        -- this worker commits the failure/retry state. That closes the window in
+        -- which another worker could claim and re-fail the same boundary before
+        -- the failure latch row is visible.
         BEGIN
             SELECT claimed.o_boundary_no,
                    claimed.o_leaf_ordinal,
@@ -183,7 +188,47 @@ BEGIN
 
             IF l_boundary_no IS NULL THEN
                 l_no_work := true;
-            ELSE
+            END IF;
+        EXCEPTION
+            WHEN OTHERS THEN
+                -- A claim failure selected no boundary to record; remember the
+                -- error in outer locals so it is re-raised after COMMIT is allowed.
+                l_failed := true;
+                l_error_sqlstate := SQLSTATE;
+                l_error_message := SQLERRM;
+                l_error_boundary_no := NULL;
+        END;
+
+        IF NOT l_no_work AND NOT l_failed THEN
+            -- Re-check the stop signals after acquiring the claim row lock, in a
+            -- fresh statement snapshot. A failing worker keeps its claimed row
+            -- locked until the error row commits, so any worker that wins the
+            -- boundary lock after that commit sees the failure latch here and
+            -- releases the claim without executing the chunk; the same closes the
+            -- check-then-claim gap for pause, cancel and coordinator loss.
+            SELECT run.cancelled_at,
+                   run.paused_at,
+                   dml_utils_lib.migration_run_attempt_failed(
+                           i_run_id => i_run_id,
+                           i_attempt_started_at => i_attempt_started_at),
+                   dml_utils_lib.migration_run_coordinator_alive(
+                           i_run_id => i_run_id,
+                           i_coordinator_pid => i_coordinator_pid)
+            INTO l_cancelled_at, l_paused_at, l_attempt_failed, l_coordinator_alive
+            FROM dml_utils_data.migration_run AS run
+            WHERE run.run_id = i_run_id;
+
+            IF NOT FOUND
+                OR l_cancelled_at IS NOT NULL
+                OR l_paused_at IS NOT NULL
+                OR l_attempt_failed
+                OR NOT l_coordinator_alive
+            THEN
+                COMMIT;
+                RETURN;
+            END IF;
+
+            BEGIN
                 -- Re-verify the live leaf when this worker moves to a leaf it has
                 -- not processed in this call (dml-aw7.29). The manifest is
                 -- immutable; assert_live_leaf_matches_manifest takes ACCESS SHARE
@@ -278,18 +323,20 @@ BEGIN
                 IF l_partition_wise THEN
                     l_previous_leaf_ordinal := l_leaf_ordinal;
                 END IF;
-            END IF;
-        EXCEPTION
-            WHEN OTHERS THEN
-                -- The claim and any chunk DML rolled back with the subtransaction;
-                -- the boundary is pending again. Remember the details in outer
-                -- locals so the failure/retry handling runs after this block,
-                -- where COMMIT is allowed.
-                l_failed := true;
-                l_error_sqlstate := SQLSTATE;
-                l_error_message := SQLERRM;
-                l_error_boundary_no := l_boundary_no;
-        END;
+            EXCEPTION
+                WHEN OTHERS THEN
+                    -- The chunk DML rolled back with this subtransaction, while the
+                    -- earlier committed claim subtransaction's row lock stays held
+                    -- by the outer transaction until this worker records the
+                    -- failure/retry state and COMMITs. Remember the details in
+                    -- outer locals so failure handling runs after this block, where
+                    -- COMMIT is allowed.
+                    l_failed := true;
+                    l_error_sqlstate := SQLSTATE;
+                    l_error_message := SQLERRM;
+                    l_error_boundary_no := l_boundary_no;
+            END;
+        END IF;
 
         IF l_no_work THEN
             COMMIT;
@@ -363,11 +410,21 @@ BEGIN
                 END IF;
             END IF;
 
-            PERFORM dml_utils_lib.record_migration_error(
-                    i_run_id => i_run_id,
-                    i_boundary_no => l_error_boundary_no::dml_utils_data.non_negative_bigint,
-                    i_sqlstate => l_error_sqlstate,
-                    i_message => l_error_message);
+            -- Recording is best effort: a recording failure is reported as a
+            -- warning and must not replace the original chunk error. The nested
+            -- block keeps COMMIT outside any exception block.
+            BEGIN
+                PERFORM dml_utils_lib.record_migration_error(
+                        i_run_id => i_run_id,
+                        i_boundary_no => l_error_boundary_no::dml_utils_data.non_negative_bigint,
+                        i_sqlstate => l_error_sqlstate,
+                        i_message => l_error_message);
+            EXCEPTION
+                WHEN OTHERS THEN
+                    RAISE WARNING
+                        'could not record the failure of run % boundary %: % (%)',
+                        i_run_id, l_error_boundary_no, SQLERRM, SQLSTATE;
+            END;
             COMMIT;
             -- Re-raise the original failure so pg_background_outcome reports its
             -- SQLSTATE and message, and the committed error row latches the other

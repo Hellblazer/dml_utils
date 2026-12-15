@@ -237,10 +237,12 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
                                 .and(MIGRATION_RUN.COMPLETED_AT.isNull()));
                 if (runId != null
                         && Boolean.TRUE.equals(probe.fetchOne(
-                        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity AS a"
-                                + " WHERE a.datname = pg_catalog.current_database()"
-                                + " AND a.query LIKE '%run_migration_chunks%'"
-                                + " AND a.wait_event = 'PgSleep')").get(0, Boolean.class))) {
+                                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity AS a"
+                                        + " WHERE a.datname = pg_catalog.current_database()"
+                                        + " AND a.application_name = ?"
+                                        + " AND a.wait_event = 'PgSleep')",
+                                "dml_utils run " + runId + " worker 1")
+                        .get(0, Boolean.class))) {
                     return runId;
                 }
                 Thread.sleep(25);
@@ -298,9 +300,9 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
                                             + " AND l.classid = ? AND l.objid = 4242"
                                             + " AND a.backend_type = 'pg_background'"
                                             + " AND a.datname = pg_catalog.current_database()"
-                                            + " AND a.query LIKE ?)",
+                                            + " AND a.application_name LIKE ?)",
                                     lockKey,
-                                    "%process_migration_chunk(" + runId + ",%")
+                                    "dml_utils run " + runId + " worker %")
                             .get(0, Boolean.class))) {
                         return runId;
                     }

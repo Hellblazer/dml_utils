@@ -21,9 +21,9 @@ Dependencies point downward: `dml_utils_lib` may reference `dml_utils_data`;
 changeset; the matching drop lives in `changes/functions-rollback/`. Every
 routine is `SECURITY INVOKER` unless it genuinely needs `SECURITY DEFINER`.
 
-The chunk executor is deliberately `SECURITY INVOKER`: `process_migration_chunk`
-runs caller-supplied SQL with the caller's privileges. Metadata writes are
-delegated to owner-owned `SECURITY DEFINER` helpers (`claim_migration_boundary`,
+The chunk worker is deliberately `SECURITY INVOKER`: `run_migration_worker` runs
+caller-supplied SQL with the caller's privileges. Metadata writes are delegated
+to owner-owned `SECURITY DEFINER` helpers (`claim_next_migration_boundary`,
 `complete_migration_boundary`, `complete_migration_run`,
 `mark_migration_run_cancelled`, and `record_migration_error`), so the worker does
 not need direct DML on `dml_utils_data`. The caller role is granted only
@@ -158,7 +158,7 @@ NULL is rejected (`23514`).
 
 ### Rows affected, progress and retries
 
-`process_migration_chunk` captures the executed statement's `ROW_COUNT` and
+`run_migration_worker` captures the executed statement's `ROW_COUNT` and
 `complete_migration_boundary` writes it to `migration_boundary.rows_affected`
 while advancing `migration_run.total_chunks_completed` and
 `migration_run.total_rows_affected` in the same transaction. A completed chunk
@@ -175,12 +175,12 @@ the estimate is NULL while work remains and the run is calculating, paused or
 cancelled, and is 0 with a terminal time when no chunks remain. An empty
 calculated run reports 100%.
 
-The coordinator retries a chunk that fails with `40001`, `40P01` or `55P03` up to
-the run's `max_retries` times (default 3) after a fixed `retry_backoff_ms`
+The chunk worker retries a chunk that fails with `40001`, `40P01` or `55P03` up
+to the run's `max_retries` times (default 3) after a fixed `retry_backoff_ms`
 (default 1000) delay. Other SQLSTATEs, including `57014`, are recorded
-immediately. A pause or cancellation during the backoff follows the normal
-pause/cancel path. Change the stored policy between calls with
-`set_migration_run_retries`.
+immediately. A pause, cancellation, failure latch or coordinator loss during the
+backoff ends the wait at the next 100 ms slice. Change the stored policy between
+calls with `set_migration_run_retries`.
 
 ### Workaround for idempotent transformations
 
@@ -487,11 +487,11 @@ RETURNS void
 
 `SECURITY DEFINER`. Replaces the recorded per-chunk sleep of the unfinished (`completed_at IS NULL`) run for the label,
 so the next `run_migration_chunks`
-call waits that many milliseconds after each successful chunk before launching
+call waits that many milliseconds after each successful chunk before claiming
 another. Raises a domain violation (`23514`) for a NULL or negative value and
-`no_data_found` (`P0002`) when there is no unfinished run for the label. A
-coordinator already processing the run keeps the value it read at its start, so
-this changes the next call (a restart/resume), not a run in progress.
+`no_data_found` (`P0002`) when there is no unfinished run for the label. Workers
+already processing the run keep the settings they read at their start, so this
+changes the next call (a restart/resume), not a run in progress.
 
 ### `dml_utils.set_migration_run_retries(i_label, i_max_retries, i_retry_backoff_ms)`
 
@@ -506,8 +506,8 @@ RETURNS void
 non-cancelled run for the label:
 `max_retries` attempts after the first and a fixed `retry_backoff_ms` between
 attempts. Only `40001`, `40P01` and `55P03` are retryable. The setter only stores
-the policy; it takes effect when the next coordinator call reads the run, not in
-a coordinator already processing it. Raises a domain violation (`23514`) for a
+the policy; it takes effect when the next worker pool reads the run in a new
+call, not in workers already processing it. Raises a domain violation (`23514`) for a
 NULL or negative value and `no_data_found` (`P0002`) when there is no unfinished
 run for the label. Use it to tune an existing run instead of passing changed
 `i_max_retries`/`i_retry_backoff_ms` to a resumed call, which would ignore them.
@@ -524,9 +524,9 @@ non-cancelled) run for the label, if any, and returns its `run_id`; a second
 pause returns the same run without moving the timestamp, and a terminal or
 absent run returns NULL. The active run is read `FOR NO KEY UPDATE` and the
 decision is made under that lock, so a concurrent `resume_migration_run` cannot commit
-between the two and make the return value lie. Pause is a durable, reversible flag: the coordinator
-stops launching new chunks or leaves, waits for the in-flight workers to commit
-their current chunk, and leaves the run unfinished and resumable. It does not
+between the two and make the return value lie. Pause is a durable, reversible flag: the workers
+stop claiming new chunks or leaves, finish commits for their current chunk, and
+the coordinator leaves the run unfinished and resumable. It does not
 mark boundaries or leaves cancelled. Calling `run_migration_chunks` while paused
 is a no-op with a notice; completion wins if the pause races the last chunk. A
 terminal run cannot be paused.
@@ -720,11 +720,6 @@ milliseconds. A `started_at` of `NULL` means the chunk has not been claimed; a
 `SECURITY INVOKER`. Raises unless the relation is a plain heap table, so the
 chunk runner does not silently operate on a partitioned, foreign or other
 non-heap relation.
-
-### `dml_utils_lib.claim_migration_boundary(i_run_id, i_boundary_no)`
-
-`SECURITY DEFINER`. Locks and claims one boundary row, returning its start time
-so the worker can complete it.
 
 ###
 
@@ -1160,8 +1155,9 @@ boundary: start/end key values through `migration_key_pair_values`, the leaf
 ordinal and, for partition-wise runs, the leaf's terminal snapshot when the next
 boundary is in another leaf (inclusive bound, final flag true). A missing
 manifest leaf or terminal snapshot raises `55000`; returns no row when the
-boundary does not exist or has no following boundary. Shared by
-`next_migration_chunk` and `claim_next_migration_boundary`. The final flag uses
+boundary does not exist or has no following boundary. Used by
+`claim_next_migration_boundary` to return the claimed boundary's render inputs.
+The final flag uses
 `NOT EXISTS(boundary_no = b + 2)` instead of a per-call `max(boundary_no)` scan,
 equivalent for contiguous boundaries `0..N` (the terminal boundary is `N`).
 
@@ -1974,31 +1970,6 @@ table's current filepath differs from the recorded one, so a block-chunked run
 fails closed after a heap rewrite instead of resuming stale block boundaries. A
 NULL expectation (a primary-key run) is a no-op.
 
-### `dml_utils_lib.process_migration_chunk(i_run_id, i_boundary_no, i_sql_text)`
-
-```sql
-i_run_id      dml_utils_data.non_null_bigint
-i_boundary_no dml_utils_data.non_negative_bigint
-i_sql_text    dml_utils_data.non_null_text
-RETURNS void
-```
-
-`SECURITY INVOKER` for the chunk SQL. Claims one boundary through the
-owner-owned `claim_migration_boundary` helper (which locks the row for the
-caller's transaction and returns the claim timestamp), runs the fully-formed
-chunk SQL as the caller, captures `ROW_COUNT` with `GET DIAGNOSTICS`, then
-completes the boundary through the owner-owned `complete_migration_boundary`
-helper, which writes both timestamps and `rows_affected` and advances the run's
-`total_chunks_completed` and `total_rows_affected` in that same transaction.
-`ROW_COUNT` is the affected-row count for `UPDATE`/`DELETE`/`INSERT ... SELECT`
-and the returned-row count for a `SELECT fn(...) FROM ...` template. Raises
-`P0C01` when the boundary does not exist, is already completed or was cancelled.
-If the chunk SQL fails, the transaction aborts and the claim rolls back —
-including `started_at`, `rows_affected` and both counters — so the chunk is
-retried on the next run. A boundary therefore reports `started_at` only for a
-chunk that actually completed; this is intended. Intended to run inside a
-`pg_background` worker, one call per chunk.
-
 ### `dml_utils_lib.record_migration_error(i_run_id, i_boundary_no, i_sqlstate, i_message)`
 
 ```sql
@@ -2653,29 +2624,6 @@ RETURNS boolean
 finishes any pending one-leaf-per-transaction calculation, returns false after
 marking a run cancelled during calculation, and compares the live tree with the
 manifest. Returns true when the run is ready.
-
-###
-
-`dml_utils_lib.next_migration_chunk(i_run_id, i_partition_wise, i_key_kinds, i_in_flight_boundaries, i_default_schema_name, i_default_table_name)`
-
-```sql
-i_run_id               dml_utils_data.non_null_bigint
-i_partition_wise       dml_utils_data.non_null_boolean
-i_key_kinds            dml_utils_data.non_null_element_text_array
-i_in_flight_boundaries dml_utils_data.non_null_element_bigint_array
-i_default_schema_name  dml_utils_data.non_null_text
-i_default_table_name   dml_utils_data.non_null_text
-RETURNS record
-    (o_boundary_no bigint, o_chunk_schema_name text, o_chunk_table_name text,
-     o_start_values text[], o_end_values text[], o_is_final boolean)
-```
-
-`STABLE`, `SECURITY INVOKER`. Selects the next unclaimed boundary (not in
-flight) and returns its render inputs from the shared
-`migration_chunk_render_inputs` helper: start/end keys and, for a partition-wise
-run, the last chunk of each leaf ended at the manifest high-water snapshot with
-an inclusive bound. Returns no boundary number when nothing is left. Selection
-is advisory; the atomic claim decides.
 
 ### `dml_utils_lib.record_migration_worker_failure(i_run_id, i_boundary_no, i_sqlstate, i_error_message)`
 

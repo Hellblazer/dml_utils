@@ -41,10 +41,6 @@ REVOKE SELECT, INSERT, UPDATE, DELETE ON dml_utils_data.migration_run FROM dml_u
 REVOKE SELECT, INSERT, UPDATE, DELETE ON dml_utils_data.migration_boundary FROM dml_utils_caller;
 REVOKE SELECT, INSERT, UPDATE, DELETE ON dml_utils_data.migration_error FROM dml_utils_caller;
 REVOKE SELECT, INSERT, UPDATE, DELETE ON dml_utils_data.migration_run_leaf FROM dml_utils_caller;
-REVOKE EXECUTE ON FUNCTION dml_utils_lib.claim_migration_boundary(
-    dml_utils_data.non_null_bigint,
-    dml_utils_data.non_negative_bigint
-    ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.migration_chunk_render_inputs(
     dml_utils_data.non_null_bigint,
     dml_utils_data.non_negative_bigint,
@@ -275,11 +271,6 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.record_migration_leaf_error(
     dml_utils_data.non_null_bigint,
     dml_utils_data.positive_integer,
     dml_utils_data.non_null_text,
-    dml_utils_data.non_null_text
-    ) FROM dml_utils_caller;
-REVOKE EXECUTE ON FUNCTION dml_utils_lib.process_migration_chunk(
-    dml_utils_data.non_null_bigint,
-    dml_utils_data.non_negative_bigint,
     dml_utils_data.non_null_text
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.record_migration_error(
@@ -728,14 +719,6 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.create_migration_run(
 -- Chunk-runner coordinator helpers.
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.prepare_partition_wise_execution(
     dml_utils_data.non_null_bigint,
-    dml_utils_data.non_null_text
-    ) FROM dml_utils_caller;
-REVOKE EXECUTE ON FUNCTION dml_utils_lib.next_migration_chunk(
-    dml_utils_data.non_null_bigint,
-    dml_utils_data.non_null_boolean,
-    dml_utils_data.non_null_element_text_array,
-    dml_utils_data.non_null_element_bigint_array,
-    dml_utils_data.non_null_text,
     dml_utils_data.non_null_text
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.record_migration_worker_failure(

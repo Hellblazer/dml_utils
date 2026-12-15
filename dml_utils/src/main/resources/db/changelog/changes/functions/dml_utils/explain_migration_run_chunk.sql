@@ -66,6 +66,11 @@ BEGIN
             USING ERRCODE = 'P0002';
     END IF;
 
+    -- The blocks renderer no longer validates the template per chunk; validate
+    -- the stored template here (the key path also validates inside
+    -- prepare_chunk_sql_render).
+    PERFORM dml_utils_lib.assert_chunking_template(i_sql_text => l_sql_text);
+
     SELECT b.boundary_id, b.leaf_ordinal
     INTO l_boundary
     FROM dml_utils_data.migration_boundary AS b
@@ -100,9 +105,9 @@ BEGIN
 
     -- The runner marks a chunk final when its end boundary is the run's last.
     -- These selection rules must stay in lockstep with
-    -- dml_utils_lib/next_migration_chunk.sql (its o_is_final computation and the
-    -- leaf-terminal high-water replacement below); the SQL-equality tests compare
-    -- this function with that selector.
+    -- dml_utils_lib/migration_chunk_render_inputs.sql (its o_is_final
+    -- computation and the leaf-terminal high-water replacement below); the
+    -- SQL-equality tests compare this function with the worker's render inputs.
     SELECT pg_catalog.max(b.boundary_no)
     INTO l_last_boundary_no
     FROM dml_utils_data.migration_boundary AS b
@@ -145,7 +150,7 @@ BEGIN
 
         -- The next boundary belongs to a different leaf, so this is the last
         -- chunk of this leaf: end it at the manifest high-water snapshot with an
-        -- inclusive bound, exactly as next_migration_chunk does.
+        -- inclusive bound, exactly as migration_chunk_render_inputs does.
         IF l_next_leaf_ordinal IS DISTINCT FROM l_boundary_leaf_ordinal THEN
             l_terminal_key := ROW (l_terminal_bigint, l_terminal_text,
                 l_terminal_uuid,

@@ -118,7 +118,7 @@ FROM dml_utils.explain_migration_chunks(
         i_chunk_size => 10);
 
 -- 4. Run the migration in small chunks. The template sets status = 'reviewed'
---    on every row, chunk by chunk; each chunk is a pg_background worker, and
+--    on every row, chunk by chunk, using a long-lived pg_background worker pool;
 --    the call resumes at the first unprocessed chunk if it is interrupted.
 --
 --    The label identifies the run; re-running with the same label resumes it,

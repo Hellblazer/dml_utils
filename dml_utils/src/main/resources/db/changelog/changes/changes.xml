@@ -403,6 +403,21 @@
         </rollback>
     </changeSet>
 
+    <!-- Retires the per-chunk execution path now that run_migration_worker
+         executes chunks. The statements are no-ops on a fresh database; on an
+         upgraded database they drop the old overloads left behind by earlier
+         releases. The rollback recreates the three functions from their last
+         bodies. -->
+    <changeSet id="019-drop-per-chunk-routines" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/019-drop-per-chunk-routines.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/019-drop-per-chunk-routines-rollback.sql"
+                     relativeToChangelogFile="true" splitStatements="false"/>
+        </rollback>
+    </changeSet>
+
     <!-- A single, re-runnable changeset for all caller grants. runOnChange
          makes Liquibase re-apply it whenever this SQL changes, so new grants
          reach existing databases. Keep the statements idempotent. -->

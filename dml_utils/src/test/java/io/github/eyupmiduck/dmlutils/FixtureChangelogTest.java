@@ -16,7 +16,8 @@ class FixtureChangelogTest extends PostgresTestBase {
 
     private static final List<String> CHANGES = List.of(
             "db/changelog-fixtures/changes/002-create-fixture-tables.sql",
-            "db/changelog-fixtures/changes/003-grant-fixtures.sql");
+            "db/changelog-fixtures/changes/003-grant-fixtures.sql",
+            "db/changelog-fixtures/changes/004-create-target-tables.sql");
 
     /**
      * Replaying the fixture table and grant SQL against the populated database is

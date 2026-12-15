@@ -23,8 +23,9 @@ DECLARE
     l_chunking_clause                   text;
     l_rendered                          text;
 BEGIN
-    PERFORM dml_utils_lib.assert_chunking_template(i_sql_text => i_sql_text);
-
+    -- The caller validates the template once (the worker at start, explain_*
+    -- before planning); this per-chunk renderer deliberately does not repeat
+    -- assert_chunking_template.
     -- A reversed or empty range would render a predicate that matches no rows
     -- while the chunk is still marked complete. The end must also fit tid's block
     -- space: a tid's block number is a 32-bit unsigned value, so the highest
@@ -87,6 +88,7 @@ COMMENT ON FUNCTION dml_utils_lib.render_block_chunk_sql IS
         '[i_start_block, i_end_block), for example ((t.ctid) >= (''(0,0)''::tid) '
         'AND (t.ctid) < (''(1000,0)''::tid)). Every chunk, including the terminal '
         'one, uses a half-open range; the terminal end is the one-past-end block '
-        'count. Raises 22023 for a reversed or empty range, or an end block above '
-        '4294967295 (the largest tid block number), so a relation whose '
-        'one-past-end block is 2^32 cannot be chunked by blocks.';
+        'count. Raises 22023 for a reversed or empty range, an end block above '
+        '4294967295 (the largest tid block number), or a reserved substitution '
+        'character; the caller validates the template itself with '
+        'assert_chunking_template.';

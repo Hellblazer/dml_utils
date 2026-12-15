@@ -13,13 +13,12 @@ caller's transaction. Everything else in dml_utils is a function (see
 ## Committing entry points
 
 `dml_utils.run_migration_chunks` and `dml_utils.run_function_over_table` are
-procedures. Each `COMMIT`s after every launch, wait and settle step, so the
-coordinator never holds one snapshot across chunks: its `backend_xmin` is renewed
-at every step instead of staying at the value from the start of the call. This is
-what lets `VACUUM` reclaim the rows of every chunk already committed while the run
-is still going; the chunk workers still commit autonomously in `pg_background`,
-but the calling session no longer holds the vacuum horizon until the statement
-returns.
+procedures. Each `COMMIT`s after every supervisor loop pass, so the coordinator
+never holds one snapshot across chunks: its `backend_xmin` is renewed at every
+pass instead of staying at the value from the start of the call. The long-lived
+`pg_background` workers run one transaction per chunk, commit autonomously, and
+also commit between 100 ms throttle/retry slices; `VACUUM` can reclaim the rows
+of every chunk already committed while the run is still going.
 
 A procedure that `COMMIT`s must be `CALL`ed at top level: not inside an explicit
 transaction block (`BEGIN ... COMMIT`), not from a function, and not through a
@@ -63,92 +62,120 @@ i_max_retries               dml_utils_data.non_negative_integer DEFAULT 3
 i_retry_backoff_ms          dml_utils_data.non_negative_integer DEFAULT 1000
 ```
 
-This is a `PROCEDURE` (`CALL`, not `SELECT`), `VOLATILE`, `SECURITY INVOKER`. It `COMMIT`s after every launch, wait and
-settle step, so the calling session never holds one snapshot across chunks. Processes every chunk of the driving table,
-up to
-`i_threads` `pg_background` workers at a time (default 1). `i_chunk_by` selects
-the strategy: `primary_key` (the default) chunks fixed rows in primary-key order;
-`ordered_key` chunks fixed rows in the order of `i_boundary_key_index`, a unique
-btree index on the driving table; `blocks` chunks physical heap block ranges and
-requires a quiescent, read-only plain table (see "Chunking strategies" above).
-`i_boundary_key_index` is required for `ordered_key` and rejected for a new run of
-the other strategies (`22023`); when resuming an existing run the stored strategy
-and index win, and a differing index is ignored with a notice. With
-`i_partition_wise` the driving table is a declarative partitioned parent: the run
-and its deterministic leaf manifest are created first, each leaf's boundary
-starts are calculated in a separate committed worker transaction, the single
-terminal boundary is written at finalization, and every chunk is rendered and
-executed against its boundary's leaf. A chunk whose next boundary belongs to a
-different leaf ends at that leaf's calculation-time high-water snapshot, so
-deletes after calculation cannot regress the bound. A run whose
-`boundaries_calculated_at` is still NULL resumes calculation at its first
-pending/failed leaf instead of processing; the live leaf set/identity/bounds (and
-per-leaf block filepaths) are compared with the manifest before calculation and
-processing and any change raises `55000`. Calculation is serialized by a
-run-keyed advisory lock, so a concurrent resume fails closed rather than
-duplicating boundaries. Each
-worker runs one chunk in its own transaction; the coordinator only schedules
-and holds no locks on the driving table. On a failed chunk the coordinator
-records it after any configured transient retries are exhausted, stops launching
-new chunks, lets the workers already in flight
-commit their current chunk, and then re-raises the error, leaving the run
-incomplete so it can be resumed. `i_threads` must not exceed
-`max_worker_processes` (`22023` otherwise), and parallel execution is not
-always faster: the chunks never overlap, but they still contend for the same
-table's locks and pages. `i_sleep_ms` adds a delay after each successfully
-completed chunk (except the final one), which throttles WAL generation and
-therefore helps when replication lag is the constraint. A NULL or negative
-value is rejected by the `non_negative_integer` domain with a domain
-violation (`23514`); there is no arbitrary upper bound, so an operator can intentionally choose a very long
-delay (cancellation remains responsive). It is stored on the run
-like `i_threads`; a resumed run uses the stored value, and
-`set_migration_run_sleep_ms` adjusts it between calls. With several threads, up
-to that many chunks can still be in flight, so use a small thread count and/or
-smaller chunks for strict pacing. `i_sql_text` is a template with
-`<driving_table>` and `<chunking_clause>` (see `render_chunk_sql`). Reuses the
-current run for the label, or creates it by running
-`dml_utils_lib.populate_migration_boundaries` in a worker so its boundaries
-commit before the chunks run (run resolution is delegated to
-`dml_utils_lib.resolve_migration_run`). A resumed run uses the recorded SQL
-text, chunk size, strategy, key, threads, sleep and driving table; a differing
-input is ignored with a notice, so the boundaries and the rendered chunk SQL
-always refer to the same table. Use `set_migration_run_sql_text`,
-`set_migration_run_threads` or `set_migration_run_sleep_ms` to change the
-recorded SQL text, thread count or per-chunk delay of an unfinished run. Each chunk
-worker claims its boundary and commits autonomously, so a re-run resumes at the
-first unclaimed boundary. The run records three actual-server-time (`clock_timestamp()`) milestones: `started_at` when
-the run begins (the boundary
-calculation starts) and `boundaries_calculated_at` when the range calculation
-finishes, both written by `populate_migration_boundaries` in its worker's
-transaction so they commit with the run and persist across a failed processing
-attempt; and `completed_at` when the chunks finish, written in the caller's
-transaction so a failed attempt rolls it back. Raises `unique_violation` (`23505`)
-when another active run already exists for the label, and re-raises a chunk
-worker's failure
-with its original SQLSTATE. `RAISE NOTICE` and returns when the run is already
-complete. A run that is already cancelled when the call starts raises
+This is a `PROCEDURE` (`CALL`, not `SELECT`), `VOLATILE`, `SECURITY INVOKER`. It `COMMIT`s after every supervisor
+pass, so the calling session never holds one snapshot across chunks. It processes every chunk of the driving table,
+resolving or creating the run for the label and recording completion. `i_chunk_by`
+selects the strategy: `primary_key` (the default) chunks fixed rows in primary-key
+order; `ordered_key` chunks fixed rows in the order of `i_boundary_key_index`, a
+unique btree index on the driving table; `blocks` chunks physical heap block
+ranges and requires a quiescent, read-only plain table (see "Chunking strategies"
+in the functions README). `i_boundary_key_index` is required for `ordered_key`
+and rejected for a new run of the other strategies (`22023`); when resuming an
+existing run the stored strategy and index win, and a differing index is ignored
+with a notice.
+
+The coordinator is a worker-pool supervisor. It takes a session-level per-run
+processing lock, so a second concurrent coordinator for the same run fails fast
+with `55006` without disturbing the first. It then launches
+`min(i_threads, pending)` long-lived `pg_background` workers (with the launching
+session's `statement_timeout` pinned to `0` transaction-locally so workers
+inherit it) and supervises them. Each worker reads the stored run settings,
+claims one pending chunk-start boundary at a time with
+`FOR NO KEY UPDATE ... SKIP LOCKED` in boundary order, renders the chunk SQL
+literally, runs it, records the boundary completion and row count, and commits
+one transaction per chunk. A second worker takes the next boundary without
+waiting on the first. When no eligible boundary remains the worker exits.
+
+`i_threads` must not exceed `max_worker_processes` (`22023` otherwise). If the
+launch of one of the requested workers fails because no background-worker slot is
+free, the coordinator continues with the workers that did start and raises a
+`WARNING` naming the shortfall; if none started, it releases the lock and raises
+the launch error. Parallel execution is not always faster: chunks never overlap,
+but they still contend for the same table's locks and pages. `i_sleep_ms` adds a
+delay after each successfully completed chunk (except when no pending boundary
+remains), which throttles WAL generation and therefore helps when replication
+lag is the constraint. The worker sleeps it in 100 ms slices that re-check stop
+signals and commit between slices, so pause/cancel remain responsive and the
+vacuum horizon advances during the sleep too. A NULL or negative value is
+rejected by the `non_negative_integer` domain with a domain violation (`23514`);
+there is no arbitrary upper bound. It is stored on the run like `i_threads`; a
+resumed run uses the stored value, and `set_migration_run_sleep_ms` adjusts it
+between calls.
+
+`i_sql_text` is a template with `<driving_table>` and `<chunking_clause>` (see
+`render_chunk_sql`). Each worker prepares the render context once and renders the
+literal SQL per chunk; the box-disjunction predicate keeps the planner's
+per-chunk estimates. Reuses the current run for the label, or creates it by
+running `dml_utils_lib.populate_migration_boundaries` in a worker so its
+boundaries commit before the chunks run (run resolution is delegated to
+`dml_utils_lib.resolve_migration_run`). A resumed run uses the recorded SQL text,
+chunk size, strategy, key, threads, sleep and driving table; a differing input is
+ignored with a notice, so the boundaries and the rendered chunk SQL always refer
+to the same table. Use `set_migration_run_sql_text`, `set_migration_run_threads`
+or `set_migration_run_sleep_ms` to change the recorded SQL text, thread count or
+per-chunk delay of an unfinished run. Because a boundary claim and its chunk
+transaction commit together, a re-run resumes at the first unprocessed boundary.
+The run records three actual-server-time (`clock_timestamp()`) milestones:
+`started_at` when the run begins (the boundary calculation starts) and
+`boundaries_calculated_at` when the range calculation finishes, both written by
+`populate_migration_boundaries` in its worker's transaction so they commit with
+the run and persist across a failed processing attempt; and `completed_at` when
+the chunks finish, written in the caller's transaction so a failed attempt rolls
+it back.
+
+On a failed chunk the worker records the error (best effort) in
+`dml_utils_data.migration_error` and re-raises it with its original SQLSTATE,
+which latches the attempt: no worker claims a new boundary after the error
+becomes visible; workers already inside a chunk finish and commit that chunk, and
+the coordinator drains them and re-raises the first error of the attempt in the
+format `chunk % for run % failed: %`. A transient chunk failure with SQLSTATE
+`40001` (serialization), `40P01` (deadlock) or `55P03` (lock not available) is
+retried by the worker up to the run's stored `max_retries` after a fixed
+`retry_backoff_ms`; the failure is recorded only after the budget is exhausted. A
+worker-slot shortage during launch is handled as described above, and a worker
+that ends without a clean outcome (for example a `transaction_timeout` FATAL or a
+terminated backend) is never treated as success: the coordinator records a worker
+failure against the first pending boundary and fails the call.
+
+A run that is already cancelled when the call starts raises
 `object_not_in_prerequisite_state` (`55000`): cancellation is terminal, so
 archive it and create a new run instead of treating the call as a successful
 no-op. A run cancelled with `cancel_migration_run` while this call is running
-stops launching, cancels the in-flight workers, marks the run and its remaining
-boundaries cancelled and returns. Requires `READ COMMITTED` (`assert_read_committed`
-raises `0A000` otherwise), because the coordinator observes workers' autonomous
-commits and polls the run row; do not hold locks on the driving table across the
-call. `i_poll_timeout_ms` is how long the coordinator waits for a
-worker before re-checking (`pg_background_wait_any`): the default `1` keeps
-per-chunk detection latency low, and a larger value polls less often, cutting
-coordinator CPU for chunks that run in non-trivial time. It must be positive:
-`0` is rejected because `pg_background_wait_any` treats a non-positive timeout
-as wait-forever. A chunk that fails with `40001`, `40P01` or `55P03` is retried
-up to `i_max_retries` times after the first attempt, waiting
-`i_retry_backoff_ms` between attempts; any other SQLSTATE is recorded
-immediately. A successful retry leaves no error row. When `pause_migration_run`
-is observed, the coordinator stops launching new chunks, waits for the in-flight
-workers to commit their current chunk, leaves the run unfinished and resumable,
-and returns with a notice; calling again while paused is a no-op. Cancellation
-wins over pause. Each completed boundary records the statement's `ROW_COUNT` in
-`migration_boundary.rows_affected` and advances `migration_run.total_rows_affected`
-in the same transaction.
+stops the workers, marks the run and its remaining boundaries cancelled and
+returns; cancellation wins over pause. The coordinator stops/cancels its
+in-flight workers when its own query is cancelled or terminated (on cancellation
+it releases the processing lock and re-raises `57014`; on backend termination the
+session-level lock is released by PostgreSQL and workers exit after their current
+chunk when they see the coordinator lock gone). Requires `READ COMMITTED`
+(`assert_read_committed` raises `0A000` otherwise), because the coordinator
+observes workers' autonomous commits and polls the run row.
+
+A run paused with `pause_migration_run` lets the in-flight workers finish their
+current chunk, stops further claims, leaves the remaining boundaries pending and
+returns; re-calling it while paused is a no-op with a notice until
+`resume_migration_run` clears the flag. Completion wins if every chunk already
+finished. With `i_partition_wise` the parent is declarative partitioned:
+`prepare_partition_wise_execution` first finishes one-leaf-per-transaction
+boundary calculation, finalizes, then workers process each chunk against its
+boundary's leaf. The live tree is compared with the manifest before calculation
+and processing, and any change fails closed with
+`object_not_in_prerequisite_state` (`55000`).
+
+`i_poll_timeout_ms` controls how long the supervisor waits for a worker outcome
+before re-checking run state (`pg_background_wait_any`): the default `1` notices
+worker completions promptly; a larger value polls less often, cutting coordinator
+CPU for long-running chunks at the cost of added detection latency. It must be
+positive: `0` is rejected because `pg_background_wait_any` treats a non-positive
+timeout as wait-forever. Each completed boundary records the statement's
+`ROW_COUNT` in `migration_boundary.rows_affected` and advances
+`migration_run.total_rows_affected` in the same transaction.
+
+Because the procedure `COMMIT`s, it must be `CALL`ed at top level: not inside an
+explicit transaction block (`BEGIN ... COMMIT`), not from a function, and not
+through a client that wraps the call in a transaction (otherwise the first
+`COMMIT` fails with `2D000` before the run is created). A session whose default
+isolation is not `READ COMMITTED` is rejected with `0A000` once that `COMMIT` has
+started its transaction.
 
 ### `dml_utils.run_function_over_table(...)`
 
@@ -173,7 +200,8 @@ i_retry_backoff_ms          dml_utils_data.non_negative_integer DEFAULT 1000
 ```
 
 This is a `PROCEDURE` (`CALL`, not `SELECT`), `VOLATILE`, `SECURITY INVOKER`. It delegates to `run_migration_chunks`, so
-it `COMMIT`s after every chunk and must be called at top level too. A wrapper for `run_migration_chunks` that calls
+it `COMMIT`s after every supervisor pass and must be called at top level too. A wrapper for `run_migration_chunks` that
+calls
 a user-supplied function once per row of the driving table, chunk by chunk.
 Instead of a hand-written template, the caller supplies a function whose
 arguments are the driving table's primary-key columns, in key order, and which
@@ -249,15 +277,45 @@ remains inherited.
 
 `dml_utils_lib.coordinate_migration_chunks(i_sql_text, i_driving_table_schema_name, i_driving_table_name, i_label, i_chunk_size, i_threads, i_driving_table_alias, i_chunk_by, i_poll_timeout_ms, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms)`
 
-A `PROCEDURE`, `SECURITY INVOKER`. The one coordinator behind
-`dml_utils.run_migration_chunks` and `dml_utils.run_function_over_table`: it
-resolves or resumes the run, then launches, waits for and settles the chunk
-workers, and records completion. It `COMMIT`s after every pass of its loop, so it
-must itself be `CALL`ed at top level.
+A `PROCEDURE`, `SECURITY INVOKER`. The one worker-pool supervisor behind
+`dml_utils.run_migration_chunks` and `dml_utils.run_function_over_table`. It runs
+the preamble (`assert_read_committed`, `assert_chunking_template`,
+`resolve_migration_run`, cancelled/paused/completed handling and, for a
+partition-wise run, `prepare_partition_wise_execution`), takes the per-run
+session processing lock, records the attempt timestamp with
+`clock_timestamp()`, and `COMMIT`s so workers can observe the committed state.
 
-The loop is a state machine (phases `launch`, `wait`, `settle`, `sleep`,
-`cancel`, `fail`, `pause`, `finish`, one per pass) because PostgreSQL does not
-allow `COMMIT` inside a block that has an `EXCEPTION` clause: the clause drains
-the in-flight workers on an unexpected error, so it wraps a single step and the
-`COMMIT` follows the block. The per-chunk delay and a retry backoff are slept in
-100ms slices, one per pass, so a `COMMIT` falls between slices.
+Its loop has one pass per `COMMIT`, with phases `launch`, `supervise`, `finish`
+and `cancel`:
+
+- **launch** counts pending chunk-start boundaries and launches
+  `min(i_threads, pending)` long-lived
+  `CALL dml_utils_lib.run_migration_worker(...)` workers through
+  `pg_background_launch`, with `statement_timeout = 0` set transaction-locally
+  for the launches. A slot shortage after at least one start emits a `WARNING`
+  and continues with the started pool; no start re-raises the launch error.
+- **supervise** calls `pg_background_wait_any` with `i_poll_timeout_ms`, reaps
+  finished handles with `pg_background_outcome`/`pg_background_result_info`
+  (checking both `completed` and `finished_at`), detaches them, remembers the
+  first worker error as a fallback, records an unknown outcome as a synthetic
+  `XX000` worker failure against the first pending boundary, records an errored
+  outcome that left no error row, and polls `cancelled_at`/`paused_at` at most
+  every 100 ms. There is no mid-run relaunch.
+- **finish** runs after no worker is in flight: a failure of the attempt raises
+  the first attempt error with its SQLSTATE; a remembered worker error that could
+  not be persisted raises the fallback; a paused run completes if every chunk is
+  done or returns with a notice; pending boundaries with no worker (for example a
+  pause cleared by a concurrent resume after the workers exited) return with a
+  notice leaving the run resumable; otherwise all chunks are complete and
+  `complete_migration_run` records completion.
+- **cancel** stops/cancels the in-flight workers with `stop_migration_workers`
+  (`i_cancel => true`, `i_wait_ms => 5000`), marks the run and remaining
+  boundaries cancelled in an autonomous worker, and returns.
+
+The pass is wrapped in an exception handler that stops/cancels in-flight workers
+and releases the processing lock before re-raising; `query_canceled` is named
+explicitly because `WHEN OTHERS` does not catch it. Normal return releases the
+lock too. None of the old per-chunk coordinator machinery remains (no in-flight
+SQL list, per-boundary retry arrays, per-chunk renders, or per-chunk sleeps): the
+100 ms state poll is the coordinator's only timer besides the wait timeout.
+Because the procedure `COMMIT`s, it must be `CALL`ed at top level.

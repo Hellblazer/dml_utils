@@ -354,8 +354,7 @@ class RunMigrationChunksTest extends PostgresTestBase {
         String label = label("counters-resume");
 
         long runId = populate(TEST_BIGINT, label, TEMPLATE, 2);
-        // Simulate the first chunk having completed, as process_migration_chunk
-        // would have counted it.
+        // Simulate the first chunk having completed and advanced the run counter.
         dsl.update(MIGRATION_BOUNDARY)
                 .set(MIGRATION_BOUNDARY.STARTED_AT, OffsetDateTime.parse("2020-01-01T00:00:00Z"))
                 .set(MIGRATION_BOUNDARY.COMPLETED_AT, OffsetDateTime.now())

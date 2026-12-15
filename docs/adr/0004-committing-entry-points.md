@@ -2,7 +2,12 @@
 
 ## Status
 
-Accepted.
+Accepted. **Superseded in part by ADR 0007**: the per-chunk worker state machine
+and its "COMMIT after every launch, wait and settle step" coordinator loop were
+replaced by the long-lived worker-pool supervisor (`coordinate_migration_chunks`
+still `COMMIT`s after every supervision pass, so the vacuum-horizon guarantee
+below is unchanged). The procedure entry points, top-level `CALL` requirement,
+`READ COMMITTED` check, and drop of the old function forms remain in force.
 
 ## Context
 
@@ -32,7 +37,10 @@ a procedure.
 - The coordinator `COMMIT`s after every launch, wait and settle step. Its loop is
   a state machine because PostgreSQL forbids `COMMIT` inside a block with an
   `EXCEPTION` clause, and the coordinator needs the clause to drain in-flight
-  workers on an unexpected error.
+  workers on an unexpected error. *(Superseded in part by ADR 0007: the
+  coordinator now supervises a pool of long-lived workers and `COMMIT`s after
+  every supervision pass rather than after every per-chunk launch/wait/settle
+  step; the commit-per-pass property and its rationale are retained.)*
 - There is no separate committing entry point. One name has one behavior, and a
   new caller cannot accidentally pick the function form and reintroduce the
   vacuum horizon.
