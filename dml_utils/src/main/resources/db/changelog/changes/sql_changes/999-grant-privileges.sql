@@ -85,6 +85,36 @@ GRANT EXECUTE ON FUNCTION dml_utils_lib.claim_migration_boundary(
     dml_utils_data.non_null_bigint,
     dml_utils_data.non_negative_bigint
     ) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.migration_chunk_render_inputs(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_negative_bigint,
+    dml_utils_data.non_null_boolean,
+    dml_utils_data.non_null_element_text_array,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text
+    ) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.migration_chunk_render_inputs(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_negative_bigint,
+    dml_utils_data.non_null_boolean,
+    dml_utils_data.non_null_element_text_array,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text
+    ) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.claim_next_migration_boundary(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_null_boolean,
+    dml_utils_data.non_null_element_text_array,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text
+    ) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.claim_next_migration_boundary(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_null_boolean,
+    dml_utils_data.non_null_element_text_array,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text
+    ) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.complete_migration_boundary(
     dml_utils_data.non_null_bigint,
     dml_utils_data.non_negative_bigint,

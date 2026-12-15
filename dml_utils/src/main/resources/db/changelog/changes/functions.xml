@@ -656,6 +656,25 @@
                      relativeToChangelogFile="true"/>
         </rollback>
     </changeSet>
+    <changeSet id="function-dml_utils_lib.migration_chunk_render_inputs" author="lee.horner"
+               dbms="postgresql" runOnChange="true">
+        <createProcedure path="functions/dml_utils_lib/migration_chunk_render_inputs.sql"
+                         relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="functions-rollback/dml_utils_lib/migration_chunk_render_inputs-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="function-dml_utils_lib.claim_next_migration_boundary" author="lee.horner"
+               dbms="postgresql" runOnChange="true">
+        <createProcedure path="functions/dml_utils_lib/claim_next_migration_boundary.sql"
+                         relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="functions-rollback/dml_utils_lib/claim_next_migration_boundary-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
 
     <changeSet id="function-dml_utils_lib.complete_migration_boundary" author="lee.horner"
                dbms="postgresql" runOnChange="true">

@@ -1,0 +1,554 @@
+package io.github.eyupmiduck.dmlutils;
+
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationBoundaryRecord;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunLeafRecord;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.ClaimNextMigrationBoundary;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.NextMigrationChunk;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.Table;
+import org.jooq.impl.DSL;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.sql.Connection;
+import java.sql.Statement;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
+import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
+import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestCompositeFour.TEST_COMPOSITE_FOUR;
+import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestCompositePk.TEST_COMPOSITE_PK;
+import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestCompositeThree.TEST_COMPOSITE_THREE;
+import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestOrderedKey.TEST_ORDERED_KEY;
+import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedRange.TEST_PARTITIONED_RANGE;
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Verifies {@code dml_utils_lib.claim_next_migration_boundary}: it selects in
+ * boundary order, returns the same render inputs as {@code next_migration_chunk},
+ * uses {@code FOR NO KEY UPDATE SKIP LOCKED} without blocking a migration_error
+ * foreign-key insert, returns all NULLs when exhausted or cancelled, handles
+ * partition-wise leaves in manifest order with leaf terminal snapshots, and is
+ * callable by {@code dml_utils_caller} without metadata write grants.
+ */
+class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
+
+    private static final String TEMPLATE =
+            "SELECT 1 FROM <driving_table> WHERE <chunking_clause>";
+
+    /**
+     * Clears the fixtures and migration metadata used by these tests.
+     */
+    @BeforeEach
+    void reset() {
+        dsl.deleteFrom(MIGRATION_RUN).execute();
+        dsl.truncate(TEST_BIGINT).execute();
+        dsl.truncate(TEST_COMPOSITE_PK).execute();
+        dsl.truncate(TEST_COMPOSITE_THREE).execute();
+        dsl.truncate(TEST_COMPOSITE_FOUR).execute();
+        dsl.truncate(TEST_ORDERED_KEY).execute();
+        dsl.truncate(TEST_PARTITIONED_RANGE).execute();
+    }
+
+    /**
+     * A one-column primary-key run claims and completes every boundary in order,
+     * and each claim's render inputs match {@code next_migration_chunk}.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void claimsPrimaryKeyOneColumnInOrderAndMatchesNextChunk() throws Exception {
+        seedBigint(1, 2, 3, 4, 5);
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 2);
+
+        assertEquals(3L, claimAllAndCompare(runId));
+    }
+
+    /**
+     * A two-column primary-key run claims the same values as the old selector.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void claimsPrimaryKeyTwoColumnsInOrderAndMatchesNextChunk() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            dsl.insertInto(TEST_COMPOSITE_PK, TEST_COMPOSITE_PK.A, TEST_COMPOSITE_PK.B)
+                    .values((long) (i / 2 + 1), (long) (i % 2 + 1))
+                    .execute();
+        }
+        long runId = populate(TEST_COMPOSITE_PK, ChunkingStrategy.primary_key, null, 2);
+
+        assertEquals(3L, claimAllAndCompare(runId));
+    }
+
+    /**
+     * A three-column primary-key run claims the same values as the old selector.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void claimsPrimaryKeyThreeColumnsInOrderAndMatchesNextChunk() throws Exception {
+        for (int i = 1; i <= 5; i++) {
+            dsl.insertInto(TEST_COMPOSITE_THREE,
+                            TEST_COMPOSITE_THREE.B, TEST_COMPOSITE_THREE.A,
+                            TEST_COMPOSITE_THREE.C)
+                    .values(i, "label-" + (i % 2), uuid(i))
+                    .execute();
+        }
+        long runId = populate(TEST_COMPOSITE_THREE, ChunkingStrategy.primary_key, null, 2);
+
+        assertEquals(3L, claimAllAndCompare(runId));
+    }
+
+    /**
+     * A four-column mixed-kind primary-key run claims the same values as the old
+     * selector, preserving the key order rather than column order.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void claimsPrimaryKeyFourColumnsInOrderAndMatchesNextChunk() throws Exception {
+        for (int i = 1; i <= 5; i++) {
+            dsl.insertInto(TEST_COMPOSITE_FOUR,
+                            TEST_COMPOSITE_FOUR.A, TEST_COMPOSITE_FOUR.B,
+                            TEST_COMPOSITE_FOUR.C, TEST_COMPOSITE_FOUR.D)
+                    .values("label-" + (i % 2), i, uuid(i), timestamp(i / 2))
+                    .execute();
+        }
+        long runId = populate(TEST_COMPOSITE_FOUR, ChunkingStrategy.primary_key, null, 2);
+
+        assertEquals(3L, claimAllAndCompare(runId));
+    }
+
+    /**
+     * An ordered-key run claims the same values as the old selector.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void claimsOrderedKeyInOrderAndMatchesNextChunk() throws Exception {
+        seedOrderedKey(5);
+        long runId = populate(TEST_ORDERED_KEY, ChunkingStrategy.ordered_key,
+                "test_ordered_key_created_at_id_idx", 2);
+
+        assertEquals(3L, claimAllAndCompare(runId));
+    }
+
+    /**
+     * A blocks run claims its ctid boundaries in order and matches the old
+     * selector.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void claimsBlocksInOrderAndMatchesNextChunk() throws Exception {
+        dsl.execute("INSERT INTO " + schema(TEST_BIGINT) + "." + name(TEST_BIGINT)
+                + " (id, payload) SELECT g, repeat('x', 100)"
+                + " FROM generate_series(1, 500) AS g");
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.blocks, null, 1);
+
+        assertTrue(migrationRun(runId).getTotalChunks() > 1,
+                "the fixture should produce multiple block chunks");
+        assertTrue(claimAllAndCompare(runId) > 1);
+    }
+
+    /**
+     * The final flag follows the max-based rule for N = 1, 2 and many boundaries.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void finalFlagMatchesMaxBasedRuleForOneTwoAndManyChunks() throws Exception {
+        for (int[] shape : new int[][]{{1, 1}, {2, 1}, {5, 2}}) {
+            dsl.deleteFrom(MIGRATION_RUN).execute();
+            dsl.truncate(TEST_BIGINT).execute();
+            for (long id = 1; id <= shape[0]; id++) {
+                seedBigint(id);
+            }
+            long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, shape[1]);
+            long total = claimAllAndCompare(runId);
+            assertEquals((shape[0] + shape[1] - 1) / shape[1], total,
+                    "chunk count for " + shape[0] + " rows at size " + shape[1]);
+        }
+    }
+
+    /**
+     * SKIP LOCKED lets a second session claim boundary 1 while the first holds
+     * boundary 0; after the first commits without completing, boundary 0 is
+     * pending again and claimable.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void skipLockedSkipsTheClaimedBoundaryWithoutBlocking() throws Exception {
+        seedBigint(1, 2, 3, 4, 5);
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 2);
+        String[] keyKinds = keyKinds(runId);
+        MigrationRunRecord run = migrationRun(runId);
+
+        try (Connection first = openTestConnection();
+             Connection second = openTestConnection()) {
+            first.setAutoCommit(false);
+            second.setAutoCommit(false);
+            DSLContext firstTx = DSL.using(first, SQLDialect.POSTGRES);
+            DSLContext secondTx = DSL.using(second, SQLDialect.POSTGRES);
+
+            ClaimNextMigrationBoundary owned = claimNext(firstTx, run, keyKinds);
+            assertEquals(0L, owned.getOBoundaryNo(), "the first claim is boundary 0");
+
+            try (Statement statement = second.createStatement()) {
+                statement.execute("SET LOCAL lock_timeout = '100ms'");
+            }
+            ClaimNextMigrationBoundary skipped = claimNext(secondTx, run, keyKinds);
+            assertEquals(1L, skipped.getOBoundaryNo(),
+                    "SKIP LOCKED must skip the locked boundary 0 without blocking");
+
+            second.rollback();
+            first.commit();
+
+            try (Statement statement = second.createStatement()) {
+                statement.execute("SET LOCAL lock_timeout = '100ms'");
+            }
+            ClaimNextMigrationBoundary again = claimNext(secondTx, run, keyKinds);
+            assertEquals(0L, again.getOBoundaryNo(),
+                    "after the first transaction commits without completing, boundary 0 is pending");
+            second.rollback();
+        }
+    }
+
+    /**
+     * A migration_error row for a claimed boundary inserts immediately (its
+     * foreign-key KEY SHARE check does not conflict with NO KEY UPDATE).
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void migrationErrorInsertDoesNotBlockBehindAClaim() throws Exception {
+        seedBigint(1, 2, 3);
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
+        String[] keyKinds = keyKinds(runId);
+        MigrationRunRecord run = migrationRun(runId);
+
+        try (Connection first = openTestConnection();
+             Connection second = openTestConnection()) {
+            first.setAutoCommit(false);
+            DSLContext firstTx = DSL.using(first, SQLDialect.POSTGRES);
+            ClaimNextMigrationBoundary claim = claimNext(firstTx, run, keyKinds);
+            assertNotNull(claim.getOBoundaryNo());
+
+            second.setAutoCommit(true);
+            try (Statement statement = second.createStatement()) {
+                statement.execute("SET lock_timeout = '100ms'");
+                statement.execute("INSERT INTO dml_utils_data.migration_error"
+                        + " (run_id, boundary_no, sqlstate, message) VALUES ("
+                        + runId + ", " + claim.getOBoundaryNo() + ", '55000', 'probe')");
+            }
+            assertEquals(1, dsl.fetchCount(MIGRATION_ERROR,
+                            MIGRATION_ERROR.RUN_ID.eq(runId)),
+                    "the foreign-key check must not wait behind the claim");
+            first.rollback();
+        }
+    }
+
+    /**
+     * All outputs are NULL when every chunk is completed and only the terminal
+     * boundary remains, and when the run was cancelled.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void returnsAllNullsWhenExhaustedOrCancelled() throws Exception {
+        seedBigint(1, 2, 3);
+        long completedRun = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
+        long total = migrationRun(completedRun).getTotalChunks();
+        for (long boundaryNo = 0; boundaryNo < total; boundaryNo++) {
+            Routines.completeMigrationBoundary(dsl.configuration(), completedRun,
+                    boundaryNo, OffsetDateTime.now(), 0L);
+        }
+        MigrationBoundaryRecord terminal = boundaryOf(completedRun, total);
+        assertNotNull(terminal, "the terminal boundary remains a boundary row");
+        assertNull(terminal.getCompletedAt());
+        assertNull(terminal.getCancelledAt());
+        assertAllNull(claimNext(dsl, migrationRun(completedRun), keyKinds(completedRun)),
+                "all chunks completed");
+
+        dsl.truncate(TEST_BIGINT).execute();
+        seedBigint(1, 2, 3);
+        long cancelledRun = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
+        Routines.markMigrationRunCancelled(dsl.configuration(), cancelledRun);
+        assertAllNull(claimNext(dsl, migrationRun(cancelledRun), keyKinds(cancelledRun)),
+                "cancelled run");
+    }
+
+    /**
+     * Partition-wise claims walk non-empty leaves in manifest order for every
+     * strategy; each leaf's last chunk is final and ends at that leaf's terminal
+     * snapshot.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void partitionWiseClaimsWalkLeavesInManifestOrder() throws Exception {
+        insertRangeRows(0L, 1L, 2L, 100L, 101L, 200L, 201L, 202L);
+        assertPartitionWiseClaims(ChunkingStrategy.primary_key, null);
+        dsl.deleteFrom(MIGRATION_RUN).execute();
+        assertPartitionWiseClaims(ChunkingStrategy.ordered_key,
+                "test_partitioned_range_ordered_key_idx");
+        dsl.deleteFrom(MIGRATION_RUN).execute();
+        assertPartitionWiseClaims(ChunkingStrategy.blocks, null);
+    }
+
+    private void assertPartitionWiseClaims(ChunkingStrategy strategy, String index)
+            throws Exception {
+        long runId = populatePartitionWise("claim-next-part-" + strategy, PARTITIONED_RANGE,
+                TEMPLATE, strategy, 2, index);
+        Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId);
+
+        String[] keyKinds = keyKinds(runId);
+        MigrationRunRecord run = migrationRun(runId);
+        List<MigrationRunLeafRecord> manifest = leaves(runId);
+        List<Integer> expectedLeafOrder = manifest.stream()
+                .filter(leaf -> leaf.getBoundaryCount() > 0)
+                .map(MigrationRunLeafRecord::getLeafOrdinal)
+                .toList();
+        List<Integer> claimedLeafOrder = new ArrayList<>();
+        java.util.Map<Integer, Boolean> finalByLeaf = new java.util.HashMap<>();
+        Long[] completed = ARRAY_EMPTY;
+        long total = run.getTotalChunks();
+
+        try (Connection connection = openTestConnection()) {
+            connection.setAutoCommit(false);
+            DSLContext tx = DSL.using(connection, SQLDialect.POSTGRES);
+            for (long expected = 0; expected < total; expected++) {
+                ClaimNextMigrationBoundary claim = claimNext(tx, run, keyKinds);
+                assertEquals(expected, claim.getOBoundaryNo().longValue());
+                assertEquals(expected < total - 1, claim.getOHasMore().booleanValue());
+                assertEquals(boundaryOf(tx, runId, expected).getLeafOrdinal(),
+                        claim.getOLeafOrdinal());
+                NextMigrationChunk old = nextChunk(tx, run, keyKinds, completed);
+                assertClaimMatchesOld(claim, old);
+                MigrationRunLeafRecord leaf = manifest.get(claim.getOLeafOrdinal() - 1);
+                assertEquals(PARTITION_SCHEMA, claim.getOChunkSchemaName());
+                assertEquals(leaf.getLeafName(), claim.getOChunkTableName());
+                if (claimedLeafOrder.isEmpty()
+                        || !claimedLeafOrder.getLast().equals(leaf.getLeafOrdinal())) {
+                    claimedLeafOrder.add(leaf.getLeafOrdinal());
+                }
+                finalByLeaf.put(leaf.getLeafOrdinal(), claim.getOIsFinal());
+                if (claim.getOIsFinal()) {
+                    assertArrayEquals(Routines.migrationKeyValues(tx.configuration(),
+                                    leaf.getTerminalBoundaryId(), keyKinds),
+                            claim.getOEndValues(),
+                            "a leaf's final chunk must end at its terminal snapshot");
+                }
+                Routines.completeMigrationBoundary(tx.configuration(), runId, expected,
+                        claim.getOClaimedAt(), 0L);
+                connection.commit();
+                completed = append(completed, expected);
+            }
+            assertAllNull(claimNext(tx, run, keyKinds), "partition-wise run exhausted");
+        }
+
+        assertEquals(expectedLeafOrder, claimedLeafOrder,
+                "claims must walk leaves in manifest order for " + strategy);
+        for (int ordinal : expectedLeafOrder) {
+            assertTrue(finalByLeaf.get(ordinal),
+                    "last chunk of leaf " + ordinal + " is final for " + strategy);
+        }
+    }
+
+    /**
+     * Calling the claim for a partition-wise run whose boundary has no manifest
+     * leaf raises 55000.
+     */
+    @Test
+    void missingManifestLeafRaises55000() {
+        seedBigint(1, 2);
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
+        String[] keyKinds = keyKinds(runId);
+        MigrationRunRecord run = migrationRun(runId);
+
+        assertSqlState("55000", () -> Routines.claimNextMigrationBoundary(
+                dsl.configuration(), runId, true, keyKinds,
+                run.getDrivingTableSchemaName(), run.getDrivingTableName()));
+    }
+
+    /**
+     * {@code dml_utils_caller} can claim without write privileges on the metadata
+     * tables, because the claim helper is SECURITY DEFINER.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void callerCanClaimWithoutMetadataWriteGrants() throws Exception {
+        seedBigint(1, 2, 3);
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 2);
+        String[] keyKinds = keyKinds(runId);
+        MigrationRunRecord run = migrationRun(runId);
+
+        try (Connection callerConnection = openTestConnection()) {
+            callerConnection.setAutoCommit(true);
+            setRole(callerConnection, "dml_utils_caller");
+            DSLContext caller = DSL.using(callerConnection, SQLDialect.POSTGRES);
+
+            assertFalse(Boolean.TRUE.equals(dsl.fetchOne(
+                            "SELECT pg_catalog.has_table_privilege('dml_utils_caller',"
+                                    + " 'dml_utils_data.migration_boundary', 'UPDATE')")
+                    .get(0, Boolean.class)),
+                    "this test proves the claim does not need direct UPDATE privileges");
+            ClaimNextMigrationBoundary claim = claimNext(caller, run, keyKinds);
+            assertEquals(0L, claim.getOBoundaryNo());
+            assertNotNull(claim.getOClaimedAt());
+        }
+    }
+
+    /**
+     * NULL inputs are rejected through their argument domains with 23514.
+     */
+    @Test
+    void rejectsNullArgumentsThroughDomains() {
+        assertDomainViolation(() -> Routines.claimNextMigrationBoundary(
+                dsl.configuration(), null, false, new String[]{"bigint"},
+                "dml_utils_fixtures", "test_bigint"));
+        assertDomainViolation(() -> Routines.claimNextMigrationBoundary(
+                dsl.configuration(), 1L, null, new String[]{"bigint"},
+                "dml_utils_fixtures", "test_bigint"));
+        assertDomainViolation(() -> Routines.claimNextMigrationBoundary(
+                dsl.configuration(), 1L, false, new String[]{"bigint"},
+                null, "test_bigint"));
+        assertDomainViolation(() -> Routines.claimNextMigrationBoundary(
+                dsl.configuration(), 1L, false, new String[]{"bigint"},
+                "dml_utils_fixtures", null));
+    }
+
+    /**
+     * A NULL key-kinds array reaches the shared value derivation and is rejected
+     * there with 22023 (the non-null-element domain permits a NULL array value).
+     */
+    @Test
+    void rejectsNullKeyKindsWith22023() {
+        seedBigint(1);
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
+        assertSqlState("22023", () -> Routines.claimNextMigrationBoundary(
+                dsl.configuration(), runId, false, null,
+                schema(TEST_BIGINT), name(TEST_BIGINT)));
+    }
+
+    private static final Long[] ARRAY_EMPTY = new Long[0];
+
+    private long populate(Table<?> table, ChunkingStrategy strategy, String index, int chunkSize) {
+        return Routines.populateMigrationBoundaries(dsl.configuration(),
+                schema(table), name(table), uniqueLabel("claim-next"), TEMPLATE,
+                chunkSize, 1, strategy, "t", 0, index, false, 3, 1000);
+    }
+
+    private String[] keyKinds(long runId) {
+        MigrationRunRecord run = migrationRun(runId);
+        if (run.getChunkBy() == ChunkingStrategy.blocks) {
+            return new String[]{"bigint"};
+        }
+        return Routines.migrationRunBoundaryKey(dsl.configuration(), runId)
+                .getFirst().getOKeyKinds();
+    }
+
+    private ClaimNextMigrationBoundary claimNext(DSLContext context, MigrationRunRecord run,
+                                                 String[] keyKinds) {
+        return Routines.claimNextMigrationBoundary(context.configuration(), run.getRunId(),
+                run.getPartitionWise(), keyKinds, run.getDrivingTableSchemaName(),
+                run.getDrivingTableName());
+    }
+
+    private NextMigrationChunk nextChunk(DSLContext context, MigrationRunRecord run,
+                                         String[] keyKinds, Long[] inFlight) {
+        return Routines.nextMigrationChunk(context.configuration(), run.getRunId(),
+                run.getPartitionWise(), keyKinds, inFlight, run.getDrivingTableSchemaName(),
+                run.getDrivingTableName());
+    }
+
+    private static void assertClaimMatchesOld(ClaimNextMigrationBoundary claim,
+                                              NextMigrationChunk old) {
+        assertEquals(old.getOBoundaryNo(), claim.getOBoundaryNo());
+        assertEquals(old.getOChunkSchemaName(), claim.getOChunkSchemaName());
+        assertEquals(old.getOChunkTableName(), claim.getOChunkTableName());
+        assertArrayEquals(old.getOStartValues(), claim.getOStartValues());
+        assertArrayEquals(old.getOEndValues(), claim.getOEndValues());
+        assertEquals(old.getOIsFinal(), claim.getOIsFinal());
+    }
+
+    private long claimAllAndCompare(long runId) throws Exception {
+        String[] keyKinds = keyKinds(runId);
+        MigrationRunRecord run = migrationRun(runId);
+        long total = run.getTotalChunks();
+        List<Long> completedList = new ArrayList<>();
+        try (Connection connection = openTestConnection()) {
+            connection.setAutoCommit(false);
+            DSLContext tx = DSL.using(connection, SQLDialect.POSTGRES);
+            for (long expected = 0; expected < total; expected++) {
+                ClaimNextMigrationBoundary claim = claimNext(tx, run, keyKinds);
+                assertNotNull(claim.getOBoundaryNo(), "expected boundary " + expected);
+                assertEquals(expected, claim.getOBoundaryNo().longValue());
+                assertNotNull(claim.getOClaimedAt());
+                assertEquals(expected < total - 1, claim.getOHasMore().booleanValue(),
+                        "o_has_more reflects remaining pending chunk starts");
+                if (!run.getPartitionWise()) {
+                    assertEquals(expected == total - 1, claim.getOIsFinal().booleanValue(),
+                            "the NOT EXISTS final flag matches the max-based rule");
+                }
+                assertEquals(boundaryOf(tx, runId, expected).getLeafOrdinal(),
+                        claim.getOLeafOrdinal());
+                assertClaimMatchesOld(claim,
+                        nextChunk(tx, run, keyKinds, completedList.toArray(Long[]::new)));
+
+                Routines.completeMigrationBoundary(tx.configuration(), runId, expected,
+                        claim.getOClaimedAt(), 0L);
+                connection.commit();
+                completedList.add(expected);
+            }
+            ClaimNextMigrationBoundary none = claimNext(tx, run, keyKinds);
+            assertAllNull(none, "exhausted single-relation run");
+            assertNull(nextChunk(tx, run, keyKinds, completedList.toArray(Long[]::new))
+                    .getOBoundaryNo());
+            connection.rollback();
+        }
+        return total;
+    }
+
+    private MigrationBoundaryRecord boundaryOf(long runId, long boundaryNo) {
+        return boundaryOf(dsl, runId, boundaryNo);
+    }
+
+    private static MigrationBoundaryRecord boundaryOf(DSLContext context, long runId,
+                                                       long boundaryNo) {
+        return context.selectFrom(MIGRATION_BOUNDARY)
+                .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
+                .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(boundaryNo))
+                .fetchOne();
+    }
+
+    private static Long[] append(Long[] values, long value) {
+        Long[] copy = java.util.Arrays.copyOf(values, values.length + 1);
+        copy[values.length] = value;
+        return copy;
+    }
+
+    private static void assertAllNull(ClaimNextMigrationBoundary claim, String context) {
+        assertNotNull(claim, context);
+        assertNull(claim.getOBoundaryNo(), context + ": boundary");
+        assertNull(claim.getOLeafOrdinal(), context + ": leaf ordinal");
+        assertNull(claim.getOChunkSchemaName(), context + ": schema");
+        assertNull(claim.getOChunkTableName(), context + ": table");
+        assertNull(claim.getOStartValues(), context + ": start values");
+        assertNull(claim.getOEndValues(), context + ": end values");
+        assertNull(claim.getOIsFinal(), context + ": final flag");
+        assertNull(claim.getOClaimedAt(), context + ": claimed at");
+        assertNull(claim.getOHasMore(), context + ": has more");
+    }
+}
