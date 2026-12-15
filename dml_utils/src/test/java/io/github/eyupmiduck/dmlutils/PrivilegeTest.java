@@ -76,6 +76,16 @@ class PrivilegeTest extends PrivilegeContract {
     }
 
     /**
+     * The forward 999 grants revoke routine PUBLIC execution that 004's default
+     * privileges already removed, so the rollback must not restore PUBLIC on the
+     * routines.
+     */
+    @Override
+    protected boolean restoresPublicRoutineExecuteOnRollback() {
+        return false;
+    }
+
+    /**
      * The caller can select each migration table, which the chunk routines
      * require directly.
      */
