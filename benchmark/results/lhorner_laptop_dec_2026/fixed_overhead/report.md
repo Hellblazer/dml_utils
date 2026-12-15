@@ -51,19 +51,28 @@ rows | 100000
 Workload SQL (run once per chunk, `<driving_table>` aliased `t`):
 
 ```sql
-INSERT INTO "benchmark"."bench_target" (k1, payload) SELECT t.k1, t.payload FROM <driving_table> WHERE <chunking_clause>
+INSERT INTO "benchmark"."bench_target" (k1, payload)
+SELECT t.k1, t.payload
+FROM <driving_table>
+WHERE <chunking_clause>
 ```
 
 Partition-wise workload SQL (the same copy into its own target):
 
 ```sql
-INSERT INTO "benchmark"."bench_partitioned_target" (k1, payload) SELECT t.k1, t.payload FROM <driving_table> WHERE <chunking_clause>
+INSERT INTO "benchmark"."bench_partitioned_target" (k1, payload)
+SELECT t.k1, t.payload
+FROM <driving_table>
+WHERE <chunking_clause>
 ```
 
 Partition-wise ordered-key workload SQL (the same copy into its own target):
 
 ```sql
-INSERT INTO "benchmark"."bench_partitioned_ordered_target" (id, created_at, payload) SELECT t.id, t.created_at, t.payload FROM <driving_table> WHERE <chunking_clause>
+INSERT INTO "benchmark"."bench_partitioned_ordered_target" (id, created_at, payload)
+SELECT t.id, t.created_at, t.payload
+FROM <driving_table>
+WHERE <chunking_clause>
 ```
 
 ## Hardware and software

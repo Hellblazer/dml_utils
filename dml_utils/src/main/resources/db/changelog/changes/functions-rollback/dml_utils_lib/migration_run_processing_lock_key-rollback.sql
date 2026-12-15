@@ -1,0 +1,1 @@
+DROP FUNCTION IF EXISTS dml_utils_lib.migration_run_processing_lock_key(dml_utils_data.non_null_bigint);

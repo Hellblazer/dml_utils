@@ -1486,6 +1486,69 @@ text output is immutable) and `pg_catalog.hashtextextended` is immutable;
 caller), though the non-null run-id domain rejects NULL at the call, and
 `PARALLEL SAFE` because it reads no state.
 
+### `dml_utils_lib.migration_run_processing_lock_key(i_run_id)`
+
+```sql
+i_run_id dml_utils_data.non_null_bigint
+RETURNS bigint
+```
+
+`IMMUTABLE`, `STRICT`, `PARALLEL SAFE`, `SECURITY INVOKER`. Returns the bigint
+session advisory-lock key that gives a run one supervising coordinator, derived
+from the run id with the distinct prefix
+`dml_utils.migration_run.processing.`. The prefix keeps the processing key space
+disjoint from `migration_run_calculation_lock_key`'s
+`dml_utils.migration_run.calculation.` prefix (a collision would require two
+distinct prefixed strings to hash to the same 64-bit value, not a namespace
+overlap). It is `IMMUTABLE` because it concatenates `i_run_id::text` with the
+prefix (bigint's text output is immutable) and calls
+`pg_catalog.hashtextextended`, which is immutable; `format()` is deliberately
+not used because it is only `STABLE`. The non-null run-id domain rejects NULL at
+the call, and `STRICT` keeps a NULL from collapsing onto one shared key.
+
+### `dml_utils_lib.acquire_migration_run_processing_lock(i_run_id)`
+
+```sql
+i_run_id dml_utils_data.non_null_bigint
+RETURNS void
+```
+
+`VOLATILE`, `SECURITY INVOKER`, `SET search_path = pg_catalog, pg_temp`. Calls
+`pg_try_advisory_lock` on the run's processing key. The lock is session-level, so
+it survives the coordinator's commits between steps and is released
+automatically when the session ends or crashes. If another session holds the
+lock, raises `object_in_use` (`55006`) naming the run, its label and the holding
+pid (looked up in `pg_locks`, splitting the bigint key into `classid`/`objid`
+with `objsubid = 1`), with a hint that another session is processing the run.
+
+### `dml_utils_lib.release_migration_run_processing_lock(i_run_id)`
+
+```sql
+i_run_id dml_utils_data.non_null_bigint
+RETURNS void
+```
+
+`VOLATILE`, `SECURITY INVOKER`, `SET search_path = pg_catalog, pg_temp`. Calls
+`pg_advisory_unlock` on the run's processing key. The coordinator calls it on
+every exit path; session termination releases the lock anyway, so a crashed
+coordinator cannot leave it held.
+
+### `dml_utils_lib.migration_run_coordinator_alive(i_run_id, i_coordinator_pid)`
+
+```sql
+i_run_id dml_utils_data.non_null_bigint
+i_coordinator_pid dml_utils_data.positive_integer
+RETURNS boolean
+```
+
+`STABLE`, `SECURITY INVOKER`, `SET search_path = pg_catalog, pg_temp`. Returns
+true when `pg_locks` in the current database shows a granted advisory lock with
+the run's processing key held by `i_coordinator_pid`. PostgreSQL represents a
+bigint advisory key with `classid` = high 32 bits, `objid` = low 32 bits and
+`objsubid = 1`; the split is done through bigint masks so signed keys keep both
+halves. Passing the pid (not just the key) prevents a new coordinator that took
+over the lock from being mistaken for the old one.
+
 ### `dml_utils_lib.calculate_migration_run_boundaries(i_run_id)`
 
 ```sql
