@@ -5,7 +5,7 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.ExplainMigrat
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationBoundariesRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
-import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.NextMigrationChunk;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.MigrationChunkRenderInputs;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.PrepareChunkSqlRender;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.MigrationRunBoundaryKeyRecord;
 import org.junit.jupiter.api.BeforeEach;
@@ -352,8 +352,8 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
     }
 
     /**
-     * Renders the SQL the coordinator would execute for a boundary, using the
-     * runner's own selector ({@code next_migration_chunk}) and renderer.
+     * Renders the SQL the worker would execute for a boundary, using the shared
+     * {@code migration_chunk_render_inputs} derivation and the renderer.
      *
      * @param runId      the run id
      * @param boundaryNo the target boundary
@@ -372,20 +372,10 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
             keyColumns = key.getOKeyColumns();
             keyKinds = key.getOKeyKinds();
         }
-        Long[] earlierBoundaries = dsl.select(MIGRATION_BOUNDARY.BOUNDARY_NO)
-                .from(MIGRATION_BOUNDARY)
-                .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
-                .and(MIGRATION_BOUNDARY.BOUNDARY_NO.lt(boundaryNo))
-                .orderBy(MIGRATION_BOUNDARY.BOUNDARY_NO)
-                .fetch(MIGRATION_BOUNDARY.BOUNDARY_NO)
-                .toArray(Long[]::new);
-
-        NextMigrationChunk chunk = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
-                .nextMigrationChunk(dsl.configuration(), runId, run.getPartitionWise(),
-                        keyKinds, earlierBoundaries, run.getDrivingTableSchemaName(),
-                        run.getDrivingTableName());
-        assertEquals(boundaryNo, chunk.getOBoundaryNo().longValue(),
-                "the runner selector resolves the requested boundary");
+        MigrationChunkRenderInputs chunk = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .migrationChunkRenderInputs(dsl.configuration(), runId, boundaryNo,
+                        run.getPartitionWise(), keyKinds,
+                        run.getDrivingTableSchemaName(), run.getDrivingTableName());
 
         if (run.getChunkBy() == ChunkingStrategy.blocks) {
             return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines

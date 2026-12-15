@@ -3,16 +3,12 @@ package io.github.eyupmiduck.dmlutils;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
-import org.jooq.DSLContext;
-import org.jooq.SQLDialect;
-import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
-import java.util.concurrent.*;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
@@ -22,9 +18,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Exercises coordinator edge cases that the ordinary happy/failure path tests
- * do not reach: a boundary claimed by another coordinator (P0C01), a failure to
- * record a chunk error, and an unexpected coordinator-side render error while a
- * worker is in flight.
+ * do not reach: a failure to record a chunk error, and an unexpected render
+ * error while another worker is in flight.
  */
 class RunMigrationChunksEdgeCasesTest extends PostgresTestBase {
 
@@ -39,50 +34,6 @@ class RunMigrationChunksEdgeCasesTest extends PostgresTestBase {
     void resetFixtures() {
         dsl.deleteFrom(MIGRATION_RUN).execute();
         dsl.truncate(TEST_BIGINT).execute();
-    }
-
-    /**
-     * A boundary that another coordinator has claimed while this coordinator was
-     * launching it produces a worker P0C01. That is benign: the coordinator must
-     * continue to the next boundary, record no error, and complete the run.
-     *
-     * <p>The test holds a row lock on the first boundary before starting the
-     * coordinator, so the launched worker blocks while the other session finishes
-     * the boundary. Releasing the lock makes the worker re-check the row under
-     * READ COMMITTED and see {@code completed_at}, which is the real claim race.
-     */
-    @Test
-    void treatsABoundaryClaimedByAnotherCoordinatorAsBenign() throws Exception {
-        seedBigint(1, 2, 3, 4, 5, 6);
-        String label = uniqueLabel("p0002");
-        long runId = populate(label);
-
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try (Connection blocker = openTestConnection()) {
-            blocker.setAutoCommit(false);
-            DSLContext blockerDsl = DSL.using(blocker, SQLDialect.POSTGRES);
-            blockerDsl.selectOne()
-                    .from(MIGRATION_BOUNDARY)
-                    .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
-                    .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
-                    .forUpdate()
-                    .fetchOne();
-
-            Future<Void> run = pool.submit(runOnOwnConnection(label));
-            awaitWorkerBlockedOnClaim(runId);
-            completeBoundary(blocker, blockerDsl, runId);
-
-            run.get(30, TimeUnit.SECONDS);
-        } finally {
-            pool.shutdownNow();
-            pool.awaitTermination(30, TimeUnit.SECONDS);
-        }
-
-        assertTrue(runCompleted(runId), "the claim is benign and the run should complete");
-        assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
-                "the benign claim must not be recorded as an error");
-        assertEquals(3, completedBoundaries(runId),
-                "the manually completed boundary and the two processed boundaries should be complete");
     }
 
     /**
@@ -133,51 +84,6 @@ class RunMigrationChunksEdgeCasesTest extends PostgresTestBase {
         assertTrue(boundaryCompleted(runId, 0),
                 "the in-flight worker should finish and commit before the original error is re-raised");
         assertFalse(runCompleted(runId), "the coordinator-side failure must leave the run incomplete");
-    }
-
-    private Callable<Void> runOnOwnConnection(String label) {
-        return () -> {
-            try (Connection connection = openTestConnection()) {
-                DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
-                io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(context.configuration(), TEMPLATE, schema(), name(),
-                        label, 2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
-                return null;
-            }
-        };
-    }
-
-    private long populate(String label) {
-        return Routines.populateMigrationBoundaries(dsl.configuration(), schema(), name(), label,
-                TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
-    }
-
-    private void completeBoundary(Connection blocker, DSLContext blockerDsl, long runId) throws Exception {
-        // Use the production completion routine, so this cannot drift from its
-        // counter update and started_at clamp.
-        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.completeMigrationBoundary(
-                blockerDsl.configuration(), runId, 0L, OffsetDateTime.now(), 0L);
-        blocker.commit();
-    }
-
-    private void awaitWorkerBlockedOnClaim(long runId) throws InterruptedException {
-        String runMarker = "%dml_utils_lib.process_migration_chunk(" + runId + ",%";
-        for (int attempt = 0; attempt < 200; attempt++) {
-            Integer blocked = dsl.fetchOne(
-                            "SELECT count(*)::int FROM pg_catalog.pg_stat_activity"
-                                    + " WHERE pid <> pg_backend_pid()"
-                                    + " AND wait_event_type = 'Lock'"
-                                    + " AND backend_type = 'pg_background'"
-                                    + " AND datname = pg_catalog.current_database()"
-                                    + " AND query LIKE ?",
-                            runMarker)
-                    .get(0, Integer.class);
-            if (blocked != null && blocked > 0) {
-                return;
-            }
-            Thread.sleep(50);
-        }
-        fail("the launched worker for run " + runId
-                + " did not block on the already-claimed boundary");
     }
 
     private long insertReversedRun(String label) {

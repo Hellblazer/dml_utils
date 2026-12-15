@@ -50,12 +50,48 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
     }
 
     /**
-     * A template without the required tokens is rejected with {@code 22023}.
+     * The block renderer no longer validates the template itself; validation is
+     * the worker's responsibility at setup (and explain callers validate before
+     * planning), so a tokenless template is rendered verbatim and the worker
+     * start rejects it with {@code 22023}.
+     *
+     * @throws Exception if the run setup or worker launch fails
      */
     @Test
-    void rejectsABadTemplate() {
-        assertSqlState("22023", () -> Routines.renderBlockChunkSql(dsl.configuration(),
-                "SELECT 1", PUBLIC_SCHEMA, "some_table", "t", 0L, 10L));
+    void validatesTheTemplateInTheWorkerNotTheRenderer() throws Exception {
+        assertEquals("SELECT 1", Routines.renderBlockChunkSql(dsl.configuration(),
+                "SELECT 1", PUBLIC_SCHEMA, "some_table", "t", 0L, 10L),
+                "render_block_chunk_sql substitutes what it finds without validating the template");
+
+        long runId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .populateMigrationBoundaries(dsl.configuration(), schema(), name(),
+                        "bad-block-template-" + java.util.UUID.randomUUID(), TEMPLATE, 1, 1,
+                        io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy.blocks,
+                        "t", 0, null, false, 3, 1000);
+        dsl.update(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN)
+                .set(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN.SQL_TEXT,
+                        "SELECT 1")
+                .where(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN.RUN_ID.eq(runId))
+                .execute();
+        java.time.OffsetDateTime attempt = dsl.fetchOne(
+                "SELECT pg_catalog.clock_timestamp()").get(0, java.time.OffsetDateTime.class);
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .acquireMigrationRunProcessingLock(dsl.configuration(), runId);
+        try {
+            org.jooq.Record outcome = dsl.fetchOne(
+                    "SELECT has_error, sqlstate FROM public.pg_background_run(?::text)",
+                    "CALL dml_utils_lib.run_migration_worker("
+                            + "i_run_id => " + runId + ", "
+                            + "i_coordinator_pid => pg_catalog.pg_backend_pid(), "
+                            + "i_attempt_started_at => '" + attempt + "'::timestamptz, "
+                            + "i_worker_no => 1)");
+            assertEquals(Boolean.TRUE, outcome.get("has_error", Boolean.class),
+                    "the worker rejects the tokenless blocks template");
+            assertEquals("22023", outcome.get("sqlstate", String.class));
+        } finally {
+            io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                    .releaseMigrationRunProcessingLock(dsl.configuration(), runId);
+        }
     }
 
     /**

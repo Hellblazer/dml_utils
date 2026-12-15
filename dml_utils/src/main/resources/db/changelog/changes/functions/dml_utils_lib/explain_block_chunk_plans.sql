@@ -26,6 +26,10 @@ BEGIN
             USING ERRCODE = '22023';
     END IF;
 
+    -- Validate the template here so direct callers of this helper get the same
+    -- rejection as explain_chunk_plans; render_block_chunk_sql no longer does.
+    PERFORM dml_utils_lib.assert_chunking_template(i_sql_text => i_sql_text);
+
     -- 1. The block boundary-population insert, with a synthetic run id (0):
     -- EXPLAIN plans the insert as a ModifyTable and does not evaluate the
     -- foreign key, so no run needs to exist and nothing is written.

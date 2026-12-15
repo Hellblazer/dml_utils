@@ -276,9 +276,8 @@ class BaselineUpgradeTest extends UpgradeContract {
     /**
      * A partition-wise run that failed part way on the previous release, with its
      * leaf terminals stored in the four-attribute key, resumes after the upgrade:
-     * the stored boundaries and terminals stay readable, {@code next_migration_chunk}
-     * returns the failed chunk ending at the stored terminal, and finishing the
-     * run processes every row exactly once.
+     * the stored boundaries and terminals stay readable, and finishing the run
+     * processes every row exactly once.
      */
     @Test
     void resumesARunStoppedOnThePreviousRelease() throws Exception {
@@ -325,21 +324,16 @@ class BaselineUpgradeTest extends UpgradeContract {
                                 + " AND (terminal_boundary_id).bytea_values IS NULL"),
                         "stored terminal keys still read, with no bytea array");
 
+                assertEquals(3, scalar(owner, "SELECT (terminal_boundary_id).bigint_values[1]"
+                        + " FROM dml_utils_data.migration_run_leaf"
+                        + " WHERE run_id = " + runId + " AND leaf_ordinal = 1"),
+                        "the first leaf terminal stored by the previous release is readable");
+                assertEquals(6, scalar(owner, "SELECT (terminal_boundary_id).bigint_values[1]"
+                        + " FROM dml_utils_data.migration_run_leaf"
+                        + " WHERE run_id = " + runId + " AND leaf_ordinal = 2"),
+                        "the second leaf terminal stored by the previous release is readable");
                 try (Connection caller = openTestConnection(database);
                      Statement statement = caller.createStatement()) {
-                    try (ResultSet next = statement.executeQuery(
-                            "SELECT o_boundary_no, o_chunk_table_name, o_start_values::text,"
-                                    + " o_end_values::text, o_is_final"
-                                    + " FROM dml_utils_lib.next_migration_chunk("
-                                    + runId + ", true, ARRAY['bigint'], ARRAY[]::bigint[], 'public', 'upg_src')")) {
-                        assertTrue(next.next(), "the failed chunk is next");
-                        assertEquals(1L, next.getLong(1), "the failed chunk");
-                        assertEquals("upg_src_a", next.getString(2), "it belongs to the first leaf");
-                        assertEquals("{3}", next.getString(3), "it starts at id 3");
-                        assertEquals("{3}", next.getString(4),
-                                "it ends at the leaf terminal stored by the previous release");
-                        assertTrue(next.getBoolean(5), "the last chunk of a leaf is inclusive");
-                    }
                     statement.execute("SELECT dml_utils.set_migration_run_sql_text(" + quote(label) + ", "
                             + quote("UPDATE <driving_table> SET payload = coalesce(payload, '') || 'x'"
                             + " WHERE <chunking_clause>") + ")");

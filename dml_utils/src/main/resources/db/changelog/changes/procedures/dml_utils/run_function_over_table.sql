@@ -15,12 +15,12 @@ CREATE OR REPLACE PROCEDURE dml_utils.run_function_over_table(
     -- table on a plain heap (see the block-strategy limitations in the README);
     -- it is unsafe when the function updates the driving table in place.
     i_chunk_by dml_utils_data.chunking_strategy DEFAULT 'primary_key',
-    -- How long the chunk coordinator waits for a worker before re-checking; see
-    -- dml_utils.run_migration_chunks. 1ms keeps latency low; raise it for chunks
-    -- that run in non-trivial time to cut coordinator CPU.
+    -- How long the supervisor waits for a worker outcome before re-checking; see
+    -- dml_utils.run_migration_chunks. 1ms notices completion promptly; raise it
+    -- for chunks that run in non-trivial time to cut coordinator CPU.
     i_poll_timeout_ms dml_utils_data.positive_integer DEFAULT 1,
-    -- Initial delay after each completed chunk for a new run; a resumed run uses
-    -- its stored sleep_ms.
+    -- Initial worker delay after each completed chunk for a new run; a resumed
+    -- run uses its stored sleep_ms.
     i_sleep_ms dml_utils_data.non_negative_integer DEFAULT 0,
     -- The unique index whose order an ordered_key run uses. Required for
     -- ordered_key and rejected for the other strategies.
@@ -166,5 +166,6 @@ COMMENT ON PROCEDURE dml_utils.run_function_over_table IS
         'select the run; with an explicit i_label, a resumed run reuses its stored '
         'SQL text and a different function or filter is ignored (use '
         'set_migration_run_function to change it). It delegates to '
-        'dml_utils.run_migration_chunks, so it COMMITs after every chunk and must '
-        'be CALLed at top level (2D000 otherwise), like that procedure.';
+        'dml_utils.run_migration_chunks, so it COMMITs after every supervision '
+        'pass and must be CALLed at top level (2D000 otherwise), like that '
+        'procedure.';

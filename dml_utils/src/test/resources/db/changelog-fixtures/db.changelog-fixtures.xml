@@ -38,4 +38,12 @@
                      relativeToChangelogFile="true"/>
         </rollback>
     </changeSet>
+
+    <changeSet id="fixture-004-create-target-tables" author="lee.horner">
+        <sqlFile path="changes/004-create-target-tables.sql" relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="changes/rollback/004-create-target-tables-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
 </databaseChangeLog>

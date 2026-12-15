@@ -35,7 +35,6 @@ class RoutineSecurityTest extends RoutineSecurityContract {
                 "dml_utils.set_migration_run_threads",
                 "dml_utils_lib.append_terminal_boundary",
                 "dml_utils_lib.calculate_migration_leaf",
-                "dml_utils_lib.claim_migration_boundary",
                 "dml_utils_lib.claim_next_migration_boundary",
                 "dml_utils_lib.claim_next_migration_leaf",
                 "dml_utils_lib.complete_migration_boundary",

@@ -144,9 +144,9 @@ FROM dml_utils.explain_function_over_table(
         i_chunk_size => 10);
 
 -- 5. Run the function over every row in small chunks. The wrapper builds the
---    per-row template and delegates to run_migration_chunks, so each chunk is a
---    pg_background worker and the call resumes at the first unprocessed chunk if
---    it is interrupted. The label identifies the run; re-running with the same
+--    per-row template and delegates to run_migration_chunks, which runs a
+--    long-lived pg_background worker pool; the call resumes at the first
+--    unprocessed chunk if it is interrupted. The label identifies the run; re-running with the same
 --    label resumes it, and an already-complete run is a no-op. An earlier run
 --    with the label was archived at the top so the example re-runs from scratch.
 CALL dml_utils.run_function_over_table(

@@ -6,16 +6,6 @@
 # value). A finding with no match fails the test, and an entry that matches no
 # finding is reported as stale and also fails.
 - schema: dml_utils_lib
-  function: process_migration_chunk
-  level: security
-  statement: EXECUTE
-  message: text type variable is not sanitized
-  reason: >-
-    The routine executes the fully-formed chunk SQL built by
-    dml_utils_lib.render_chunk_sql from validated identifiers (%I) and typed
-    ids, and is SECURITY INVOKER, so a caller already holds the privileges the
-    SQL would use. The dynamic SQL is deliberate; see process_migration_chunk.sql.
-- schema: dml_utils_lib
   function: populate_single_relation_boundaries
   level: security
   statement: EXECUTE

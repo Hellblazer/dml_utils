@@ -5,13 +5,13 @@
 dml_utils rewrites large PostgreSQL tables without one long-running statement (and one long transaction) on the table.
 You hand it a DML template — anything PostgreSQL can run, including `UPDATE`,
 `DELETE` or `INSERT ... SELECT` with joins and subqueries — and it
-applies that template over the table in fixed-row chunks, each committed in its
-own background worker, so a multi-million-row backfill makes durable progress
-and a re-run resumes where it stopped (see
+applies that template over the table in fixed-row chunks, each committed in one
+transaction by a long-lived background worker, so a multi-million-row backfill
+makes durable progress and a re-run resumes where it stopped (see
 [Processing a table in chunks](#processing-a-table-in-chunks)). Chunks can be
-processed in parallel by more than one worker, a run can be paused and resumed
-without losing progress, and each completed chunk records the rows it changed so
-progress and an ETA are queryable.
+processed in parallel by a pool of long-lived workers, a run can be paused and
+resumed without losing progress, and each completed chunk records the rows it
+changed so progress and an ETA are queryable.
 
 It works on a table with a **primary key of up to four columns**, each of type
 `smallint`, `integer`, `bigint`, `text`, `uuid`, `timestamptz` or `bytea` (the
@@ -41,9 +41,10 @@ anything above it:
   `migration_run_leaves`, `migration_run_progress`, `migration_boundaries`,
   `migration_errors`, `delete_archived_migration_runs`). It depends on the two
   schemas below.
-- **`dml_utils_lib`** — the engine: the generic catalog and template helpers and
-  the internal routines that populate boundaries, run one chunk and record
-  errors. It may use `dml_utils_data`, never `dml_utils`.
+- **`dml_utils_lib`** — the engine: the generic catalog and template helpers,
+  the worker-pool supervisor, the long-lived `run_migration_worker` body, and the
+  internal helpers that populate boundaries, claim chunks, record errors and
+  maintain the run. It may use `dml_utils_data`, never `dml_utils`.
 - **`dml_utils_data`** — the data layer: the shared domains (`non_null_text`,
   `positive_integer`, `non_negative_integer`, `non_null_boolean`,
   `non_null_bigint`, `non_negative_bigint`, `positive_bigint`,
@@ -65,16 +66,19 @@ DEFAULT now()`), and the shared `dml_utils_data.set_updated_at()` trigger keeps
 ## Processing a table in chunks
 
 `dml_utils.run_migration_chunks` runs a DML statement over a large table in
-fixed-row chunks, one `pg_background` worker per chunk, so a long-running
-backfill does not hold one giant statement (and one long transaction) on the
-table. Each worker commits its own chunk, so progress is durable and a re-run
-resumes where it stopped.
+fixed-row chunks using a pool of long-lived `pg_background` workers, so a
+long-running backfill does not hold one giant statement (and one long
+transaction) on the table. Each worker executes one chunk per transaction and
+commits it, so progress is durable and a re-run resumes where it stopped; the
+worker stays alive for the next chunk instead of paying process start-up and cold
+cache costs on every chunk.
 
 The chunks can be processed in parallel: `i_threads` (default `1`) sets how many
-workers run at once, so a run can use several CPU cores and finish sooner on a
-fast storage system. It is not free — parallel chunks contend for the same
-table's locks and pages, and it must not exceed `max_worker_processes` — so tune
-it to the workload (see [How it works](#how-it-works)).
+long-lived workers run at once (capped at the number of pending chunks), so a run
+can use several CPU cores and finish sooner on a fast storage system. It is not
+free — parallel chunks contend for the same table's locks and pages, and it must
+not exceed `max_worker_processes` — so tune it to the workload (see
+[How it works](#how-it-works)).
 
 ### Why pg_background
 
@@ -85,31 +89,32 @@ committed while the calling `run_migration_chunks` is still running, and each
 worker is a separate backend.
 
 This used to be a function. The entry point is now a stored procedure that
-`COMMIT`s between chunks: a procedure is the only in-database way to commit, and
-without that commit each statement's snapshot would hold the vacuum horizon for
-the whole run. `run_migration_chunks` `COMMIT`s after every launch, wait and
-settle step, so the coordinator never holds one snapshot across chunks and its
-`backend_xmin` is renewed at every step. That matters because `VACUUM` removes a
-dead row only once no snapshot in the database can still see it, and a snapshot
-is held by every backend that is inside a statement or transaction, the
-coordinator included. A function would run the whole migration as one statement,
-and that statement's snapshot would hold the vacuum horizon until the call
-returned, so the table would bloat by the whole migration instead of one chunk.
-The next section covers the measured difference.
+`COMMIT`s after every supervisor loop pass: a procedure is the only in-database
+way to commit, and without that commit each statement's snapshot would hold the
+vacuum horizon for the whole run. The coordinator's `backend_xmin` is renewed at
+every pass, and each long-lived worker commits one transaction per chunk (and
+commits between its 100 ms throttle/retry slices), so neither the coordinator
+nor a worker holds one snapshot across chunks. That matters because `VACUUM`
+removes a dead row only once no snapshot in the database can still see it, and a
+snapshot is held by every backend that is inside a statement or transaction. A
+function would run the whole migration as one statement, and that statement's
+snapshot would hold the vacuum horizon until the call returned, so the table
+would bloat by the whole migration instead of one chunk. The next section covers
+the measured difference.
 
 Because each `pg_background` worker is its own backend, its dead tuples become
 reclaimable as soon as that chunk commits, so the bloat stays bounded by a single
-chunk. The committing coordinator is what lets `VACUUM` reclaim those chunks
-while the run is still going.
+chunk. The committing coordinator and the per-chunk worker transactions are what
+let `VACUUM` reclaim those chunks while the run is still going.
 
 ### Keeping VACUUM effective
 
 `run_migration_chunks` is a **procedure**, not a function: a function cannot
 `COMMIT`, and one `SELECT` would run the whole migration as a single statement
 whose snapshot pins the vacuum horizon until it returns. The procedure `COMMIT`s
-after every launch, wait and settle step, so its `backend_xmin` is renewed at
-every step. `run_function_over_table` is a procedure for the same reason and
-delegates to it.
+after every supervisor loop pass, so its `backend_xmin` is renewed at every pass,
+and the long-lived workers commit once per chunk and between 100 ms sleep slices.
+`run_function_over_table` is a procedure for the same reason and delegates to it.
 
 Measured on PostgreSQL 17 with autovacuum off on the driving table, 12,000 rows
 in chunks of 1,000 with a 400 ms delay and a `VACUUM (VERBOSE)` five chunks in:
@@ -119,10 +124,11 @@ in chunks of 1,000 with a 400 ms delay and a `VACUUM (VERBOSE)` five chunks in:
 | function form (before this change) | one value in all 176 samples                          | 0 removed, 5,000 dead but not yet removable (all 5 chunks) |
 | `run_migration_chunks` (procedure) | 13 distinct values in 186 samples, renewed every step | 4,492 removed, 0 dead but not yet removable                |
 
-The coordinator still holds a snapshot while a statement is running (a wait or a
-100 ms slice of the delay), so `backend_xmin` is not null in most samples; what
-changes is that each snapshot is new, taken after every earlier chunk committed,
-instead of one snapshot from the start of the call.
+A backend still holds a snapshot while a statement or transaction is running (a
+coordinator pass, or a worker chunk or 100 ms sleep slice), so `backend_xmin` is
+not null in most samples; what changes is that each snapshot is new, taken after
+every earlier chunk committed, instead of one snapshot from the start of the
+call.
 
 Because the entry points `COMMIT`, they must be `CALL`ed at top level: not inside
 an explicit transaction block (`BEGIN ... COMMIT`), not from a function, and not
@@ -139,22 +145,62 @@ exactly once:
 - `<driving_table>` — replaced by `"<schema>"."<table>" "<alias>"`.
 - `<chunking_clause>` — replaced by the chunk's key range over the order chosen
   by `i_chunk_by` (see [Choosing the chunking key](#choosing-the-chunking-key)).
-  The predicate is a disjunction of axis-aligned boxes, so a composite key
-  compares column by column and the planner can use the key index. Every start
-  and end is an explicitly cast literal; the upper bound is `<` for every chunk
-  except the last, which uses `<=` so the captured maximum row is included.
+  For key strategies the predicate is a **disjunction of axis-aligned boxes**,
+  so a composite key compares column by column and the planner can use the key
+  index with accurate per-chunk estimates. For example, a two-column key range
+  from `('1', 'x')` to `('2', 'y')` renders as:
+
+  ```sql
+  (t.a = '1'::bigint AND t.b >= 'x'::text
+   OR t.a > '1'::bigint AND t.a < '2'::bigint
+   OR t.a = '2'::bigint AND t.b < 'y'::text)
+  ```
+
+  The alternative row-value comparison `(t.a, t.b) >= (...)` is exact but the
+  planner estimates it poorly (often as a large fraction of the table); the box
+  disjunction gives it independent per-column ranges to estimate, so the key
+  index is used and the estimated row count stays in the same order as the
+  actual chunk. Every start and end is an explicitly cast literal; the upper
+  bound is `<` for every chunk except the last, which uses `<=` so the captured
+  maximum row is included. The box count grows with the number of key columns
+  where the bounds differ (at most about `2(n + 1)` shapes for an `n`-column key).
 
 For the default `primary_key` strategy, the driving table must have a **primary
 key of up to four columns**, each of type `smallint`, `integer`, `bigint`, `text`,
 `uuid`, `timestamptz` or `bytea`; the column names are read from the catalog, so
-they need not be `id`.
-The predicate compares the key tuple to explicitly cast literals (`(t.id) >= ('1'::bigint)`, or
-`(t.a, t.b) >= ('1'::bigint, 'x'::text)` for a
-composite key) so the planner can use the primary-key index. Chunks are cut by
-row number over the primary-key order; rows inserted later with keys above the
-captured maximum are outside the final chunk and are not processed.
-`ordered_key` uses the named unique index instead of the primary key, and
-`blocks` uses physical heap ranges.
+they need not be `id`. Chunks are cut by row number over the primary-key order;
+rows inserted later with keys above the captured maximum are outside the final
+chunk and are not processed. `ordered_key` uses the named unique index instead of
+the primary key, and `blocks` uses physical heap ranges.
+
+Each `CALL` launches a pool of **long-lived workers**:
+`min(i_threads, pending_boundaries)` `pg_background` processes. A worker reads
+the stored run settings, prepares its render context once, sets
+`application_name = 'dml_utils run <id> worker <n>'`, and loops until no work or
+a stop condition remains:
+
+1. check cancellation, pause, the attempt failure latch, and that the
+   coordinator's processing lock is still held;
+2. claim the lowest pending chunk-start boundary in boundary order with
+   `FOR NO KEY UPDATE ... SKIP LOCKED`, so concurrent workers take disjoint
+   chunks without waiting on each other;
+3. render the chunk SQL literally from the prepared context and execute it;
+4. mark the boundary complete with its `ROW_COUNT` and advance the run counters
+   in the same transaction, then `COMMIT`;
+5. throttle (or wait out a transient-retry backoff) in 100 ms slices that commit
+   between slices and re-check the stop signals.
+
+The chunk SQL is kept as literal per-chunk `EXECUTE` (not `PREPARE` or
+parameterized SQL) because a warm worker plans the rendered statement in under
+0.05 ms per chunk, while the literal box-disjunction predicate is what preserves
+the planner's accurate per-chunk estimates; parameterizing it risks a generic
+plan that loses them. There is no mid-run relaunch: a worker exits normally only
+when no eligible boundary remains or it is paused, cancelled, latched by an
+attempt error, or lost its coordinator. The coordinator takes one session-level
+processing lock per run, waits for worker outcomes with `pg_background_wait_any`,
+detects pause/cancel at most every 100 ms, records unknown or unreported worker
+outcomes as failures rather than success, drains/cancels workers on error or
+cancellation, and releases the lock on every exit path.
 
 The first call for a `label` computes the boundaries (via
 `populate_migration_boundaries`) and then processes them. Re-running with the
@@ -166,6 +212,89 @@ and a run that is already complete is a no-op. To change the SQL of an existing 
 `dml_utils.migration_run_summary`, `dml_utils.migration_run_progress` and
 `dml_utils.migration_boundaries` (see
 [Inspecting, pausing and restarting a run](#inspecting-pausing-and-restarting-a-run)).
+
+### Choosing a chunk size
+
+Every chunk pays a fixed per-chunk cost (claim, render, execute, completion
+update and commit). The post-implementation worker-pool probe measured that
+fixed cost at about **2.4 ms per chunk** at one thread with long-lived workers
+(versus about 10 ms/chunk with a fresh worker per chunk; about 0.5 ms/chunk with
+`synchronous_commit = off` in that probe). The full real-routine benchmark sweep
+is tracked separately.
+
+A useful rule of thumb is to size chunks so the chunk SQL's own work is well
+above that fixed cost — for example, **at least 50 ms of work per chunk** —
+while keeping each chunk's transaction short enough for your lock-duration,
+WAL-burst and autovacuum constraints. Larger chunks amortise the fixed cost over
+more rows, but they hold locks and generate WAL for longer and make each retry or
+cancellation wait longer; smaller chunks give finer granularity and a lower
+impact per chunk but pay more fixed overhead. Use `explain_migration_chunks` /
+`explain_migration_run_chunk` to check the plan and row estimate, and the
+benchmark harness under `benchmark/` to measure a representative workload.
+
+### Timeouts and cancellation
+
+A role-, database- or session-level `statement_timeout` does **not** limit an
+individual chunk inside a worker: the coordinator sets `statement_timeout = 0`
+transaction-locally around the worker launches so each worker's single top-level
+`CALL` inherits it, and the worker also pins it to `0` for its session. Use these
+controls instead:
+
+- **`lock_timeout`** remains inherited by workers and applies to each lock wait,
+  so it still bounds how long a chunk waits on a blocked table or row lock.
+- **Run-level cancellation** is `dml_utils.cancel_migration_run(i_label)`; it
+  stops the workers and marks the run and remaining boundaries cancelled. You can
+  also cancel the coordinator query/backend (`pg_cancel_backend`), which stops
+  and detaches its workers, releases the processing lock and re-raises `57014`;
+  terminating the coordinator backend releases the lock and the workers exit
+  after their current chunk.
+- **`transaction_timeout`** (PostgreSQL 17+) re-arms for each transaction the
+  worker starts after a `COMMIT`, so it can act as a per-chunk hard guard. Set it
+  above the expected chunk transaction time. A violation terminates the worker
+  with a `FATAL`, so the coordinator records a synthetic worker failure rather
+  than preserving the timeout SQLSTATE.
+- The coordinator's own `CALL` may still be subject to the caller's
+  `statement_timeout`; a timeout there cancels the coordinator query, which stops
+  its workers and releases the lock as above.
+
+### Monitoring workers
+
+While a run is active, its worker rows in `pg_stat_activity` have
+`application_name = 'dml_utils run <run_id> worker <n>'` and
+`backend_type = 'pg_background'`. For run 42:
+
+```sql
+SELECT pid, application_name, state, wait_event, xact_start, query_start
+FROM pg_stat_activity
+WHERE application_name LIKE 'dml_utils run 42 worker %';
+
+-- Run-level progress, rows and ETA:
+SELECT status, completed_chunks, total_chunks, percent_complete,
+       total_rows_affected, chunks_per_second, estimated_remaining_ms
+FROM dml_utils.migration_run_progress(i_run_id => 42);
+```
+
+Each worker reports its current chunk percentage and `boundary <n>` message with
+`pg_background_report_progress`, readable through
+`pg_background_get_progress(pid, cookie)` for a handle tracked by the launching
+session (for example from `pg_background_list`); the persisted run-level view is
+`dml_utils.migration_run_progress`. Use `dml_utils.migration_boundaries` for
+per-boundary timestamps, rows and durations.
+
+### Concurrency and worker lifecycle
+
+- **One coordinator per run.** The coordinator takes a session-level advisory
+  processing lock keyed by the run id; a second `CALL` for the same active run
+  fails fast with `55006` (`object_in_use`) naming the holder pid, without
+  disturbing the first coordinator. Different runs have different keys and can
+  process concurrently.
+- **Pause** leaves the run resumable: workers finish their current chunk and stop
+  claiming; **cancel** is terminal and cancels/stops the in-flight workers.
+- **Orphaned workers stop.** Workers verify that the coordinator's pid still
+  holds the processing lock. If the coordinator session ends or its backend is
+  terminated, the session-level lock is released and workers exit after their
+  current chunk; no new boundaries are claimed. A fresh `CALL` can resume the
+  run.
 
 ### Choosing the chunking key
 
@@ -386,26 +515,31 @@ CALL dml_utils.run_migration_chunks(
 ```
 
 `i_chunk_size` defaults to `1000` and must be positive; omit it to use the
-default. `i_threads` defaults to `1` and processes that many chunks in parallel (each in its own worker); if one chunk
-fails, the call stops launching new
-chunks, lets the in-flight ones commit, and then raises the error, leaving the
-run to be resumed. It must not exceed `max_worker_processes`, and parallel
-chunks still contend for the same table's locks and pages, so it is not always
-faster. The thread count is recorded on the run like the SQL text: a resumed
-run uses the recorded value (a differing `i_threads` is ignored, with a notice),
-and you can change it on an unfinished run with
-`dml_utils.set_migration_run_threads(i_label, i_threads)`.
+default; see [Choosing a chunk size](#choosing-a-chunk-size). `i_threads`
+defaults to `1` and launches that many long-lived workers (capped at the pending
+chunk count) to process chunks in parallel; if one chunk fails, no worker claims
+a new boundary after the failure latch, the in-flight chunks commit, the
+coordinator drains the pool and raises the error, leaving the run to be resumed.
+It must not exceed `max_worker_processes`; if fewer background-worker slots are
+free than requested, the call runs with the workers that started and raises a
+warning, or fails if none started. Parallel chunks still contend for the same
+table's locks and pages, so it is not always faster. The thread count is recorded
+on the run like the SQL text: a resumed run uses the recorded value (a differing
+`i_threads` is ignored, with a notice), and you can change it on an unfinished
+run with `dml_utils.set_migration_run_threads(i_label, i_threads)`.
 
 To slow a run instead of speeding it up, set `i_sleep_ms` (default `0`). It is
 typed by the `dml_utils_data.non_negative_integer` domain, so `0` is a valid
 no-op but NULL and negative values are rejected. It is the number of milliseconds
-the coordinator waits after each successfully completed chunk before launching
-another, which reduces the chunk completion rate and therefore WAL generation. The final chunk does not sleep, and the
-wait is interrupted promptly by cancellation. The value is recorded on the run
-like the thread count: a resumed run uses the stored value and a differing
-`i_sleep_ms` is ignored with a notice. Change it on an unfinished run with
-`dml_utils.set_migration_run_sleep_ms(i_label, i_sleep_ms)`; that affects the
-next call, not a coordinator already processing the run.
+a worker sleeps after each successfully completed chunk when more pending work
+remains, which reduces the chunk completion rate and therefore WAL generation.
+The sleep is taken in 100 ms slices that commit and re-check pause/cancel/failure/
+coordinator state, so it is interrupted promptly and does not pin the vacuum
+horizon; the final chunk does not sleep. The value is recorded on the run like
+the thread count: a resumed run uses the stored value and a differing `i_sleep_ms`
+is ignored with a notice. Change it on an unfinished run with
+`dml_utils.set_migration_run_sleep_ms(i_label, i_sleep_ms)`; workers already
+running keep the settings they read at start, so that affects the next call.
 
 The sleep is per completed chunk, not a global rate limit: with `i_threads`
 workers, up to that many chunks can still be in flight, and a large chunk still
@@ -419,8 +553,8 @@ first attempt; `0` disables retries) and `i_retry_backoff_ms` (default `1000`, a
 fixed delay between attempts; `0` retries immediately). A resumed run uses the
 stored policy; change it on an unfinished run with
 `dml_utils.set_migration_run_retries(i_label, i_max_retries, i_retry_backoff_ms)`
-before the next call. A pause or cancellation during the backoff stops retrying
-and follows the normal pause/cancel path. Any other SQLSTATE is recorded
+before the next call. A pause, cancellation, failure latch or coordinator loss during the backoff
+stops the wait at the next 100 ms slice and follows the normal stop path. Any other SQLSTATE is recorded
 immediately, and a successful retry leaves no error row and counts the chunk
 once.
 
@@ -494,13 +628,14 @@ function with `dml_utils.set_migration_run_function`. See
   `pgbackground_role` (the custom image's init script grants it to
   `dml_utils_caller`).
 - `run_migration_chunks` and `run_function_over_table` are procedures that
-  `COMMIT` between chunks, so `CALL` them at top level. Calling either inside an
-  explicit transaction block or from a function fails with `2D000`
-  (`invalid_transaction_termination`) before any run is created.
-- `run_migration_chunks` and `process_migration_chunk` are `SECURITY INVOKER`:
-  the chunk SQL runs with the caller's privileges and needs whatever privileges
-  that SQL needs on the driving table (typically `UPDATE`). The caller role is
-  granted only `USAGE`/`EXECUTE` plus `SELECT` on the migration metadata; grant
+  `COMMIT` after every supervisor pass (and workers commit once per chunk), so
+  `CALL` them at top level. Calling either inside an explicit transaction block
+  or from a function fails with `2D000` (`invalid_transaction_termination`)
+  before any run is created.
+- `run_migration_chunks` and `run_migration_worker` are `SECURITY INVOKER`: the
+  chunk SQL runs with the caller's privileges and needs whatever privileges that
+  SQL needs on the driving table (typically `UPDATE`). The caller role is granted
+  only `USAGE`/`EXECUTE` plus `SELECT` on the migration metadata; grant
   application-table privileges to the application/login role that runs the
   migration.
 - `ordered_key` additionally requires the unique btree index described in
@@ -509,11 +644,11 @@ function with `dml_utils.set_migration_run_function`. See
   needs. The run stores the resolved descriptor; a resume re-validates it and
   fails with `55000` if the index changed. The chunk SQL must not modify the key
   columns.
-- Metadata writes are delegated to owner-owned `SECURITY DEFINER` helpers (`claim_migration_boundary`,
-  `complete_migration_boundary`,
+- Metadata writes are delegated to owner-owned `SECURITY DEFINER` helpers
+  (`claim_next_migration_boundary`, `complete_migration_boundary`,
   `complete_migration_run`, `mark_migration_run_cancelled`, and
-  `record_migration_error`) so the invoker-owned worker does not need direct
-  DML on `dml_utils_data`. Those helpers are callable by the caller because the
+  `record_migration_error`) so the invoker-owned worker does not need direct DML
+  on `dml_utils_data`. Those helpers are callable by the caller because the
   same role runs the invoker-owned SQL; this centralizes writes and prevents
   accidental direct metadata DML, but it is **not a hard authorization boundary
   against a malicious template**. Use trusted callers or a parser/template
@@ -662,8 +797,8 @@ To pause a run without losing progress, from another session:
 SELECT dml_utils.pause_migration_run(i_label => 'events-region-backfill');
 ```
 
-The coordinator stops launching new chunks (or leaves), waits for the in-flight
-ones to commit, and returns. The run stays unfinished and resumable; it is not
+The workers stop claiming new chunks (or leaves), finish their current chunk,
+and the coordinator returns. The run stays unfinished and resumable; it is not
 cancelled, and pending boundaries/leaves remain pending. A paused partition-wise
 run whose boundaries are not finalized keeps `boundaries_calculated_at` NULL, so
 the next call continues the leaf calculation. Re-calling `run_migration_chunks`
@@ -683,9 +818,8 @@ To stop an in-flight run, cancel it from another session:
 SELECT dml_utils.cancel_migration_run(i_label => 'events-region-backfill');
 ```
 
-Cancellation is terminal and wins over pause: the coordinator stops launching,
-cancels the chunks already running, and marks the run and its remaining
-boundaries cancelled. Archive it before starting a new run with the same label.
+Cancellation is terminal and wins over pause: the coordinator stops/cancels the
+running workers and marks the run and its remaining boundaries cancelled. Archive it before starting a new run with the same label.
 
 To re-run a label from scratch (for example after changing the chunk size),
 archive the current run first; then the label is free again:
