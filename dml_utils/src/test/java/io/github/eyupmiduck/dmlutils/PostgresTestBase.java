@@ -960,14 +960,14 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      */
     protected boolean advisoryLockHeld(long key) {
         return Boolean.TRUE.equals(dsl.fetchOne(
-                        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks"
-                                + " WHERE locktype = 'advisory' AND granted"
-                                + " AND objsubid = 1"
-                                + " AND database = (SELECT oid FROM pg_catalog.pg_database"
-                                + "                 WHERE datname = pg_catalog.current_database())"
-                                + " AND classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)"
-                                + " AND objid = ((?::bigint & 4294967295::bigint)::oid))",
-                        key, key).get(0, Boolean.class));
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks"
+                        + " WHERE locktype = 'advisory' AND granted"
+                        + " AND objsubid = 1"
+                        + " AND database = (SELECT oid FROM pg_catalog.pg_database"
+                        + "                 WHERE datname = pg_catalog.current_database())"
+                        + " AND classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)"
+                        + " AND objid = ((?::bigint & 4294967295::bigint)::oid))",
+                key, key).get(0, Boolean.class));
     }
 
     /**
@@ -1011,10 +1011,10 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      */
     protected int countAdvisoryLockWaiters(int lockKey) {
         return dsl.fetchOne(
-                        "SELECT count(*) FROM pg_catalog.pg_locks"
-                                + " WHERE locktype = 'advisory' AND NOT granted"
-                                + " AND classid = ? AND objid = 4242",
-                        lockKey).get(0, Integer.class);
+                "SELECT count(*) FROM pg_catalog.pg_locks"
+                        + " WHERE locktype = 'advisory' AND NOT granted"
+                        + " AND classid = ? AND objid = 4242",
+                lockKey).get(0, Integer.class);
     }
 
     /**

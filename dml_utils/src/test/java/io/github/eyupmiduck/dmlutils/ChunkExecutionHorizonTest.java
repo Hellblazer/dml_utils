@@ -96,99 +96,99 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
         });
 
         try {
-        long runId = awaitRun(label);
-        Map<Integer, XminSpan> spans = new HashMap<>();
-        Set<String> xmins = new HashSet<>();
-        long maxSpanNanos = 0;
-        String maxSpanXmin = null;
-        int maxConcurrent = 0;
-        int totalSamples = 0;
-        int nullSamples = 0;
-        boolean vacuumed = false;
-        long chunksBefore = 0;
-        long chunksAfter = 0;
-        VacuumReading vacuum = null;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-        while (!run.isDone()) {
-            if (System.nanoTime() > deadline) {
-                fail("the horizon run did not finish within 60s");
-            }
-            List<Record> active = dsl.fetch(
-                    "SELECT pid, backend_xmin::text AS xmin"
-                            + " FROM pg_catalog.pg_stat_activity"
-                            + " WHERE backend_type = 'pg_background'"
-                            + " AND datname = pg_catalog.current_database()"
-                            + " AND application_name LIKE ?",
-                    "dml_utils run " + runId + " worker %");
-            maxConcurrent = Math.max(maxConcurrent, active.size());
-            Set<Integer> activePids = new HashSet<>();
-            for (Record row : active) {
-                activePids.add(row.get("pid", Integer.class));
-            }
-            spans.keySet().retainAll(activePids);
-
-            long completed = completedChunks(runId);
-            long now = System.nanoTime();
-            for (Record row : active) {
-                int pid = row.get("pid", Integer.class);
-                String xmin = row.get("xmin", String.class);
-                totalSamples++;
-                if (xmin == null) {
-                    nullSamples++;
-                    spans.remove(pid);
-                    continue;
+            long runId = awaitRun(label);
+            Map<Integer, XminSpan> spans = new HashMap<>();
+            Set<String> xmins = new HashSet<>();
+            long maxSpanNanos = 0;
+            String maxSpanXmin = null;
+            int maxConcurrent = 0;
+            int totalSamples = 0;
+            int nullSamples = 0;
+            boolean vacuumed = false;
+            long chunksBefore = 0;
+            long chunksAfter = 0;
+            VacuumReading vacuum = null;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            while (!run.isDone()) {
+                if (System.nanoTime() > deadline) {
+                    fail("the horizon run did not finish within 60s");
                 }
-                xmins.add(xmin);
-                XminSpan previous = spans.get(pid);
-                if (previous == null || !previous.xmin().equals(xmin)) {
-                    spans.put(pid, new XminSpan(xmin, now));
-                } else {
-                    long span = now - previous.startedNanos();
-                    if (span > maxSpanNanos) {
-                        maxSpanNanos = span;
-                        maxSpanXmin = xmin;
+                List<Record> active = dsl.fetch(
+                        "SELECT pid, backend_xmin::text AS xmin"
+                                + " FROM pg_catalog.pg_stat_activity"
+                                + " WHERE backend_type = 'pg_background'"
+                                + " AND datname = pg_catalog.current_database()"
+                                + " AND application_name LIKE ?",
+                        "dml_utils run " + runId + " worker %");
+                maxConcurrent = Math.max(maxConcurrent, active.size());
+                Set<Integer> activePids = new HashSet<>();
+                for (Record row : active) {
+                    activePids.add(row.get("pid", Integer.class));
+                }
+                spans.keySet().retainAll(activePids);
+
+                long completed = completedChunks(runId);
+                long now = System.nanoTime();
+                for (Record row : active) {
+                    int pid = row.get("pid", Integer.class);
+                    String xmin = row.get("xmin", String.class);
+                    totalSamples++;
+                    if (xmin == null) {
+                        nullSamples++;
+                        spans.remove(pid);
+                        continue;
+                    }
+                    xmins.add(xmin);
+                    XminSpan previous = spans.get(pid);
+                    if (previous == null || !previous.xmin().equals(xmin)) {
+                        spans.put(pid, new XminSpan(xmin, now));
+                    } else {
+                        long span = now - previous.startedNanos();
+                        if (span > maxSpanNanos) {
+                            maxSpanNanos = span;
+                            maxSpanXmin = xmin;
+                        }
                     }
                 }
+
+                if (!vacuumed && completed >= 3) {
+                    vacuumed = true;
+                    chunksBefore = completed;
+                    vacuum = vacuum();
+                    chunksAfter = completedChunks(runId);
+                }
+                Thread.sleep(50);
             }
+            run.get(30, TimeUnit.SECONDS);
 
-            if (!vacuumed && completed >= 3) {
-                vacuumed = true;
-                chunksBefore = completed;
-                vacuum = vacuum();
-                chunksAfter = completedChunks(runId);
-            }
-            Thread.sleep(50);
-        }
-        run.get(30, TimeUnit.SECONDS);
+            assertNotNull(vacuum, "the run ran long enough for a mid-run VACUUM");
+            assertTrue(maxConcurrent <= THREADS,
+                    "never more than threads workers were sampled: " + maxConcurrent);
+            assertTrue(totalSamples > 0, "workers were sampled while emitting snapshots");
+            assertTrue(xmins.size() > 1,
+                    "worker backend_xmin advances across chunk/slice commits: " + xmins
+                            + " (null samples=" + nullSamples + ")");
+            assertTrue(maxSpanNanos <= TimeUnit.MILLISECONDS.toNanos(2000),
+                    "one snapshot horizon stayed bounded (xmin " + maxSpanXmin + " held "
+                            + TimeUnit.NANOSECONDS.toMillis(maxSpanNanos) + " ms)");
+            assertTrue(vacuum.removed() > 0,
+                    "VACUUM reclaims dead tuples deleted by earlier committed chunks while"
+                            + " the run is still active: " + vacuum + " (chunksBefore="
+                            + chunksBefore + ", chunksAfter=" + chunksAfter + ")");
+            assertTrue(vacuum.notYetRemovable()
+                            <= (chunksAfter - chunksBefore + THREADS) * CHUNK_SIZE,
+                    "only rows of recent in-flight chunks may remain pinned by worker"
+                            + " snapshots: " + vacuum + " (chunksBefore=" + chunksBefore
+                            + ", chunksAfter=" + chunksAfter + ")");
 
-        assertNotNull(vacuum, "the run ran long enough for a mid-run VACUUM");
-        assertTrue(maxConcurrent <= THREADS,
-                "never more than threads workers were sampled: " + maxConcurrent);
-        assertTrue(totalSamples > 0, "workers were sampled while emitting snapshots");
-        assertTrue(xmins.size() > 1,
-                "worker backend_xmin advances across chunk/slice commits: " + xmins
-                        + " (null samples=" + nullSamples + ")");
-        assertTrue(maxSpanNanos <= TimeUnit.MILLISECONDS.toNanos(2000),
-                "one snapshot horizon stayed bounded (xmin " + maxSpanXmin + " held "
-                        + TimeUnit.NANOSECONDS.toMillis(maxSpanNanos) + " ms)");
-        assertTrue(vacuum.removed() > 0,
-                "VACUUM reclaims dead tuples deleted by earlier committed chunks while"
-                        + " the run is still active: " + vacuum + " (chunksBefore="
-                        + chunksBefore + ", chunksAfter=" + chunksAfter + ")");
-        assertTrue(vacuum.notYetRemovable()
-                        <= (chunksAfter - chunksBefore + THREADS) * CHUNK_SIZE,
-                "only rows of recent in-flight chunks may remain pinned by worker"
-                        + " snapshots: " + vacuum + " (chunksBefore=" + chunksBefore
-                        + ", chunksAfter=" + chunksAfter + ")");
-
-        MigrationRunRecord runRecord = migrationRun(runId);
-        assertNotNull(runRecord.getCompletedAt(), "the run completed");
-        assertEquals((long) CHUNKS, runRecord.getTotalChunksCompleted(),
-                "all ten chunks completed");
-        assertEquals((long) ROWS, runRecord.getTotalRowsAffected(),
-                "rows_affected equals the source row count");
-        assertEquals(0, dsl.fetchCount(TEST_BIGINT),
-                "every row was deleted exactly once");
+            MigrationRunRecord runRecord = migrationRun(runId);
+            assertNotNull(runRecord.getCompletedAt(), "the run completed");
+            assertEquals((long) CHUNKS, runRecord.getTotalChunksCompleted(),
+                    "all ten chunks completed");
+            assertEquals((long) ROWS, runRecord.getTotalRowsAffected(),
+                    "rows_affected equals the source row count");
+            assertEquals(0, dsl.fetchCount(TEST_BIGINT),
+                    "every row was deleted exactly once");
         } finally {
             cleanUpRunCall(label, run);
         }

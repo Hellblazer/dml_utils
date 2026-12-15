@@ -129,9 +129,11 @@ COMMENT ON FUNCTION dml_utils_lib.process_migration_chunk IS
         'DEFINER helpers.';
 $comment_processmigrationchunk$;
             EXECUTE 'REVOKE EXECUTE ON FUNCTION dml_utils_lib.process_migration_chunk('
-                || 'dml_utils_data.non_null_bigint, dml_utils_data.non_negative_bigint, dml_utils_data.non_null_text) FROM public';
+                ||
+                    'dml_utils_data.non_null_bigint, dml_utils_data.non_negative_bigint, dml_utils_data.non_null_text) FROM public';
             EXECUTE 'GRANT EXECUTE ON FUNCTION dml_utils_lib.process_migration_chunk('
-                || 'dml_utils_data.non_null_bigint, dml_utils_data.non_negative_bigint, dml_utils_data.non_null_text) TO dml_utils_caller';
+                ||
+                    'dml_utils_data.non_null_bigint, dml_utils_data.non_negative_bigint, dml_utils_data.non_null_text) TO dml_utils_caller';
         END IF;
 
         IF EXISTS (SELECT 1
@@ -215,9 +217,11 @@ COMMENT ON FUNCTION dml_utils_lib.next_migration_chunk IS
         'decides. A missing leaf or terminal snapshot raises 55000.';
 $comment_nextmigrationchunk$;
             EXECUTE 'REVOKE EXECUTE ON FUNCTION dml_utils_lib.next_migration_chunk('
-                || 'dml_utils_data.non_null_bigint, dml_utils_data.non_null_boolean, dml_utils_data.non_null_element_text_array, dml_utils_data.non_null_element_bigint_array, dml_utils_data.non_null_text, dml_utils_data.non_null_text) FROM public';
+                ||
+                    'dml_utils_data.non_null_bigint, dml_utils_data.non_null_boolean, dml_utils_data.non_null_element_text_array, dml_utils_data.non_null_element_bigint_array, dml_utils_data.non_null_text, dml_utils_data.non_null_text) FROM public';
             EXECUTE 'GRANT EXECUTE ON FUNCTION dml_utils_lib.next_migration_chunk('
-                || 'dml_utils_data.non_null_bigint, dml_utils_data.non_null_boolean, dml_utils_data.non_null_element_text_array, dml_utils_data.non_null_element_bigint_array, dml_utils_data.non_null_text, dml_utils_data.non_null_text) TO dml_utils_caller';
+                ||
+                    'dml_utils_data.non_null_bigint, dml_utils_data.non_null_boolean, dml_utils_data.non_null_element_text_array, dml_utils_data.non_null_element_bigint_array, dml_utils_data.non_null_text, dml_utils_data.non_null_text) TO dml_utils_caller';
         END IF;
 
     END;
