@@ -58,7 +58,14 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.claim_next_migration_boundary(
     dml_utils_data.non_null_boolean,
     dml_utils_data.non_null_element_text_array,
     dml_utils_data.non_null_text,
-    dml_utils_data.non_null_text
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_timestamptz
+    ) FROM dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.record_migration_boundary_retry(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_negative_bigint,
+    dml_utils_data.non_null_timestamptz,
+    dml_utils_data.non_negative_integer
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.complete_migration_boundary(
     dml_utils_data.non_null_bigint,
@@ -396,6 +403,12 @@ REVOKE EXECUTE ON PROCEDURE dml_utils_lib.coordinate_migration_chunks(
     dml_utils_data.non_null_boolean,
     dml_utils_data.non_negative_integer,
     dml_utils_data.non_negative_integer
+    ) FROM dml_utils_caller;
+REVOKE EXECUTE ON PROCEDURE dml_utils_lib.run_migration_worker(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.positive_integer,
+    dml_utils_data.non_null_timestamptz,
+    dml_utils_data.positive_integer
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON PROCEDURE dml_utils.run_migration_chunks(
     dml_utils_data.non_null_text,

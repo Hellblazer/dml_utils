@@ -710,7 +710,7 @@ between cancelling and marking it) is skipped; recover it with
 
 ## Requirements
 
-- PostgreSQL 16, 17, 18 or 19 (CI builds and tests all four; 17 is the
+- PostgreSQL 17, 18 or 19 (CI builds and tests all three; 17 is the
   default).
 - Java 25 and the Maven Wrapper (`./mvnw`) for the build and tests.
 - Docker for the jOOQ codegen and the integration tests (Testcontainers).
@@ -865,7 +865,7 @@ the Liquibase CLI at `db.changelog-master.xml`.
 
 ### Prerequisites
 
-- PostgreSQL 16, 17, 18 or 19 (CI builds and tests all four; 17 is the
+- PostgreSQL 17, 18 or 19 (CI builds and tests all three; 17 is the
   default).
 - Liquibase 5.0.x on your `PATH` (it needs Java 17+). Liquibase 5 ships without
   database drivers, so add the PostgreSQL driver once:
@@ -1005,16 +1005,16 @@ custom image tag:
 
 ```sh
 # Build the custom image for that version, then run the build/tests
-scripts/build-postgres-image.sh postgres:16-alpine
-./mvnw verify -Dpostgres.version=16-alpine
+scripts/build-postgres-image.sh postgres:18-alpine
+./mvnw verify -Dpostgres.version=18-alpine
 
 # Local dev database: build the image for that version, then start the stack
-POSTGRES_IMAGE=dml-utils-postgres:16-alpine scripts/start-local-db.sh
+POSTGRES_IMAGE=dml-utils-postgres:18-alpine scripts/start-local-db.sh
 ```
 
 The build rejects a stock `postgres` image at `validate` (it lacks the
 application roles and the compiled extensions). CI builds the custom image and
-runs the full build against PostgreSQL 16, 17, 18 and 19 (see
+runs the full build against PostgreSQL 17, 18 and 19 (see
 `.github/workflows/maven.yml`).
 
 ## Changelog validation dependency

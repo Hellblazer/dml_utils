@@ -34,10 +34,10 @@ in the one transaction the entry `COMMIT` opened.
 
 ```sql
 CALL dml_utils.run_migration_chunks(
-    i_sql_text => 'UPDATE <driving_table> SET payload = ''done'' WHERE <chunking_clause>',
-    i_driving_table_schema_name => 'app',
-    i_driving_table_name => 'big_table',
-    i_label => 'backfill-payload');
+        i_sql_text => 'UPDATE <driving_table> SET payload = ''done'' WHERE <chunking_clause>',
+        i_driving_table_schema_name => 'app',
+        i_driving_table_name => 'big_table',
+        i_label => 'backfill-payload');
 ```
 
 ## `dml_utils`
@@ -211,6 +211,39 @@ function still receives the primary-key columns in key order. `i_max_retries` an
 the stored values.
 
 ## `dml_utils_lib`
+
+### `dml_utils_lib.run_migration_worker(i_run_id, i_coordinator_pid, i_attempt_started_at, i_worker_no)`
+
+```sql
+i_run_id             dml_utils_data.non_null_bigint
+i_coordinator_pid    dml_utils_data.positive_integer
+i_attempt_started_at dml_utils_data.non_null_timestamptz
+i_worker_no          dml_utils_data.positive_integer
+RETURNS void
+```
+
+`VOLATILE`, `SECURITY INVOKER`. The long-lived per-thread worker body for the
+worker-pool execution model (ADR 0007). Reads the stored run settings (`sql_text`, driving schema/name/alias,
+`chunk_by`, `partition_wise`, key
+columns/kinds, `sleep_ms`, `max_retries`, `retry_backoff_ms`), requires
+`READ COMMITTED`, prepares key render context once (or validates a blocks
+template once), and sets `application_name = 'dml_utils run <id> worker <n>'`.
+Each loop iteration checks cancel/pause/attempt-failed/coordinator-alive in one
+query, claims one boundary with `claim_next_migration_boundary`, re-verifies a
+partition-wise leaf through `assert_live_leaf_matches_manifest` when moving to a
+new leaf and on every partition-wise blocks chunk (a heap rewrite invalidates
+ctid boundaries), renders and executes the chunk with `ROW_COUNT`, reports
+progress through `pg_background_report_progress`, and completes the boundary in the same
+transaction before `COMMIT`. It owns transient retries (`40001`, `40P01`,
+`55P03`): the persisted attempt-scoped per-boundary retry counter/backoff is
+updated by `record_migration_boundary_retry`, retries are globally eligible
+after `retry_after`, and a retryable or non-retryable terminal failure is
+recorded with `record_migration_error`, committed, and re-raised with its
+original SQLSTATE/message. Throttle and retry-backoff sleeps are 100 ms slices
+that `COMMIT` between slices and re-check all four stop signals. Exits normally on
+cancel, pause, failure latch, coordinator loss, or no eligible work. The
+launching coordinator must zero `statement_timeout` in its launching session (workers inherit it); `lock_timeout`
+remains inherited.
 
 ### `dml_utils_lib.coordinate_migration_chunks(...)`
 

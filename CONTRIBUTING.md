@@ -51,13 +51,13 @@ scripts/refresh-local-db.sh   # drop the volume and re-apply migrations
 
 The PostgreSQL version the build runs against is a single source of truth
 controlled by the `postgres.version` Maven property (default `17-alpine`); the
-custom image tag is derived from it. CI builds and tests against PostgreSQL 16,
-17, and 18. Build the custom image for the version you need, then pass the
+custom image tag is derived from it. CI builds and tests against PostgreSQL 17,
+18, and 19. Build the custom image for the version you need, then pass the
 version through:
 
 ```sh
-scripts/build-postgres-image.sh postgres:16-alpine
-./mvnw verify -Dpostgres.version=16-alpine
+scripts/build-postgres-image.sh postgres:18-alpine
+./mvnw verify -Dpostgres.version=18-alpine
 ```
 
 ## Database changes
