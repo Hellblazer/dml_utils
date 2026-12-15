@@ -52,12 +52,10 @@ BEGIN
            (leaf.terminal_boundary_id).bytea_values,
            pair.o_start_values,
            pair.o_end_values,
-           NOT EXISTS (
-               SELECT 1
-               FROM dml_utils_data.migration_boundary AS later
-               WHERE later.run_id = b.run_id
-                 AND later.boundary_no = b.boundary_no + 2
-           )
+           NOT EXISTS (SELECT 1
+                       FROM dml_utils_data.migration_boundary AS later
+                       WHERE later.run_id = b.run_id
+                         AND later.boundary_no = b.boundary_no + 2)
     INTO o_leaf_ordinal, l_end_leaf_ordinal, o_chunk_schema_name,
         o_chunk_table_name, l_terminal_bigint, l_terminal_text, l_terminal_uuid,
         l_terminal_timestamptz, l_terminal_bytea, o_start_values, o_end_values,

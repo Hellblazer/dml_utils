@@ -43,6 +43,44 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
 
     private static final String TEMPLATE =
             "SELECT 1 FROM <driving_table> WHERE <chunking_clause>";
+    private static final Long[] ARRAY_EMPTY = new Long[0];
+
+    private static void assertClaimMatchesOld(ClaimNextMigrationBoundary claim,
+                                              NextMigrationChunk old) {
+        assertEquals(old.getOBoundaryNo(), claim.getOBoundaryNo());
+        assertEquals(old.getOChunkSchemaName(), claim.getOChunkSchemaName());
+        assertEquals(old.getOChunkTableName(), claim.getOChunkTableName());
+        assertArrayEquals(old.getOStartValues(), claim.getOStartValues());
+        assertArrayEquals(old.getOEndValues(), claim.getOEndValues());
+        assertEquals(old.getOIsFinal(), claim.getOIsFinal());
+    }
+
+    private static MigrationBoundaryRecord boundaryOf(DSLContext context, long runId,
+                                                      long boundaryNo) {
+        return context.selectFrom(MIGRATION_BOUNDARY)
+                .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
+                .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(boundaryNo))
+                .fetchOne();
+    }
+
+    private static Long[] append(Long[] values, long value) {
+        Long[] copy = java.util.Arrays.copyOf(values, values.length + 1);
+        copy[values.length] = value;
+        return copy;
+    }
+
+    private static void assertAllNull(ClaimNextMigrationBoundary claim, String context) {
+        assertNotNull(claim, context);
+        assertNull(claim.getOBoundaryNo(), context + ": boundary");
+        assertNull(claim.getOLeafOrdinal(), context + ": leaf ordinal");
+        assertNull(claim.getOChunkSchemaName(), context + ": schema");
+        assertNull(claim.getOChunkTableName(), context + ": table");
+        assertNull(claim.getOStartValues(), context + ": start values");
+        assertNull(claim.getOEndValues(), context + ": end values");
+        assertNull(claim.getOIsFinal(), context + ": final flag");
+        assertNull(claim.getOClaimedAt(), context + ": claimed at");
+        assertNull(claim.getOHasMore(), context + ": has more");
+    }
 
     /**
      * Clears the fixtures and migration metadata used by these tests.
@@ -400,9 +438,9 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
             DSLContext caller = DSL.using(callerConnection, SQLDialect.POSTGRES);
 
             assertFalse(Boolean.TRUE.equals(dsl.fetchOne(
-                            "SELECT pg_catalog.has_table_privilege('dml_utils_caller',"
-                                    + " 'dml_utils_data.migration_boundary', 'UPDATE')")
-                    .get(0, Boolean.class)),
+                                    "SELECT pg_catalog.has_table_privilege('dml_utils_caller',"
+                                            + " 'dml_utils_data.migration_boundary', 'UPDATE')")
+                            .get(0, Boolean.class)),
                     "this test proves the claim does not need direct UPDATE privileges");
             ClaimNextMigrationBoundary claim = claimNext(caller, run, keyKinds);
             assertEquals(0L, claim.getOBoundaryNo());
@@ -442,8 +480,6 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 schema(TEST_BIGINT), name(TEST_BIGINT)));
     }
 
-    private static final Long[] ARRAY_EMPTY = new Long[0];
-
     private long populate(Table<?> table, ChunkingStrategy strategy, String index, int chunkSize) {
         return Routines.populateMigrationBoundaries(dsl.configuration(),
                 schema(table), name(table), uniqueLabel("claim-next"), TEMPLATE,
@@ -471,16 +507,6 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
         return Routines.nextMigrationChunk(context.configuration(), run.getRunId(),
                 run.getPartitionWise(), keyKinds, inFlight, run.getDrivingTableSchemaName(),
                 run.getDrivingTableName());
-    }
-
-    private static void assertClaimMatchesOld(ClaimNextMigrationBoundary claim,
-                                              NextMigrationChunk old) {
-        assertEquals(old.getOBoundaryNo(), claim.getOBoundaryNo());
-        assertEquals(old.getOChunkSchemaName(), claim.getOChunkSchemaName());
-        assertEquals(old.getOChunkTableName(), claim.getOChunkTableName());
-        assertArrayEquals(old.getOStartValues(), claim.getOStartValues());
-        assertArrayEquals(old.getOEndValues(), claim.getOEndValues());
-        assertEquals(old.getOIsFinal(), claim.getOIsFinal());
     }
 
     private long claimAllAndCompare(long runId) throws Exception {
@@ -523,32 +549,5 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
 
     private MigrationBoundaryRecord boundaryOf(long runId, long boundaryNo) {
         return boundaryOf(dsl, runId, boundaryNo);
-    }
-
-    private static MigrationBoundaryRecord boundaryOf(DSLContext context, long runId,
-                                                       long boundaryNo) {
-        return context.selectFrom(MIGRATION_BOUNDARY)
-                .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
-                .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(boundaryNo))
-                .fetchOne();
-    }
-
-    private static Long[] append(Long[] values, long value) {
-        Long[] copy = java.util.Arrays.copyOf(values, values.length + 1);
-        copy[values.length] = value;
-        return copy;
-    }
-
-    private static void assertAllNull(ClaimNextMigrationBoundary claim, String context) {
-        assertNotNull(claim, context);
-        assertNull(claim.getOBoundaryNo(), context + ": boundary");
-        assertNull(claim.getOLeafOrdinal(), context + ": leaf ordinal");
-        assertNull(claim.getOChunkSchemaName(), context + ": schema");
-        assertNull(claim.getOChunkTableName(), context + ": table");
-        assertNull(claim.getOStartValues(), context + ": start values");
-        assertNull(claim.getOEndValues(), context + ": end values");
-        assertNull(claim.getOIsFinal(), context + ": final flag");
-        assertNull(claim.getOClaimedAt(), context + ": claimed at");
-        assertNull(claim.getOHasMore(), context + ": has more");
     }
 }

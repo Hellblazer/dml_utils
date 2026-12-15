@@ -40,8 +40,7 @@ BEGIN
       AND b.completed_at IS NULL
       AND b.cancelled_at IS NULL
     ORDER BY b.boundary_no
-    LIMIT 1
-    FOR NO KEY UPDATE OF b SKIP LOCKED;
+    LIMIT 1 FOR NO KEY UPDATE OF b SKIP LOCKED;
 
     IF NOT FOUND THEN
         -- All outputs stay NULL when nothing is claimable: either the run is
@@ -72,17 +71,15 @@ BEGIN
     -- is not mistaken for pending work. It can include boundaries currently
     -- claimed by other workers; the caller uses it only to decide whether to
     -- throttle after a successful chunk.
-    o_has_more := EXISTS (
-        SELECT 1
-        FROM dml_utils_data.migration_boundary AS later
-                 JOIN dml_utils_data.migration_boundary AS later_next
-                      ON later_next.run_id = later.run_id
-                          AND later_next.boundary_no = later.boundary_no + 1
-        WHERE later.run_id = i_run_id
-          AND later.boundary_no <> o_boundary_no
-          AND later.completed_at IS NULL
-          AND later.cancelled_at IS NULL
-    );
+    o_has_more := EXISTS (SELECT 1
+                          FROM dml_utils_data.migration_boundary AS later
+                                   JOIN dml_utils_data.migration_boundary AS later_next
+                                        ON later_next.run_id = later.run_id
+                                            AND later_next.boundary_no = later.boundary_no + 1
+                          WHERE later.run_id = i_run_id
+                            AND later.boundary_no <> o_boundary_no
+                            AND later.completed_at IS NULL
+                            AND later.cancelled_at IS NULL);
 END;
 $$;
 
