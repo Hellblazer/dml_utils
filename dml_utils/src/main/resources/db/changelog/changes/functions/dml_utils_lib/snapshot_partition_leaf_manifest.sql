@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.snapshot_partition_leaf_manifest(
     RETURNS void
     LANGUAGE plpgsql
     SECURITY DEFINER
-    SET search_path = pg_catalog
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 DECLARE

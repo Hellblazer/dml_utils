@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION dml_utils.set_migration_run_retries(
     RETURNS void
     LANGUAGE plpgsql
     SECURITY DEFINER
-    SET search_path = pg_catalog
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 BEGIN

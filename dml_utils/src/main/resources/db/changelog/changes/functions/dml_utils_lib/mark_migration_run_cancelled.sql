@@ -4,7 +4,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.mark_migration_run_cancelled(
     RETURNS void
     LANGUAGE plpgsql
     SECURITY DEFINER
-    SET search_path = pg_catalog
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 DECLARE

@@ -4,7 +4,7 @@ CREATE OR REPLACE FUNCTION dml_utils.resume_migration_run(
     RETURNS bigint
     LANGUAGE plpgsql
     SECURITY DEFINER
-    SET search_path = pg_catalog
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 DECLARE

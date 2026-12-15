@@ -38,8 +38,9 @@ the helpers. Treat raw templates as trusted, or add a parser/template allowlist.
 
 One exception: `dml_utils_lib.migration_key_is_canonical` is loaded earlier, by
 `changes/sql_changes/006-create-migration-key-check.sql`, because the
-`migration_boundary_key_check` constraint is created with its table and calls it.
-Its drop lives in `changes/rollback/`.
+`migration_boundary_key_check` and
+`migration_run_leaf_terminal_canonical_check` constraints are created with their
+tables and call it. Its drop lives in `changes/rollback/`.
 
 Each routine file ends with a `COMMENT ON FUNCTION` (or `COMMENT ON PROCEDURE`)
 for the routine it creates, using the short form (`schema.name`, no argument
@@ -2002,7 +2003,7 @@ i_message     dml_utils_data.non_null_text
 RETURNS void
 ```
 
-`SECURITY DEFINER` with `search_path = pg_catalog`. Inserts one row into
+`SECURITY DEFINER` with `search_path = pg_catalog, pg_temp`. Inserts one row into
 `dml_utils_data.migration_error` for a failed chunk worker. Intended to run
 inside a `pg_background` worker so the row commits autonomously;
 `run_migration_chunks` calls it that way before re-raising a chunk failure, so

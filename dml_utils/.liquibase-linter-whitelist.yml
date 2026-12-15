@@ -1,9 +1,10 @@
 # Accepted Liquibase linter findings for this module.
 #
-# Passed to the linter with --whitelist. Each entry is a mapping with any of the
-# `rule`, `file`, `changeset` and `statement` selectors (an omitted selector
-# matches anything) plus a non-empty `reason`. Matching is fail-closed: a finding
-# no entry accepts fails the run, and an entry that matches no finding is stale
+# Passed to the linter with --whitelist. Each entry is a mapping with the
+# `rule` plus a non-empty `reason` and at least one of the `file`, `changeset`
+# and `statement` selectors (an omitted selector matches anything). Matching is
+# fail-closed: a finding at or above the verify gate's failOn severity that no
+# entry accepts fails the run, and an entry that matches no finding is stale
 # and also fails it.
 #
 # Example:
@@ -12,6 +13,87 @@
 #     changeset: 007-some-index
 #     statement: CREATE INDEX CONCURRENTLY
 #     reason: intentional, the statement list is single after splitting
-#
-# There are no accepted findings yet.
-[ ]
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils/migration_boundaries.sql
+  changeset: function-dml_utils.migration_boundaries
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils/migration_errors.sql
+  changeset: function-dml_utils.migration_errors
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils/migration_run_leaves.sql
+  changeset: function-dml_utils.migration_run_leaves
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils/migration_run_progress.sql
+  changeset: function-dml_utils.migration_run_progress
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils/migration_run_summary.sql
+  changeset: function-dml_utils.migration_run_summary
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils_lib/leaf_partitions.sql
+  changeset: function-dml_utils_lib.leaf_partitions
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils_lib/ordered_key_attributes.sql
+  changeset: function-dml_utils_lib.ordered_key_attributes
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils_lib/ordered_key_attributes_for_index.sql
+  changeset: function-dml_utils_lib.ordered_key_attributes_for_index
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils_lib/ordered_key_column_attributes.sql
+  changeset: function-dml_utils_lib.ordered_key_column_attributes
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils_lib/ordered_key_leaf_indexes.sql
+  changeset: function-dml_utils_lib.ordered_key_leaf_indexes
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils_lib/partitioned_ordered_key_attributes.sql
+  changeset: function-dml_utils_lib.partitioned_ordered_key_attributes
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.
+- rule: routine-argument-naming
+  file: changes/functions/dml_utils_lib/primary_key_attributes.sql
+  changeset: function-dml_utils_lib.primary_key_attributes
+  statement: parameter
+  reason: >-
+    RETURNS TABLE column names are part of this routine's public result
+    contract; keep the established unprefixed names for compatibility.

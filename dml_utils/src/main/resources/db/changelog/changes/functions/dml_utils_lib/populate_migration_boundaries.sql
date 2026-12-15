@@ -25,7 +25,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.populate_migration_boundaries(
     RETURNS bigint
     LANGUAGE plpgsql
     SECURITY DEFINER
-    SET search_path = pg_catalog
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 DECLARE

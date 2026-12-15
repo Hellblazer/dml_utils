@@ -8,7 +8,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.assert_partitioned_table(
     SECURITY INVOKER
     -- Every object is schema-qualified; pin the path so a future unqualified
     -- reference cannot pick up a caller-schema object.
-    SET search_path = pg_catalog
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 DECLARE

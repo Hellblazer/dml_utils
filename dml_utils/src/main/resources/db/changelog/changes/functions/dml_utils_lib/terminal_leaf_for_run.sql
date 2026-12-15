@@ -13,7 +13,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.terminal_leaf_for_run(
     LANGUAGE plpgsql
     STABLE
     SECURITY INVOKER
-    SET search_path = pg_catalog
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 BEGIN

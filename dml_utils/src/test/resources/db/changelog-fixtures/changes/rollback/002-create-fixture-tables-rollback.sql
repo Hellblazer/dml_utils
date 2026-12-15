@@ -53,4 +53,8 @@ DROP TABLE IF EXISTS
     dml_utils_fixtures.test_partitioned_date_january,
     dml_utils_fixtures.test_partitioned_date,
     dml_utils_fixtures.test_partitioned_time_2026,
-    dml_utils_fixtures.test_partitioned_time;
+    dml_utils_fixtures.test_partitioned_time,
+    dml_utils_fixtures.test_partitioned_text_escape_a,
+    dml_utils_fixtures.test_partitioned_text_escape,
+    dml_utils_fixtures.test_partitioned_bytea_a,
+    dml_utils_fixtures.test_partitioned_bytea;
