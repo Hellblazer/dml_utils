@@ -156,40 +156,44 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
         seedOne();
         createSingleProbe(1);
         String label = uniqueLabel("retry-pause");
-        CompletableFuture<Void> run = startCall(TEMPLATE, label, 1, 1, 3, 30_000);
-        long runId = awaitRun(label);
-        OffsetDateTime retryAfter = awaitRetryAfter(runId);
-        assertEquals(1, boundary(runId, 0L).getRetryCount(),
-                "the first transient failure is counted before the backoff");
+        CompletableFuture<Void> run = startCallAsync(callSql(TEMPLATE, label, 1, 1, 3, 30_000));
+        try {
+            long runId = awaitRun(label);
+            OffsetDateTime retryAfter = awaitRetryAfter(runId);
+            assertEquals(1, boundary(runId, 0L).getRetryCount(),
+                    "the first transient failure is counted before the backoff");
 
-        assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
-        run.get(10, TimeUnit.SECONDS);
+            assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
+            run.get(10, TimeUnit.SECONDS);
 
-        MigrationRunRecord paused = migrationRun(runId);
-        assertNotNull(paused.getPausedAt(), "the run is paused");
-        assertNull(paused.getCompletedAt(), "the paused run is incomplete");
-        assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
-                "a pause during backoff records no error");
-        MigrationBoundaryRecord interrupted = boundary(runId, 0L);
-        assertNotNull(interrupted.getRetryAfter(), "retry_after remains persisted");
-        assertEquals(retryAfter, interrupted.getRetryAfter(),
-                "the persisted retry_after is the full backoff deadline");
-        assertTrue(dbClock().isBefore(retryAfter),
-                "the coordinator returned before the full backoff deadline");
+            MigrationRunRecord paused = migrationRun(runId);
+            assertNotNull(paused.getPausedAt(), "the run is paused");
+            assertNull(paused.getCompletedAt(), "the paused run is incomplete");
+            assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
+                    "a pause during backoff records no error");
+            MigrationBoundaryRecord interrupted = boundary(runId, 0L);
+            assertNotNull(interrupted.getRetryAfter(), "retry_after remains persisted");
+            assertEquals(retryAfter, interrupted.getRetryAfter(),
+                    "the persisted retry_after is the full backoff deadline");
+            assertTrue(dbClock().isBefore(retryAfter),
+                    "the coordinator returned before the full backoff deadline");
 
-        Routines.setMigrationRunRetries(dsl.configuration(), label, 3, 0);
-        assertEquals(runId, Routines.resumeMigrationRun(dsl.configuration(), label));
-        Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
-                schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 0);
+            Routines.setMigrationRunRetries(dsl.configuration(), label, 3, 0);
+            assertEquals(runId, Routines.resumeMigrationRun(dsl.configuration(), label));
+            Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
+                    schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 0);
 
-        MigrationBoundaryRecord completed = boundary(runId, 0L);
-        assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");
-        assertNotNull(completed.getCompletedAt(), "the boundary completed");
-        assertTrue(completed.getCompletedAt().isBefore(retryAfter),
-                "the boundary completed before the original full-backoff retry_after");
-        assertEquals(2L, sequenceValue(SEQ),
-                "the resume executes the successful second attempt");
+            MigrationBoundaryRecord completed = boundary(runId, 0L);
+            assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");
+            assertNotNull(completed.getCompletedAt(), "the boundary completed");
+            assertTrue(completed.getCompletedAt().isBefore(retryAfter),
+                    "the boundary completed before the original full-backoff retry_after");
+            assertEquals(2L, sequenceValue(SEQ),
+                    "the resume executes the successful second attempt");
+        } finally {
+            cleanUpRunCall(label, run);
+        }
     }
 
     /**
@@ -204,26 +208,30 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
         seedOne();
         createSingleProbe(1);
         String label = uniqueLabel("retry-cancel");
-        CompletableFuture<Void> run = startCall(TEMPLATE, label, 1, 1, 3, 30_000);
-        long runId = awaitRun(label);
-        OffsetDateTime retryAfter = awaitRetryAfter(runId);
+        CompletableFuture<Void> run = startCallAsync(callSql(TEMPLATE, label, 1, 1, 3, 30_000));
+        try {
+            long runId = awaitRun(label);
+            OffsetDateTime retryAfter = awaitRetryAfter(runId);
 
-        assertEquals(runId, Routines.cancelMigrationRun(dsl.configuration(), label));
-        run.get(10, TimeUnit.SECONDS);
+            assertEquals(runId, Routines.cancelMigrationRun(dsl.configuration(), label));
+            run.get(10, TimeUnit.SECONDS);
 
-        MigrationRunRecord cancelled = migrationRun(runId);
-        assertNotNull(cancelled.getCancelledAt(), "the run is cancelled");
-        assertNull(cancelled.getCompletedAt(), "the cancelled run did not complete");
-        MigrationBoundaryRecord boundary = boundary(runId, 0L);
-        assertNotNull(boundary.getRetryAfter(), "retry_after was persisted");
-        assertEquals(retryAfter, boundary.getRetryAfter(),
-                "the persisted retry_after is the full backoff deadline");
-        assertNotNull(boundary.getCancelledAt(),
-                "the boundary was marked cancelled by the cancel step");
-        assertTrue(boundary.getCancelledAt().isBefore(boundary.getRetryAfter()),
-                "the cancellation happened before the full backoff deadline");
-        assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
-                "cancellation during backoff records no error row");
+            MigrationRunRecord cancelled = migrationRun(runId);
+            assertNotNull(cancelled.getCancelledAt(), "the run is cancelled");
+            assertNull(cancelled.getCompletedAt(), "the cancelled run did not complete");
+            MigrationBoundaryRecord boundary = boundary(runId, 0L);
+            assertNotNull(boundary.getRetryAfter(), "retry_after was persisted");
+            assertEquals(retryAfter, boundary.getRetryAfter(),
+                    "the persisted retry_after is the full backoff deadline");
+            assertNotNull(boundary.getCancelledAt(),
+                    "the boundary was marked cancelled by the cancel step");
+            assertTrue(boundary.getCancelledAt().isBefore(boundary.getRetryAfter()),
+                    "the cancellation happened before the full backoff deadline");
+            assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
+                    "cancellation during backoff records no error row");
+        } finally {
+            cleanUpRunCall(label, run);
+        }
     }
 
     /**
@@ -349,48 +357,6 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
     }
 
     /**
-     * Starts a CALL on a fresh connection in a background thread.
-     *
-     * @param template   the chunk template
-     * @param label      the run label
-     * @param chunkSize  the chunk size
-     * @param threads    the thread count
-     * @param maxRetries the retry budget
-     * @param backoffMs  the retry backoff
-     * @return a future that completes when the CALL returns
-     */
-    private CompletableFuture<Void> startCall(String template, String label, int chunkSize,
-                                              int threads, int maxRetries, int backoffMs) {
-        String call = callSql(template, label, chunkSize, threads, maxRetries, backoffMs);
-        return CompletableFuture.runAsync(() -> {
-            try (Connection connection = openTestConnection();
-                 Statement statement = connection.createStatement()) {
-                statement.execute(call);
-            } catch (SQLException error) {
-                throw new CompletionException(error);
-            }
-        });
-    }
-
-    /**
-     * Waits for the run row with the given label to exist.
-     *
-     * @param label the run label
-     * @return the run id
-     * @throws InterruptedException if the wait is interrupted
-     */
-    private long awaitRun(String label) throws InterruptedException {
-        for (int attempt = 0; attempt < 400; attempt++) {
-            Long id = dsl.fetchValue(MIGRATION_RUN.RUN_ID, MIGRATION_RUN.LABEL.eq(label));
-            if (id != null) {
-                return id;
-            }
-            Thread.sleep(25);
-        }
-        return fail("run " + label + " was never created");
-    }
-
-    /**
      * Waits until the failed boundary has a persisted {@code retry_after}
      * timestamp and returns it.
      *
@@ -413,13 +379,4 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
         return fail("no retry_after appeared for run " + runId);
     }
 
-    /**
-     * Returns the current database clock timestamp.
-     *
-     * @return the timestamp
-     */
-    private OffsetDateTime dbClock() {
-        return dsl.fetchOne("SELECT pg_catalog.clock_timestamp()")
-                .get(0, OffsetDateTime.class);
-    }
 }

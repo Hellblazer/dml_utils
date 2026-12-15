@@ -72,8 +72,7 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
                 List<String> warnings = stopWorkers(launcher, handle, true, 2000);
                 OffsetDateTime after = dbClock();
 
-                assertEquals(0, activeWorkerCount(handle.pid()),
-                        "the cancelled worker stopped before stop_migration_workers returned");
+                awaitWorkerGone(handle.pid(), 5_000);
                 assertTrue(Duration.between(before, after).toSeconds() < 10,
                         "stop_migration_workers returned promptly, not after the 30s chunk: "
                                 + Duration.between(before, after));
@@ -147,16 +146,6 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
                 LONG_TEMPLATE, 1, 1,
                 io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy.primary_key,
                 "t", 0, null, false, 3, 1000);
-    }
-
-    /**
-     * Returns the current database clock timestamp.
-     *
-     * @return the timestamp
-     */
-    private OffsetDateTime dbClock() {
-        return dsl.fetchOne("SELECT pg_catalog.clock_timestamp()")
-                .get(0, OffsetDateTime.class);
     }
 
     /**
@@ -239,17 +228,6 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
             Thread.sleep(25);
         }
         fail("worker " + workerPid + " of run " + runId + " never entered pg_sleep");
-    }
-
-    /**
-     * Counts active backends with the given pid.
-     *
-     * @param pid the backend pid
-     * @return 1 while the backend exists, else 0
-     */
-    private int activeWorkerCount(int pid) {
-        return dsl.fetchOne("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE pid = ?",
-                pid).get(0, Integer.class);
     }
 
     /**

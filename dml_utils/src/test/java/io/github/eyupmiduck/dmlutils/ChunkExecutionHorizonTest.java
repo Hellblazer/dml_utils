@@ -95,6 +95,7 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
             }
         });
 
+        try {
         long runId = awaitRun(label);
         Map<Integer, XminSpan> spans = new HashMap<>();
         Set<String> xmins = new HashSet<>();
@@ -140,7 +141,7 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
                 xmins.add(xmin);
                 XminSpan previous = spans.get(pid);
                 if (previous == null || !previous.xmin().equals(xmin)) {
-                    spans.put(pid, new XminSpan(xmin, now, completed));
+                    spans.put(pid, new XminSpan(xmin, now));
                 } else {
                     long span = now - previous.startedNanos();
                     if (span > maxSpanNanos) {
@@ -174,6 +175,11 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
                 "VACUUM reclaims dead tuples deleted by earlier committed chunks while"
                         + " the run is still active: " + vacuum + " (chunksBefore="
                         + chunksBefore + ", chunksAfter=" + chunksAfter + ")");
+        assertTrue(vacuum.notYetRemovable()
+                        <= (chunksAfter - chunksBefore + THREADS) * CHUNK_SIZE,
+                "only rows of recent in-flight chunks may remain pinned by worker"
+                        + " snapshots: " + vacuum + " (chunksBefore=" + chunksBefore
+                        + ", chunksAfter=" + chunksAfter + ")");
 
         MigrationRunRecord runRecord = migrationRun(runId);
         assertNotNull(runRecord.getCompletedAt(), "the run completed");
@@ -183,24 +189,9 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
                 "rows_affected equals the source row count");
         assertEquals(0, dsl.fetchCount(TEST_BIGINT),
                 "every row was deleted exactly once");
-    }
-
-    /**
-     * Waits for the run row with the given label to exist.
-     *
-     * @param label the run label
-     * @return the run id
-     * @throws InterruptedException if the wait is interrupted
-     */
-    private long awaitRun(String label) throws InterruptedException {
-        for (int attempt = 0; attempt < 400; attempt++) {
-            Long id = dsl.fetchValue(MIGRATION_RUN.RUN_ID, MIGRATION_RUN.LABEL.eq(label));
-            if (id != null) {
-                return id;
-            }
-            Thread.sleep(25);
+        } finally {
+            cleanUpRunCall(label, run);
         }
-        return fail("run " + label + " was never created");
     }
 
     /**
@@ -241,11 +232,10 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
     /**
      * One non-null backend_xmin observation window for a worker.
      *
-     * @param xmin                 the snapshot xmin text
-     * @param startedNanos         when this xmin was first sampled
-     * @param completedWhenStarted chunks completed at the first sample
+     * @param xmin         the snapshot xmin text
+     * @param startedNanos when this xmin was first sampled
      */
-    private record XminSpan(String xmin, long startedNanos, long completedWhenStarted) {
+    private record XminSpan(String xmin, long startedNanos) {
     }
 
     /**

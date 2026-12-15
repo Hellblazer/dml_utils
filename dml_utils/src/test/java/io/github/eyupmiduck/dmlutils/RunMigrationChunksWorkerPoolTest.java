@@ -184,21 +184,25 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
     void secondCoordinatorIsRejectedWithoutDisturbingTheFirst() throws Exception {
         seedBigint(1, 2, 3, 4, 5);
         String label = uniqueLabel("pool-second");
-        CompletableFuture<Void> first = startRun(
+        CompletableFuture<Void> first = startCallAsync(
                 callSql(slowChunkTemplate(0.25), label, 2, 1, 0));
-        long runId = awaitRun(label);
-        awaitWorkerOfRun(runId);
+        try {
+            long runId = awaitRun(label);
+            awaitWorkerOfRun(runId);
 
-        assertSqlState("55006", () -> Routines.runMigrationChunks(dsl.configuration(),
-                slowChunkTemplate(0.25), schema(TEST_BIGINT), name(TEST_BIGINT), label,
-                2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+            assertSqlState("55006", () -> Routines.runMigrationChunks(dsl.configuration(),
+                    slowChunkTemplate(0.25), schema(TEST_BIGINT), name(TEST_BIGINT), label,
+                    2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
 
-        first.get(30, TimeUnit.SECONDS);
-        assertEquals(3L, migrationRun(runId).getTotalChunksCompleted(),
-                "the first coordinator completed every chunk");
-        assertNotNull(migrationRun(runId).getCompletedAt(), "the first run completes");
-        assertEquals(1, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
-                "the rejected call did not create a second run");
+            first.get(30, TimeUnit.SECONDS);
+            assertEquals(3L, migrationRun(runId).getTotalChunksCompleted(),
+                    "the first coordinator completed every chunk");
+            assertNotNull(migrationRun(runId).getCompletedAt(), "the first run completes");
+            assertEquals(1, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                    "the rejected call did not create a second run");
+        } finally {
+            cleanUpRunCall(label, first);
+        }
     }
 
     /**
@@ -213,34 +217,38 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
             throws Exception {
         seedBigint(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
         String label = uniqueLabel("pool-cancel-coordinator");
-        CompletableFuture<Void> run = startRun(
+        CompletableFuture<Void> run = startCallAsync(
                 callSql(longSleepTemplate(), label, 5, 2, 0));
-        long runId = awaitRun(label);
-        awaitSleepingWorker(runId);
+        try {
+            long runId = awaitRun(label);
+            awaitSleepingWorker(runId);
 
-        assertTrue(cancelBackend(coordinatorPid(runId, label)),
-                "the coordinator backend accepted cancellation");
+            assertTrue(cancelBackend(coordinatorPid(label)),
+                    "the coordinator backend accepted cancellation");
 
-        ExecutionException failure = assertThrows(ExecutionException.class,
-                () -> run.get(30, TimeUnit.SECONDS));
-        assertEquals("57014", sqlState(failure.getCause()),
-                "the coordinator re-raises query_canceled");
-        awaitNoWorkers(runId, 5);
-        assertFalse(processingLockHeld(runId),
-                "the cancelled coordinator released the processing lock");
+            ExecutionException failure = assertThrows(ExecutionException.class,
+                    () -> run.get(30, TimeUnit.SECONDS));
+            assertEquals("57014", sqlState(failure.getCause()),
+                    "the coordinator re-raises query_canceled");
+            awaitNoWorkers(runId, 5);
+            assertFalse(processingLockHeld(runId),
+                    "the cancelled coordinator released the processing lock");
 
-        Routines.setMigrationRunSqlText(dsl.configuration(), label, MARK_TEMPLATE);
-        Routines.runMigrationChunks(dsl.configuration(), MARK_TEMPLATE,
-                schema(TEST_BIGINT), name(TEST_BIGINT), label, 5, 2, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+            Routines.setMigrationRunSqlText(dsl.configuration(), label, MARK_TEMPLATE);
+            Routines.runMigrationChunks(dsl.configuration(), MARK_TEMPLATE,
+                    schema(TEST_BIGINT), name(TEST_BIGINT), label, 5, 2, "t",
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
 
-        assertEquals(2L, migrationRun(runId).getTotalChunksCompleted(),
-                "both chunks complete on resume");
-        assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");
-        assertEquals(10, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")),
-                "every row was processed exactly once");
-        assertEquals(10L, sumRowsAffected(runId),
-                "the per-boundary rows_affected sum equals the table row count");
+            assertEquals(2L, migrationRun(runId).getTotalChunksCompleted(),
+                    "both chunks complete on resume");
+            assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");
+            assertEquals(10, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")),
+                    "every row was processed exactly once");
+            assertEquals(10L, sumRowsAffected(runId),
+                    "the per-boundary rows_affected sum equals the table row count");
+        } finally {
+            cleanUpRunCall(label, run);
+        }
     }
 
     /**
@@ -260,55 +268,60 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
             DSLContext blockerDsl = DSL.using(blocker, SQLDialect.POSTGRES);
             blockerDsl.execute("SELECT pg_advisory_xact_lock(?, 4242)", lockKey);
 
-            CompletableFuture<Void> run = startRun(
+            CompletableFuture<Void> run = startCallAsync(
                     callSql(blockingTemplate(lockKey), label, 1, 2, 0));
-            long runId = awaitRun(label);
-            awaitAdvisoryWaiters(lockKey, 2);
-            int coordinatorPid = coordinatorPid(runId, label);
-            OffsetDateTime terminatedAt = dbClock();
-            assertTrue(terminateBackend(coordinatorPid),
-                    "the coordinator backend accepted termination");
-            assertThrows(ExecutionException.class, () -> run.get(30, TimeUnit.SECONDS));
-            awaitProcessingLockReleased(runId);
+            try {
+                long runId = awaitRun(label);
+                awaitAdvisoryWaiters(lockKey, 2);
+                int coordinatorPid = coordinatorPid(label);
+                OffsetDateTime terminatedAt = dbClock();
+                assertTrue(terminateBackend(coordinatorPid),
+                        "the coordinator backend accepted termination");
+                assertThrows(ExecutionException.class, () -> run.get(30, TimeUnit.SECONDS));
+                awaitProcessingLockReleased(runId);
 
-            // Let the two in-flight chunks finish their current block; both workers
-            // then observe the dead coordinator and exit without claiming more.
-            blocker.rollback();
-            awaitNoWorkers(runId, 10);
+                // Let the two in-flight chunks finish their current block; both workers
+                // then observe the dead coordinator and exit without claiming more.
+                blocker.rollback();
+                awaitNoWorkers(runId, 10);
 
-            List<MigrationBoundaryRecord> completed = boundaries(runId).stream()
-                    .filter(boundary -> boundary.getCompletedAt() != null)
-                    .toList();
-            assertEquals(2, completed.size(),
-                    "only the two in-flight chunks complete after termination");
-            for (MigrationBoundaryRecord boundary : completed) {
-                assertFalse(boundary.getStartedAt().isAfter(terminatedAt),
-                        "chunk " + boundary.getBoundaryNo()
-                                + " was claimed before coordinator termination");
+                List<MigrationBoundaryRecord> completed = boundaries(runId).stream()
+                        .filter(boundary -> boundary.getCompletedAt() != null)
+                        .toList();
+                assertEquals(2, completed.size(),
+                        "only the two in-flight chunks complete after termination");
+                for (MigrationBoundaryRecord boundary : completed) {
+                    assertFalse(boundary.getStartedAt().isAfter(terminatedAt),
+                            "chunk " + boundary.getBoundaryNo()
+                                    + " was claimed before coordinator termination");
+                }
+                assertTrue(completed.size() < migrationRun(runId).getTotalChunks(),
+                        "no chunk was claimed after coordinator termination");
+
+                Routines.setMigrationRunSqlText(dsl.configuration(), label, MARK_TEMPLATE);
+                Routines.runMigrationChunks(dsl.configuration(), MARK_TEMPLATE,
+                        schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 2, "t",
+                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+
+                assertEquals(6L, migrationRun(runId).getTotalChunksCompleted(),
+                        "every chunk completes on resume");
+                assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");
+                assertEquals(6, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")),
+                        "every row was processed exactly once");
+                assertEquals(6L, sumRowsAffected(runId),
+                        "rows_affected matches the table row count");
+            } finally {
+                cleanUpRunCall(label, run);
             }
-            assertTrue(completed.size() < migrationRun(runId).getTotalChunks(),
-                    "no chunk was claimed after coordinator termination");
-
-            Routines.setMigrationRunSqlText(dsl.configuration(), label, MARK_TEMPLATE);
-            Routines.runMigrationChunks(dsl.configuration(), MARK_TEMPLATE,
-                    schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 2, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
-
-            assertEquals(6L, migrationRun(runId).getTotalChunksCompleted(),
-                    "every chunk completes on resume");
-            assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");
-            assertEquals(6, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")),
-                    "every row was processed exactly once");
-            assertEquals(6L, sumRowsAffected(runId),
-                    "rows_affected matches the table row count");
         }
     }
 
     /**
      * With only one pg_background slot free, a threads = 4 run completes with a
      * single worker and raises a shortfall WARNING; with zero slots free, the CALL
-     * fails with the launch error and leaves no processing lock behind, and once
-     * slots are freed a fresh CALL resumes and completes the run.
+     * fails with the launch error after taking the processing lock and leaves no
+     * lock behind, and once slots are freed a fresh CALL resumes and completes the
+     * run.
      *
      * @throws Exception if launching the slot holders or the run fails
      */
@@ -349,30 +362,36 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                                 message.contains("launched only 1 of 4 requested workers")),
                         "the shortfall is reported as a WARNING: " + warnings);
 
-                // Refill the slot the worker just freed so zero slots are available.
-                launchSlotHolder(launcherDsl, holders);
-
+                // Create the zero-slot run while the single free slot exists, then
+                // consume that slot so its CALL reaches launch after the lock and
+                // fails there. Reset the fixture first so the resumed zero-slot run
+                // processes fresh rows once.
+                awaitNoWorkers(oneRunId, 10);
                 dsl.truncate(TEST_BIGINT).execute();
                 seedBigint(1, 2, 3, 4, 5, 6);
                 String zeroLabel = uniqueLabel("pool-zero-slots");
+                long zeroRunId = populateSingleRelation(zeroLabel, MARK_TEMPLATE, 1);
+                launchSlotHolderWhenAvailable(launcherDsl, holders, 10_000);
                 String zeroCall = callSql(MARK_TEMPLATE, zeroLabel, 1, 4, 0);
-                // Run the failing CALL on a kept-open connection so a leaked
-                // session-level lock would still be visible in pg_locks afterwards.
                 try (Connection caller = openTestConnection();
                      Statement statement = caller.createStatement()) {
+                    int callerPid = backendPid(caller);
                     SQLException failure = assertThrows(SQLException.class,
                             () -> statement.execute(zeroCall));
                     assertNotNull(sqlState(failure),
                             "the zero-slot CALL fails with the launch error: " + failure);
+                    assertEquals(0L, dsl.fetchOne(
+                                    "SELECT count(*) FROM pg_catalog.pg_locks"
+                                            + " WHERE locktype = 'advisory' AND pid = ?",
+                                    callerPid).get(0, Long.class),
+                            "the failed launch leaves no session advisory lock on the caller");
                 }
-                assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(zeroLabel)),
-                        "the zero-slot CALL fails before creating a run");
-                assertEquals(0L, dsl.fetchOne(
-                                        "SELECT count(*) FROM pg_catalog.pg_locks"
-                                                + " WHERE locktype = 'advisory'"
-                                                + " AND pid = pg_catalog.pg_backend_pid()")
-                                .get(0, Long.class),
-                        "the failed launch leaves no session advisory lock behind");
+                assertFalse(processingLockHeld(zeroRunId),
+                        "the failed launch released the processing lock");
+                assertNull(migrationRun(zeroRunId).getCompletedAt(),
+                        "the failed launch leaves the run incomplete");
+                assertEquals(0, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")),
+                        "no chunk ran before the launch failure");
 
                 // Free every slot, then confirm a fresh CALL with the same label
                 // succeeds now that the failure left no stale state behind.
@@ -384,7 +403,6 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                 Routines.runMigrationChunks(dsl.configuration(), MARK_TEMPLATE,
                         schema(TEST_BIGINT), name(TEST_BIGINT), zeroLabel, 1, 4, "t",
                         ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
-                long zeroRunId = runId(zeroLabel);
                 assertEquals(6L, migrationRun(zeroRunId).getTotalChunksCompleted(),
                         "a fresh CALL completes after slots are freed");
                 assertNotNull(migrationRun(zeroRunId).getCompletedAt(),
@@ -413,45 +431,49 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
         seedBigint(1, 2, 3, 4, 5, 6, 7, 8);
         installLatchProbe();
         String label = uniqueLabel("pool-failure-latch");
-        CompletableFuture<Void> run = startRun(
+        CompletableFuture<Void> run = startCallAsync(
                 callSql("SELECT public.pool_latch_probe(t.id) FROM <driving_table>"
                         + " WHERE <chunking_clause>", label, 1, 4, 0));
-        long runId = awaitRun(label);
+        try {
+            long runId = awaitRun(label);
 
-        OffsetDateTime errorVisibleAt = awaitVisibleError(runId, 1);
-        ExecutionException failure = assertThrows(ExecutionException.class,
-                () -> run.get(30, TimeUnit.SECONDS));
-        assertEquals("22012", sqlState(failure.getCause()),
-                "the CALL raises the failing boundary's SQLSTATE");
+            OffsetDateTime errorVisibleAt = awaitVisibleError(runId, 1);
+            ExecutionException failure = assertThrows(ExecutionException.class,
+                    () -> run.get(30, TimeUnit.SECONDS));
+            assertEquals("22012", sqlState(failure.getCause()),
+                    "the CALL raises the failing boundary's SQLSTATE");
 
-        assertEquals(1, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
-                "exactly one error row exists for the attempt");
-        MigrationErrorRecord error = dsl.selectFrom(MIGRATION_ERROR)
-                .where(MIGRATION_ERROR.RUN_ID.eq(runId)).fetchOne();
-        assertEquals("22012", error.getSqlstate(), "the error row records the SQLSTATE");
-        assertEquals(0L, error.getBoundaryNo(), "the failing boundary is boundary 0");
+            assertEquals(1, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
+                    "exactly one error row exists for the attempt");
+            MigrationErrorRecord error = dsl.selectFrom(MIGRATION_ERROR)
+                    .where(MIGRATION_ERROR.RUN_ID.eq(runId)).fetchOne();
+            assertEquals("22012", error.getSqlstate(), "the error row records the SQLSTATE");
+            assertEquals(0L, error.getBoundaryNo(), "the failing boundary is boundary 0");
 
-        List<MigrationBoundaryRecord> completed = boundaries(runId).stream()
-                .filter(boundary -> boundary.getCompletedAt() != null)
-                .toList();
-        assertEquals(3, completed.size(),
-                "the three in-flight chunks complete after the failure latch");
-        for (MigrationBoundaryRecord boundary : completed) {
-            assertFalse(boundary.getStartedAt().isAfter(errorVisibleAt),
-                    "chunk " + boundary.getBoundaryNo()
-                            + " was already claimed when the error became visible");
+            List<MigrationBoundaryRecord> completed = boundaries(runId).stream()
+                    .filter(boundary -> boundary.getCompletedAt() != null)
+                    .toList();
+            assertEquals(3, completed.size(),
+                    "the three in-flight chunks complete after the failure latch");
+            for (MigrationBoundaryRecord boundary : completed) {
+                assertFalse(boundary.getStartedAt().isAfter(errorVisibleAt),
+                        "chunk " + boundary.getBoundaryNo()
+                                + " was already claimed when the error became visible");
+            }
+            for (long boundaryNo : new long[]{4, 5, 6, 7}) {
+                MigrationBoundaryRecord boundary = dsl.selectFrom(MIGRATION_BOUNDARY)
+                        .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
+                        .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(boundaryNo))
+                        .fetchOne();
+                assertNull(boundary.getCompletedAt(),
+                        "no chunk is claimed after the error latch for boundary " + boundaryNo);
+                assertNull(boundary.getStartedAt(),
+                        "boundary " + boundaryNo + " never started");
+            }
+            assertNull(migrationRun(runId).getCompletedAt(), "the failed run is incomplete");
+        } finally {
+            cleanUpRunCall(label, run);
         }
-        for (long boundaryNo : new long[]{4, 5, 6, 7}) {
-            MigrationBoundaryRecord boundary = dsl.selectFrom(MIGRATION_BOUNDARY)
-                    .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
-                    .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(boundaryNo))
-                    .fetchOne();
-            assertNull(boundary.getCompletedAt(),
-                    "no chunk is claimed after the error latch for boundary " + boundaryNo);
-            assertNull(boundary.getStartedAt(),
-                    "boundary " + boundaryNo + " never started");
-        }
-        assertNull(migrationRun(runId).getCompletedAt(), "the failed run is incomplete");
     }
 
     /**
@@ -465,40 +487,45 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
     void terminatingAWorkerMidChunkRecordsAWorkerFailureAndFails() throws Exception {
         seedBigint(1, 2, 3);
         String label = uniqueLabel("pool-terminate-worker");
-        CompletableFuture<Void> run = startRun(
+        CompletableFuture<Void> run = startCallAsync(
                 callSql(longSleepTemplate(), label, 1, 1, 0));
-        long runId = awaitRun(label);
-        awaitSleepingWorker(runId);
-        int workerPid = awaitWorkerPid(runId);
+        try {
+            long runId = awaitRun(label);
+            awaitSleepingWorker(runId);
+            int workerPid = awaitWorkerPid(runId);
 
-        assertTrue(terminateBackend(workerPid), "the worker backend accepted termination");
+            assertTrue(terminateBackend(workerPid), "the worker backend accepted termination");
 
-        ExecutionException failure = assertThrows(ExecutionException.class,
-                () -> run.get(30, TimeUnit.SECONDS));
-        String failureState = sqlState(failure.getCause());
-        assertNotNull(failureState, "the terminated worker fails the CALL: " + failure.getCause());
-        assertNotEquals("00000", failureState,
-                "the terminated worker fails the CALL: " + failure.getCause());
+            ExecutionException failure = assertThrows(ExecutionException.class,
+                    () -> run.get(30, TimeUnit.SECONDS));
+            String failureState = sqlState(failure.getCause());
+            assertNotNull(failureState, "the terminated worker fails the CALL: "
+                    + failure.getCause());
+            assertNotEquals("00000", failureState,
+                    "the terminated worker fails the CALL: " + failure.getCause());
 
-        List<MigrationErrorRecord> errors = dsl.selectFrom(MIGRATION_ERROR)
-                .where(MIGRATION_ERROR.RUN_ID.eq(runId)).fetch();
-        assertEquals(1, errors.size(), "exactly one worker failure row is recorded");
-        MigrationErrorRecord recorded = errors.getFirst();
-        assertEquals(0L, recorded.getBoundaryNo(),
-                "the worker failure is recorded against the first pending boundary");
-        assertEquals(failureState, recorded.getSqlstate(),
-                "the recorded failure carries the worker outcome's SQLSTATE");
-        assertFalse(recorded.getMessage().isBlank(),
-                "the recorded worker failure carries its message");
-        assertNull(migrationRun(runId).getCompletedAt(),
-                "the coordinator never reports the run complete");
+            List<MigrationErrorRecord> errors = dsl.selectFrom(MIGRATION_ERROR)
+                    .where(MIGRATION_ERROR.RUN_ID.eq(runId)).fetch();
+            assertEquals(1, errors.size(), "exactly one worker failure row is recorded");
+            MigrationErrorRecord recorded = errors.getFirst();
+            assertEquals(0L, recorded.getBoundaryNo(),
+                    "the worker failure is recorded against the first pending boundary");
+            assertEquals(failureState, recorded.getSqlstate(),
+                    "the recorded failure carries the worker outcome's SQLSTATE");
+            assertFalse(recorded.getMessage().isBlank(),
+                    "the recorded worker failure carries its message");
+            assertNull(migrationRun(runId).getCompletedAt(),
+                    "the coordinator never reports the run complete");
 
-        Routines.setMigrationRunSqlText(dsl.configuration(), label, MARK_TEMPLATE);
-        Routines.runMigrationChunks(dsl.configuration(), MARK_TEMPLATE,
-                schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
-        assertEquals(3, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")),
-                "a fresh attempt resumes and completes the run");
+            Routines.setMigrationRunSqlText(dsl.configuration(), label, MARK_TEMPLATE);
+            Routines.runMigrationChunks(dsl.configuration(), MARK_TEMPLATE,
+                    schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+            assertEquals(3, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")),
+                    "a fresh attempt resumes and completes the run");
+        } finally {
+            cleanUpRunCall(label, run);
+        }
     }
 
     /**
@@ -515,15 +542,9 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
         try (Connection admin = openAdminConnection(currentDatabase());
              Statement statement = admin.createStatement()) {
             statement.execute("ALTER ROLE " + TEST_USER + " SET transaction_timeout = '1s'");
+            CompletableFuture<Void> run = startCallAsync(
+                    callSql(slowChunkTemplate(2.0), label, 1, 1, 0));
             try {
-                CompletableFuture<Void> run = CompletableFuture.runAsync(() -> {
-                    try (Connection connection = openTestConnection();
-                         Statement call = connection.createStatement()) {
-                        call.execute(callSql(slowChunkTemplate(2.0), label, 1, 1, 0));
-                    } catch (SQLException error) {
-                        throw new CompletionException(error);
-                    }
-                });
                 ExecutionException failure = assertThrows(ExecutionException.class,
                         () -> run.get(30, TimeUnit.SECONDS));
                 long runId = runId(label);
@@ -536,6 +557,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                 assertNull(migrationRun(runId).getCompletedAt(),
                         "the run is not completed");
             } finally {
+                cleanUpRunCall(label, run);
                 statement.execute("ALTER ROLE " + TEST_USER
                         + " RESET transaction_timeout");
             }
@@ -555,76 +577,28 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
      */
     private PoolObservation observeRun(String label, String template, int chunkSize,
                                        int threads) throws Exception {
-        CompletableFuture<Void> run = startRun(callSql(template, label, chunkSize, threads, 0));
-        long runId = awaitRun(label);
-        Set<String> names = new HashSet<>();
-        int maxConcurrent = 0;
-        while (!run.isDone()) {
-            List<String> active = dsl.fetch(
-                            "SELECT application_name FROM pg_catalog.pg_stat_activity"
-                                    + " WHERE backend_type = 'pg_background'"
-                                    + " AND datname = pg_catalog.current_database()"
-                                    + " AND application_name LIKE ?",
-                            "dml_utils run " + runId + " worker %")
-                    .map(row -> row.get(0, String.class));
-            names.addAll(active);
-            maxConcurrent = Math.max(maxConcurrent, active.size());
-            Thread.sleep(10);
-        }
-        run.get(30, TimeUnit.SECONDS);
-        return new PoolObservation(Set.copyOf(names), maxConcurrent);
-    }
-
-    /**
-     * Starts a CALL on a fresh connection in a background thread.
-     *
-     * @param callSql the top-level CALL statement
-     * @return a future that completes when the CALL returns
-     */
-    private CompletableFuture<Void> startRun(String callSql) {
-        return CompletableFuture.runAsync(() -> {
-            try (Connection connection = openTestConnection();
-                 Statement statement = connection.createStatement()) {
-                statement.execute(callSql);
-            } catch (SQLException error) {
-                throw new CompletionException(error);
+        CompletableFuture<Void> run = startCallAsync(callSql(template, label, chunkSize, threads, 0));
+        try {
+            long runId = awaitRun(label);
+            Set<String> names = new HashSet<>();
+            int maxConcurrent = 0;
+            while (!run.isDone()) {
+                List<String> active = dsl.fetch(
+                                "SELECT application_name FROM pg_catalog.pg_stat_activity"
+                                        + " WHERE backend_type = 'pg_background'"
+                                        + " AND datname = pg_catalog.current_database()"
+                                        + " AND application_name LIKE ?",
+                                "dml_utils run " + runId + " worker %")
+                        .map(row -> row.get(0, String.class));
+                names.addAll(active);
+                maxConcurrent = Math.max(maxConcurrent, active.size());
+                Thread.sleep(10);
             }
-        });
-    }
-
-    /**
-     * Waits for the run row with the given label to exist.
-     *
-     * @param label the run label
-     * @return the run id
-     * @throws InterruptedException if the wait is interrupted
-     */
-    private long awaitRun(String label) throws InterruptedException {
-        for (int attempt = 0; attempt < 400; attempt++) {
-            Long id = dsl.fetchValue(MIGRATION_RUN.RUN_ID, MIGRATION_RUN.LABEL.eq(label));
-            if (id != null) {
-                return id;
-            }
-            Thread.sleep(25);
+            run.get(30, TimeUnit.SECONDS);
+            return new PoolObservation(Set.copyOf(names), maxConcurrent);
+        } finally {
+            cleanUpRunCall(label, run);
         }
-        return fail("run " + label + " was never created");
-    }
-
-    /**
-     * Waits until at least one worker with the run's application name prefix is
-     * present in pg_stat_activity.
-     *
-     * @param runId the run id
-     * @throws InterruptedException if the wait is interrupted
-     */
-    private void awaitWorkerOfRun(long runId) throws InterruptedException {
-        for (int attempt = 0; attempt < 400; attempt++) {
-            if (activeWorkers(runId) > 0) {
-                return;
-            }
-            Thread.sleep(25);
-        }
-        fail("no worker appeared for run " + runId);
     }
 
     /**
@@ -652,160 +626,6 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
     }
 
     /**
-     * Returns the pid of a worker of the run (there is one for these tests).
-     *
-     * @param runId the run id
-     * @return the worker backend pid
-     * @throws InterruptedException if the wait is interrupted
-     */
-    private int awaitWorkerPid(long runId) throws InterruptedException {
-        for (int attempt = 0; attempt < 400; attempt++) {
-            Integer pid = dsl.fetchOne(
-                            "SELECT pid FROM pg_catalog.pg_stat_activity"
-                                    + " WHERE backend_type = 'pg_background'"
-                                    + " AND datname = pg_catalog.current_database()"
-                                    + " AND application_name LIKE ?"
-                                    + " AND pid <> pg_catalog.pg_backend_pid()"
-                                    + " ORDER BY pid LIMIT 1",
-                            "dml_utils run " + runId + " worker %")
-                    .get(0, Integer.class);
-            if (pid != null) {
-                return pid;
-            }
-            Thread.sleep(25);
-        }
-        return fail("worker pid for run " + runId + " never appeared");
-    }
-
-    /**
-     * Counts active workers of the run from pg_stat_activity.
-     *
-     * @param runId the run id
-     * @return the active worker count
-     */
-    private int activeWorkers(long runId) {
-        return dsl.fetchOne(
-                        "SELECT count(*) FROM pg_catalog.pg_stat_activity"
-                                + " WHERE backend_type = 'pg_background'"
-                                + " AND datname = pg_catalog.current_database()"
-                                + " AND application_name LIKE ?",
-                        "dml_utils run " + runId + " worker %")
-                .get(0, Integer.class);
-    }
-
-    /**
-     * Returns the coordinator backend pid from the active CALL statement.
-     *
-     * @param runId the run id
-     * @param label the run label
-     * @return the coordinator backend pid
-     * @throws InterruptedException if the wait is interrupted
-     */
-    private int coordinatorPid(long runId, String label) throws InterruptedException {
-        for (int attempt = 0; attempt < 400; attempt++) {
-            Record row = dsl.fetchOne(
-                    "SELECT pid FROM pg_catalog.pg_stat_activity"
-                            + " WHERE datname = pg_catalog.current_database()"
-                            + " AND pid <> pg_catalog.pg_backend_pid()"
-                            + " AND query LIKE '%run_migration_chunks%'"
-                            + " AND query LIKE ?"
-                            + " ORDER BY pid LIMIT 1",
-                    "%" + label + "%");
-            if (row != null) {
-                return row.get(0, Integer.class);
-            }
-            Thread.sleep(25);
-        }
-        return fail("no active coordinator for run " + runId);
-    }
-
-    /**
-     * Waits until at least the expected number of backends are waiting on the
-     * test's advisory lock.
-     *
-     * @param lockKey  the advisory lock class id
-     * @param expected the number of blocked workers
-     * @throws InterruptedException if the wait is interrupted
-     */
-    private void awaitAdvisoryWaiters(int lockKey, int expected) throws InterruptedException {
-        for (int attempt = 0; attempt < 400; attempt++) {
-            int waiting = dsl.fetchOne(
-                    "SELECT count(*) FROM pg_catalog.pg_locks"
-                            + " WHERE locktype = 'advisory' AND NOT granted"
-                            + " AND classid = ? AND objid = 4242",
-                    lockKey).get(0, Integer.class);
-            if (waiting >= expected) {
-                return;
-            }
-            Thread.sleep(25);
-        }
-        fail("expected " + expected + " workers waiting on advisory lock " + lockKey);
-    }
-
-    /**
-     * Waits until no worker backend for the run remains, failing after the
-     * timeout.
-     *
-     * @param runId      the run id
-     * @param timeoutSec maximum seconds to wait
-     * @throws InterruptedException if the wait is interrupted
-     */
-    private void awaitNoWorkers(long runId, int timeoutSec) throws InterruptedException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec);
-        while (activeWorkers(runId) > 0) {
-            if (System.nanoTime() > deadline) {
-                fail("workers of run " + runId + " did not stop within " + timeoutSec + "s");
-            }
-            Thread.sleep(25);
-        }
-    }
-
-    /**
-     * Waits until no backend holds the run's processing lock.
-     *
-     * @param runId the run id
-     * @throws InterruptedException if the wait is interrupted
-     */
-    private void awaitProcessingLockReleased(long runId) throws InterruptedException {
-        for (int attempt = 0; attempt < 400; attempt++) {
-            if (!processingLockHeld(runId)) {
-                return;
-            }
-            Thread.sleep(25);
-        }
-        fail("processing lock for run " + runId + " was not released");
-    }
-
-    /**
-     * Returns whether any backend holds the run's session processing lock.
-     *
-     * @param runId the run id
-     * @return true when the lock is held
-     */
-    private boolean processingLockHeld(long runId) {
-        Long key = migrationRunProcessingLockKey(dsl.configuration(), runId);
-        return Boolean.TRUE.equals(dsl.fetchOne(
-                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks"
-                        + " WHERE locktype = 'advisory' AND granted"
-                        + " AND objsubid = 1"
-                        + " AND database = (SELECT oid FROM pg_catalog.pg_database"
-                        + "                 WHERE datname = pg_catalog.current_database())"
-                        + " AND classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)"
-                        + " AND objid = ((?::bigint & 4294967295::bigint)::oid))",
-                key, key).get(0, Boolean.class));
-    }
-
-    /**
-     * Returns the current database clock timestamp.
-     *
-     * @return the timestamp
-     */
-    private OffsetDateTime dbClock() {
-        return dsl.fetchOne("SELECT pg_catalog.clock_timestamp()")
-                .get(0, OffsetDateTime.class);
-    }
-
-    /**
      * Sums {@code rows_affected} across all completed boundaries of the run.
      *
      * @param runId the run id
@@ -816,17 +636,6 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                         + " FROM dml_utils_data.migration_boundary WHERE run_id = ?", runId)
                 .get(0, Long.class);
         return sum == null ? 0L : sum;
-    }
-
-    /**
-     * Terminates a backend as the test role.
-     *
-     * @param pid the target backend pid
-     * @return whether the signal was sent
-     */
-    private boolean terminateBackend(int pid) {
-        return Boolean.TRUE.equals(dsl.fetchOne(
-                "SELECT pg_catalog.pg_terminate_backend(?)", pid).get(0, Boolean.class));
     }
 
     /**
@@ -914,13 +723,39 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
     }
 
     /**
+     * Launches one sleeper test worker, retrying briefly until the postmaster has
+     * reclaimed the slot freed by a recently stopped worker.
+     *
+     * @param launcher  the launcher session
+     * @param holders   the collected handles
+     * @param timeoutMs maximum milliseconds to retry
+     * @throws InterruptedException if the wait is interrupted
+     */
+    private void launchSlotHolderWhenAvailable(DSLContext launcher, List<SlotHandle> holders,
+                                               long timeoutMs) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (true) {
+            try {
+                launchSlotHolder(launcher, holders);
+                return;
+            } catch (DataAccessException noSlot) {
+                if (System.nanoTime() > deadline) {
+                    fail("no pg_background slot became available within " + timeoutMs + "ms");
+                }
+                Thread.sleep(25);
+            }
+        }
+    }
+
+    /**
      * Cancels, waits for and detaches one sleeper test worker, ignoring a handle
      * that already stopped.
      *
      * @param launcher the launcher session
      * @param holder   the handle
      */
-    private void stopSlotHolder(DSLContext launcher, SlotHandle holder) {
+    private void stopSlotHolder(DSLContext launcher, SlotHandle holder)
+            throws InterruptedException {
         try {
             launcher.execute("SELECT public.pg_background_cancel(?::int4, ?::int8, 1000)",
                     holder.pid(), holder.cookie());
@@ -939,6 +774,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
         } catch (RuntimeException ignored) {
             // Best effort cleanup.
         }
+        awaitWorkerGone(holder.pid(), 10_000);
     }
 
     /**

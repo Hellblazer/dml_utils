@@ -27,6 +27,9 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
@@ -786,5 +789,314 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         assertNotNull(started,
                 () -> "no migration boundary " + boundaryNo + " for run " + runId);
         return started;
+    }
+
+    /**
+     * Waits for the run row with the given label to exist and returns its id.
+     *
+     * @param label the run label
+     * @return the run id
+     * @throws InterruptedException if the wait is interrupted
+     */
+    protected long awaitRun(String label) throws InterruptedException {
+        for (int attempt = 0; attempt < 400; attempt++) {
+            Long id = dsl.fetchValue(MIGRATION_RUN.RUN_ID, MIGRATION_RUN.LABEL.eq(label));
+            if (id != null) {
+                return id;
+            }
+            Thread.sleep(25);
+        }
+        return org.junit.jupiter.api.Assertions.fail("run " + label + " was never created");
+    }
+
+    /**
+     * Counts active worker backends of a run by their application-name prefix.
+     *
+     * @param runId the run id
+     * @return the active worker count
+     */
+    protected int activeWorkers(long runId) {
+        return dsl.fetchOne(
+                        "SELECT count(*) FROM pg_catalog.pg_stat_activity"
+                                + " WHERE backend_type = 'pg_background'"
+                                + " AND datname = pg_catalog.current_database()"
+                                + " AND application_name LIKE ?",
+                        "dml_utils run " + runId + " worker %")
+                .get(0, Integer.class);
+    }
+
+    /**
+     * Waits until at least one worker of the run is present.
+     *
+     * @param runId the run id
+     * @throws InterruptedException if the wait is interrupted
+     */
+    protected void awaitWorkerOfRun(long runId) throws InterruptedException {
+        for (int attempt = 0; attempt < 400; attempt++) {
+            if (activeWorkers(runId) > 0) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        org.junit.jupiter.api.Assertions.fail("no worker appeared for run " + runId);
+    }
+
+    /**
+     * Returns the pid of an active worker of the run.
+     *
+     * @param runId the run id
+     * @return the worker backend pid
+     * @throws InterruptedException if the wait is interrupted
+     */
+    protected int awaitWorkerPid(long runId) throws InterruptedException {
+        for (int attempt = 0; attempt < 400; attempt++) {
+            org.jooq.Record row = dsl.fetchOne(
+                    "SELECT pid FROM pg_catalog.pg_stat_activity"
+                            + " WHERE backend_type = 'pg_background'"
+                            + " AND datname = pg_catalog.current_database()"
+                            + " AND application_name LIKE ?"
+                            + " AND pid <> pg_catalog.pg_backend_pid()"
+                            + " ORDER BY pid LIMIT 1",
+                    "dml_utils run " + runId + " worker %");
+            if (row != null) {
+                return row.get(0, Integer.class);
+            }
+            Thread.sleep(25);
+        }
+        return org.junit.jupiter.api.Assertions.fail(
+                "worker pid for run " + runId + " never appeared");
+    }
+
+    /**
+     * Counts active backends with a given pid.
+     *
+     * @param pid the backend pid
+     * @return 1 while the backend exists, else 0
+     */
+    protected int activeWorkerCount(int pid) {
+        return dsl.fetchOne("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE pid = ?",
+                pid).get(0, Integer.class);
+    }
+
+    /**
+     * Waits until no worker backend for the run remains.
+     *
+     * @param runId      the run id
+     * @param timeoutSec maximum seconds to wait
+     * @throws InterruptedException if the wait is interrupted
+     */
+    protected void awaitNoWorkers(long runId, int timeoutSec) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec);
+        while (activeWorkers(runId) > 0) {
+            if (System.nanoTime() > deadline) {
+                org.junit.jupiter.api.Assertions.fail(
+                        "workers of run " + runId + " did not stop within " + timeoutSec + "s");
+            }
+            Thread.sleep(25);
+        }
+    }
+
+    /**
+     * Waits until a backend pid leaves pg_stat_activity.
+     *
+     * @param pid       the backend pid
+     * @param timeoutMs maximum milliseconds to wait
+     * @throws InterruptedException if the wait is interrupted
+     */
+    protected void awaitWorkerGone(int pid, long timeoutMs) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (activeWorkerCount(pid) > 0) {
+            if (System.nanoTime() > deadline) {
+                org.junit.jupiter.api.Assertions.fail(
+                        "worker " + pid + " did not leave pg_stat_activity within "
+                                + timeoutMs + "ms");
+            }
+            Thread.sleep(25);
+        }
+    }
+
+    /**
+     * Returns the active coordinator backend pid for a run label.
+     *
+     * @param label the run label
+     * @return the coordinator backend pid
+     * @throws InterruptedException if the wait is interrupted
+     */
+    protected int coordinatorPid(String label) throws InterruptedException {
+        for (int attempt = 0; attempt < 400; attempt++) {
+            org.jooq.Record row = dsl.fetchOne(
+                    "SELECT pid FROM pg_catalog.pg_stat_activity"
+                            + " WHERE datname = pg_catalog.current_database()"
+                            + " AND pid <> pg_catalog.pg_backend_pid()"
+                            + " AND query LIKE '%run_migration_chunks%'"
+                            + " AND query LIKE ?"
+                            + " ORDER BY pid LIMIT 1",
+                    "%" + label + "%");
+            if (row != null) {
+                return row.get(0, Integer.class);
+            }
+            Thread.sleep(25);
+        }
+        return org.junit.jupiter.api.Assertions.fail(
+                "no active coordinator for label " + label);
+    }
+
+    /**
+     * Returns whether any backend holds the run's session processing lock.
+     *
+     * @param runId the run id
+     * @return true when the lock is held
+     */
+    protected boolean processingLockHeld(long runId) {
+        Long key = Routines.migrationRunProcessingLockKey(dsl.configuration(), runId);
+        return advisoryLockHeld(key);
+    }
+
+    /**
+     * Returns whether any session holds a granted bigint advisory lock.
+     *
+     * @param key the advisory lock key
+     * @return true when the lock is held
+     */
+    protected boolean advisoryLockHeld(long key) {
+        return Boolean.TRUE.equals(dsl.fetchOne(
+                        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks"
+                                + " WHERE locktype = 'advisory' AND granted"
+                                + " AND objsubid = 1"
+                                + " AND database = (SELECT oid FROM pg_catalog.pg_database"
+                                + "                 WHERE datname = pg_catalog.current_database())"
+                                + " AND classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)"
+                                + " AND objid = ((?::bigint & 4294967295::bigint)::oid))",
+                        key, key).get(0, Boolean.class));
+    }
+
+    /**
+     * Waits until a granted bigint advisory lock is held by some session.
+     *
+     * @param key the advisory lock key
+     * @throws InterruptedException if the wait is interrupted
+     */
+    protected void awaitAdvisoryLockHeld(long key) throws InterruptedException {
+        for (int attempt = 0; attempt < 400; attempt++) {
+            if (advisoryLockHeld(key)) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        org.junit.jupiter.api.Assertions.fail("advisory lock " + key + " was never acquired");
+    }
+
+    /**
+     * Waits until no backend holds the run's processing lock.
+     *
+     * @param runId the run id
+     * @throws InterruptedException if the wait is interrupted
+     */
+    protected void awaitProcessingLockReleased(long runId) throws InterruptedException {
+        for (int attempt = 0; attempt < 400; attempt++) {
+            if (!processingLockHeld(runId)) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        org.junit.jupiter.api.Assertions.fail(
+                "processing lock for run " + runId + " was not released");
+    }
+
+    /**
+     * Counts sessions waiting on a two-int advisory lock key.
+     *
+     * @param lockKey the advisory lock class id
+     * @return the waiter count
+     */
+    protected int countAdvisoryLockWaiters(int lockKey) {
+        return dsl.fetchOne(
+                        "SELECT count(*) FROM pg_catalog.pg_locks"
+                                + " WHERE locktype = 'advisory' AND NOT granted"
+                                + " AND classid = ? AND objid = 4242",
+                        lockKey).get(0, Integer.class);
+    }
+
+    /**
+     * Waits until at least the expected number of sessions wait on a two-int
+     * advisory lock key.
+     *
+     * @param lockKey  the advisory lock class id
+     * @param expected the expected waiter count
+     * @throws InterruptedException if the wait is interrupted
+     */
+    protected void awaitAdvisoryWaiters(int lockKey, int expected)
+            throws InterruptedException {
+        for (int attempt = 0; attempt < 400; attempt++) {
+            if (countAdvisoryLockWaiters(lockKey) >= expected) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        org.junit.jupiter.api.Assertions.fail(
+                "expected " + expected + " waiters on advisory lock " + lockKey);
+    }
+
+    /**
+     * Terminates a backend as the test role.
+     *
+     * @param pid the target backend pid
+     * @return whether the signal was sent
+     */
+    protected boolean terminateBackend(int pid) {
+        return Boolean.TRUE.equals(dsl.fetchOne(
+                "SELECT pg_catalog.pg_terminate_backend(?)", pid).get(0, Boolean.class));
+    }
+
+    /**
+     * Returns the current database clock timestamp.
+     *
+     * @return the timestamp
+     */
+    protected OffsetDateTime dbClock() {
+        return dsl.fetchOne("SELECT pg_catalog.clock_timestamp()")
+                .get(0, OffsetDateTime.class);
+    }
+
+    /**
+     * Starts a top-level CALL on a fresh connection in a background thread.
+     *
+     * @param callSql the CALL statement
+     * @return a future that completes when the CALL returns
+     */
+    protected CompletableFuture<Void> startCallAsync(String callSql) {
+        return CompletableFuture.runAsync(() -> {
+            try (Connection connection = openTestConnection();
+                 Statement statement = connection.createStatement()) {
+                statement.execute(callSql);
+            } catch (SQLException error) {
+                throw new CompletionException(error);
+            }
+        });
+    }
+
+    /**
+     * Best-effort cleanup for an asynchronous CALL: cancels the run if it is
+     * still active, then waits for the future to finish.
+     *
+     * @param label the run label, or null to skip cancellation
+     * @param call  the asynchronous CALL, possibly null
+     */
+    protected void cleanUpRunCall(String label, CompletableFuture<Void> call) {
+        if (call == null) {
+            return;
+        }
+        if (!call.isDone() && label != null) {
+            try {
+                dsl.execute("SELECT dml_utils.cancel_migration_run(?)", label);
+            } catch (RuntimeException ignored) {
+                // Best effort cleanup.
+            }
+        }
+        try {
+            call.get(15, TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+            call.cancel(true);
+        }
     }
 }

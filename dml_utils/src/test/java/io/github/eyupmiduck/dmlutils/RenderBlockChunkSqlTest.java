@@ -75,6 +75,8 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
                 .execute();
         java.time.OffsetDateTime attempt = dsl.fetchOne(
                 "SELECT pg_catalog.clock_timestamp()").get(0, java.time.OffsetDateTime.class);
+        int coordinatorPid = dsl.fetchOne(
+                "SELECT pg_catalog.pg_backend_pid()").get(0, Integer.class);
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .acquireMigrationRunProcessingLock(dsl.configuration(), runId);
         try {
@@ -82,7 +84,7 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
                     "SELECT has_error, sqlstate FROM public.pg_background_run(?::text)",
                     "CALL dml_utils_lib.run_migration_worker("
                             + "i_run_id => " + runId + ", "
-                            + "i_coordinator_pid => pg_catalog.pg_backend_pid(), "
+                            + "i_coordinator_pid => " + coordinatorPid + ", "
                             + "i_attempt_started_at => '" + attempt + "'::timestamptz, "
                             + "i_worker_no => 1)");
             assertEquals(Boolean.TRUE, outcome.get("has_error", Boolean.class),

@@ -48,10 +48,16 @@ DECLARE
     l_worker_error_message   text;
     l_phase                  text                          := 'launch';
 BEGIN
+    -- Commit before doing any work, like the public entry points. This rejects a
+    -- direct CALL from inside an explicit transaction block or a function with
+    -- 2D000 before any run is resolved/created and before the session-level
+    -- processing lock can be acquired (which transaction abort would not undo).
+    COMMIT;
+
     -- The coordinator observes workers' autonomous commits and polls the run row
-    -- for pause/cancel, which needs a fresh snapshot per statement. This runs in
-    -- the first transaction after the entry point's COMMIT, so it also rejects a
-    -- session whose default isolation is stricter.
+    -- for pause/cancel, which needs a fresh snapshot per statement. It runs after
+    -- this COMMIT, so it also rejects a session whose default isolation is
+    -- stricter.
     PERFORM dml_utils_lib.assert_read_committed();
 
     -- Validate the template up front so a bad call fails before any run or
@@ -316,6 +322,9 @@ BEGIN
                                 SELECT b.boundary_no
                                 INTO l_first_pending_boundary
                                 FROM dml_utils_data.migration_boundary AS b
+                                         JOIN dml_utils_data.migration_boundary AS next
+                                              ON next.run_id = b.run_id
+                                                  AND next.boundary_no = b.boundary_no + 1
                                 WHERE b.run_id = l_run_id
                                   AND b.completed_at IS NULL
                                   AND b.cancelled_at IS NULL
@@ -362,6 +371,9 @@ BEGIN
                                     SELECT b.boundary_no
                                     INTO l_first_pending_boundary
                                     FROM dml_utils_data.migration_boundary AS b
+                                             JOIN dml_utils_data.migration_boundary AS next
+                                                  ON next.run_id = b.run_id
+                                                      AND next.boundary_no = b.boundary_no + 1
                                     WHERE b.run_id = l_run_id
                                       AND b.completed_at IS NULL
                                       AND b.cancelled_at IS NULL
@@ -415,6 +427,9 @@ BEGIN
                         SELECT b.boundary_no
                         INTO l_first_pending_boundary
                         FROM dml_utils_data.migration_boundary AS b
+                                 JOIN dml_utils_data.migration_boundary AS next
+                                      ON next.run_id = b.run_id
+                                          AND next.boundary_no = b.boundary_no + 1
                         WHERE b.run_id = l_run_id
                           AND b.completed_at IS NULL
                           AND b.cancelled_at IS NULL
@@ -447,10 +462,14 @@ BEGIN
                                     AND b.completed_at IS NULL
                                     AND b.cancelled_at IS NULL)
                     THEN
-                        RAISE EXCEPTION
-                            'run % has pending boundaries but no worker is processing them',
-                            l_run_id
-                            USING ERRCODE = '55000';
+                        -- This can happen when a pause is cleared by a concurrent
+                        -- resume after the workers observed it and exited but before
+                        -- this pass re-read the flag. Leave the run active and
+                        -- resumable rather than failing a resumable run with 55000.
+                        RAISE NOTICE
+                            'migration run % for label % has pending boundaries but no worker is processing them; call run_migration_chunks again to resume',
+                            l_run_id, i_label;
+                        l_phase := 'done';
                     ELSE
                         PERFORM dml_utils_lib.complete_migration_run(i_run_id => l_run_id);
                         l_phase := 'done';

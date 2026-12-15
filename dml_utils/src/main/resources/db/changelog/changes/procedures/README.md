@@ -304,9 +304,10 @@ and `cancel`:
 - **finish** runs after no worker is in flight: a failure of the attempt raises
   the first attempt error with its SQLSTATE; a remembered worker error that could
   not be persisted raises the fallback; a paused run completes if every chunk is
-  done or returns with a notice; otherwise all chunks are complete and
-  `complete_migration_run` records completion, or pending boundaries with no
-  worker raise `55000`.
+  done or returns with a notice; pending boundaries with no worker (for example a
+  pause cleared by a concurrent resume after the workers exited) return with a
+  notice leaving the run resumable; otherwise all chunks are complete and
+  `complete_migration_run` records completion.
 - **cancel** stops/cancels the in-flight workers with `stop_migration_workers`
   (`i_cancel => true`, `i_wait_ms => 5000`), marks the run and remaining
   boundaries cancelled in an autonomous worker, and returns.

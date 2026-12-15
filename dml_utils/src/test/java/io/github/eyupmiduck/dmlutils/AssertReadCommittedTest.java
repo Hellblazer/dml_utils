@@ -100,6 +100,53 @@ class AssertReadCommittedTest extends PostgresTestBase {
     }
 
     /**
+     * The internal supervisor procedure is directly callable and commits before
+     * doing any work: a CALL inside a transaction block fails with {@code 2D000}
+     * before resolving a run or acquiring the session processing lock.
+     *
+     * @throws Exception if opening the connection or reading the lock state fails
+     */
+    @Test
+    void coordinateMigrationChunksRejectsATransactionBlockBeforeTakingTheLock()
+            throws Exception {
+        String label = uniqueLabel("coordinate-in-tx");
+        try (Connection connection = openTestConnection()) {
+            connection.setAutoCommit(false);
+            int pid = backendPid(connection);
+            SQLException failure = assertThrows(SQLException.class, () -> {
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute("CALL dml_utils_lib.coordinate_migration_chunks("
+                            + "i_sql_text => 'SELECT 1',"
+                            + " i_driving_table_schema_name => 'public',"
+                            + " i_driving_table_name => 'no_such_table',"
+                            + " i_label => '" + label + "',"
+                            + " i_chunk_size => 1, i_threads => 1,"
+                            + " i_driving_table_alias => 't',"
+                            + " i_chunk_by => 'primary_key',"
+                            + " i_poll_timeout_ms => 1, i_sleep_ms => 0,"
+                            + " i_boundary_key_index => NULL,"
+                            + " i_partition_wise => false,"
+                            + " i_max_retries => 3, i_retry_backoff_ms => 1000)");
+                }
+            });
+            assertEquals("2D000", failure.getSQLState(),
+                    "invalid_transaction_termination is the transaction-block failure");
+            connection.rollback();
+            try (Statement statement = connection.createStatement();
+                 java.sql.ResultSet rs = statement.executeQuery(
+                         "SELECT count(*) FROM pg_catalog.pg_locks"
+                                 + " WHERE locktype = 'advisory' AND pid = " + pid)) {
+                rs.next();
+                assertEquals(0L, rs.getLong(1),
+                        "the rejected direct CALL acquired no session advisory lock");
+            }
+        }
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN,
+                        MIGRATION_RUN.LABEL.eq(label)),
+                "a misplaced direct CALL must not create a run");
+    }
+
+    /**
      * Run resolution fails before it looks up or creates a run.
      */
     @Test

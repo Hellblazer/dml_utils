@@ -59,6 +59,10 @@ COMMENT ON FUNCTION dml_utils_lib.claim_migration_boundary IS
         'process_migration_chunk does not need metadata write privileges. The row '
         'lock is retained until the caller''s transaction ends.';
 $comment_claimmigrationboundary$;
+            EXECUTE 'REVOKE EXECUTE ON FUNCTION dml_utils_lib.claim_migration_boundary('
+                || 'dml_utils_data.non_null_bigint, dml_utils_data.non_negative_bigint) FROM public';
+            EXECUTE 'GRANT EXECUTE ON FUNCTION dml_utils_lib.claim_migration_boundary('
+                || 'dml_utils_data.non_null_bigint, dml_utils_data.non_negative_bigint) TO dml_utils_caller';
         END IF;
 
         IF EXISTS (SELECT 1
@@ -124,6 +128,10 @@ COMMENT ON FUNCTION dml_utils_lib.process_migration_chunk IS
         'the invoker''s privileges; metadata writes are delegated to SECURITY '
         'DEFINER helpers.';
 $comment_processmigrationchunk$;
+            EXECUTE 'REVOKE EXECUTE ON FUNCTION dml_utils_lib.process_migration_chunk('
+                || 'dml_utils_data.non_null_bigint, dml_utils_data.non_negative_bigint, dml_utils_data.non_null_text) FROM public';
+            EXECUTE 'GRANT EXECUTE ON FUNCTION dml_utils_lib.process_migration_chunk('
+                || 'dml_utils_data.non_null_bigint, dml_utils_data.non_negative_bigint, dml_utils_data.non_null_text) TO dml_utils_caller';
         END IF;
 
         IF EXISTS (SELECT 1
@@ -206,6 +214,10 @@ COMMENT ON FUNCTION dml_utils_lib.next_migration_chunk IS
         'it, so two coordinators can select the same boundary and the claim '
         'decides. A missing leaf or terminal snapshot raises 55000.';
 $comment_nextmigrationchunk$;
+            EXECUTE 'REVOKE EXECUTE ON FUNCTION dml_utils_lib.next_migration_chunk('
+                || 'dml_utils_data.non_null_bigint, dml_utils_data.non_null_boolean, dml_utils_data.non_null_element_text_array, dml_utils_data.non_null_element_bigint_array, dml_utils_data.non_null_text, dml_utils_data.non_null_text) FROM public';
+            EXECUTE 'GRANT EXECUTE ON FUNCTION dml_utils_lib.next_migration_chunk('
+                || 'dml_utils_data.non_null_bigint, dml_utils_data.non_null_boolean, dml_utils_data.non_null_element_text_array, dml_utils_data.non_null_element_bigint_array, dml_utils_data.non_null_text, dml_utils_data.non_null_text) TO dml_utils_caller';
         END IF;
 
     END;
