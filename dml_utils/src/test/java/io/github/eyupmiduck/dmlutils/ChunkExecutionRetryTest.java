@@ -44,6 +44,28 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
             "SELECT " + PROBE + "(t.id) FROM <driving_table> WHERE <chunking_clause>";
 
     /**
+     * Builds the top-level CALL statement for the standard template.
+     *
+     * @param template   the chunk template
+     * @param label      the run label
+     * @param chunkSize  the chunk size
+     * @param threads    the thread count
+     * @param maxRetries the retry budget
+     * @param backoffMs  the retry backoff
+     * @return the CALL statement
+     */
+    private static String callSql(String template, String label, int chunkSize, int threads,
+                                  int maxRetries, int backoffMs) {
+        return "CALL dml_utils.run_migration_chunks("
+                + DSL.inline(template) + ", "
+                + DSL.inline(schema(TEST_BIGINT)) + ", "
+                + DSL.inline(name(TEST_BIGINT)) + ", "
+                + DSL.inline(label) + ", " + chunkSize + ", " + threads
+                + ", 't', 'primary_key', 1, 0, NULL, false, "
+                + maxRetries + ", " + backoffMs + ")";
+    }
+
+    /**
      * Clears the fixtures, metadata and probe objects before each test.
      */
     @BeforeEach
@@ -324,28 +346,6 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
                 .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
                 .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(boundaryNo))
                 .fetchOne();
-    }
-
-    /**
-     * Builds the top-level CALL statement for the standard template.
-     *
-     * @param template     the chunk template
-     * @param label        the run label
-     * @param chunkSize    the chunk size
-     * @param threads      the thread count
-     * @param maxRetries   the retry budget
-     * @param backoffMs    the retry backoff
-     * @return the CALL statement
-     */
-    private static String callSql(String template, String label, int chunkSize, int threads,
-                                  int maxRetries, int backoffMs) {
-        return "CALL dml_utils.run_migration_chunks("
-                + DSL.inline(template) + ", "
-                + DSL.inline(schema(TEST_BIGINT)) + ", "
-                + DSL.inline(name(TEST_BIGINT)) + ", "
-                + DSL.inline(label) + ", " + chunkSize + ", " + threads
-                + ", 't', 'primary_key', 1, 0, NULL, false, "
-                + maxRetries + ", " + backoffMs + ")";
     }
 
     /**

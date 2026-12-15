@@ -200,7 +200,8 @@ i_retry_backoff_ms          dml_utils_data.non_negative_integer DEFAULT 1000
 ```
 
 This is a `PROCEDURE` (`CALL`, not `SELECT`), `VOLATILE`, `SECURITY INVOKER`. It delegates to `run_migration_chunks`, so
-it `COMMIT`s after every supervisor pass and must be called at top level too. A wrapper for `run_migration_chunks` that calls
+it `COMMIT`s after every supervisor pass and must be called at top level too. A wrapper for `run_migration_chunks` that
+calls
 a user-supplied function once per row of the driving table, chunk by chunk.
 Instead of a hand-written template, the caller supplies a function whose
 arguments are the driving table's primary-key columns, in key order, and which

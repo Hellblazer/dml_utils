@@ -325,12 +325,12 @@ class BaselineUpgradeTest extends UpgradeContract {
                         "stored terminal keys still read, with no bytea array");
 
                 assertEquals(3, scalar(owner, "SELECT (terminal_boundary_id).bigint_values[1]"
-                        + " FROM dml_utils_data.migration_run_leaf"
-                        + " WHERE run_id = " + runId + " AND leaf_ordinal = 1"),
+                                + " FROM dml_utils_data.migration_run_leaf"
+                                + " WHERE run_id = " + runId + " AND leaf_ordinal = 1"),
                         "the first leaf terminal stored by the previous release is readable");
                 assertEquals(6, scalar(owner, "SELECT (terminal_boundary_id).bigint_values[1]"
-                        + " FROM dml_utils_data.migration_run_leaf"
-                        + " WHERE run_id = " + runId + " AND leaf_ordinal = 2"),
+                                + " FROM dml_utils_data.migration_run_leaf"
+                                + " WHERE run_id = " + runId + " AND leaf_ordinal = 2"),
                         "the second leaf terminal stored by the previous release is readable");
                 try (Connection caller = openTestConnection(database);
                      Statement statement = caller.createStatement()) {

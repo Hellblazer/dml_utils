@@ -192,11 +192,11 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
     /**
      * Launches one worker for the run and returns its pg_background handle.
      *
-     * @param launcher        the launcher session
-     * @param runId           the run id
-     * @param coordinatorPid  the coordinator backend pid
-     * @param attempt         the attempt start timestamp
-     * @param workerNo        the worker number
+     * @param launcher       the launcher session
+     * @param runId          the run id
+     * @param coordinatorPid the coordinator backend pid
+     * @param attempt        the attempt start timestamp
+     * @param workerNo       the worker number
      * @return the handle
      */
     private WorkerHandle launchWorker(DSLContext launcher, long runId, int coordinatorPid,
@@ -219,7 +219,7 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
     /**
      * Waits until the given worker backend is sleeping inside its long chunk.
      *
-     * @param runId    the run id
+     * @param runId     the run id
      * @param workerPid the expected worker pid
      * @throws InterruptedException if the wait is interrupted
      */

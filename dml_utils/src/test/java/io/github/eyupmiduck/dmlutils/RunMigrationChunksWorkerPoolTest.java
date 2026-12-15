@@ -5,9 +5,9 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationBoundaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationErrorRecord;
 import org.jooq.DSLContext;
-import org.jooq.exception.DataAccessException;
 import org.jooq.Record;
 import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,11 +22,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
@@ -90,11 +86,11 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
     /**
      * Builds the top-level CALL for {@code dml_utils.run_migration_chunks}.
      *
-     * @param template   the chunk SQL template
-     * @param label      the run label
-     * @param chunkSize  the chunk size
-     * @param threads    the requested thread count
-     * @param sleepMs    the inter-chunk sleep
+     * @param template  the chunk SQL template
+     * @param label     the run label
+     * @param chunkSize the chunk size
+     * @param threads   the requested thread count
+     * @param sleepMs   the inter-chunk sleep
      * @return the CALL statement
      */
     private static String callSql(String template, String label, int chunkSize, int threads,
@@ -372,10 +368,10 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                 assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(zeroLabel)),
                         "the zero-slot CALL fails before creating a run");
                 assertEquals(0L, dsl.fetchOne(
-                                "SELECT count(*) FROM pg_catalog.pg_locks"
-                                        + " WHERE locktype = 'advisory'"
-                                        + " AND pid = pg_catalog.pg_backend_pid()")
-                        .get(0, Long.class),
+                                        "SELECT count(*) FROM pg_catalog.pg_locks"
+                                                + " WHERE locktype = 'advisory'"
+                                                + " AND pid = pg_catalog.pg_backend_pid()")
+                                .get(0, Long.class),
                         "the failed launch leaves no session advisory lock behind");
 
                 // Free every slot, then confirm a fresh CALL with the same label
@@ -734,10 +730,10 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
     private void awaitAdvisoryWaiters(int lockKey, int expected) throws InterruptedException {
         for (int attempt = 0; attempt < 400; attempt++) {
             int waiting = dsl.fetchOne(
-                            "SELECT count(*) FROM pg_catalog.pg_locks"
-                                    + " WHERE locktype = 'advisory' AND NOT granted"
-                                    + " AND classid = ? AND objid = 4242",
-                            lockKey).get(0, Integer.class);
+                    "SELECT count(*) FROM pg_catalog.pg_locks"
+                            + " WHERE locktype = 'advisory' AND NOT granted"
+                            + " AND classid = ? AND objid = 4242",
+                    lockKey).get(0, Integer.class);
             if (waiting >= expected) {
                 return;
             }
@@ -789,14 +785,14 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
     private boolean processingLockHeld(long runId) {
         Long key = migrationRunProcessingLockKey(dsl.configuration(), runId);
         return Boolean.TRUE.equals(dsl.fetchOne(
-                        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks"
-                                + " WHERE locktype = 'advisory' AND granted"
-                                + " AND objsubid = 1"
-                                + " AND database = (SELECT oid FROM pg_catalog.pg_database"
-                                + "                 WHERE datname = pg_catalog.current_database())"
-                                + " AND classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)"
-                                + " AND objid = ((?::bigint & 4294967295::bigint)::oid))",
-                        key, key).get(0, Boolean.class));
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks"
+                        + " WHERE locktype = 'advisory' AND granted"
+                        + " AND objsubid = 1"
+                        + " AND database = (SELECT oid FROM pg_catalog.pg_database"
+                        + "                 WHERE datname = pg_catalog.current_database())"
+                        + " AND classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)"
+                        + " AND objid = ((?::bigint & 4294967295::bigint)::oid))",
+                key, key).get(0, Boolean.class));
     }
 
     /**
@@ -957,8 +953,8 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
     /**
      * The observed worker pool of one run.
      *
-     * @param workerNames    the distinct application names seen
-     * @param maxConcurrent  the maximum simultaneous worker count sampled
+     * @param workerNames   the distinct application names seen
+     * @param maxConcurrent the maximum simultaneous worker count sampled
      */
     private record PoolObservation(Set<String> workerNames, int maxConcurrent) {
     }

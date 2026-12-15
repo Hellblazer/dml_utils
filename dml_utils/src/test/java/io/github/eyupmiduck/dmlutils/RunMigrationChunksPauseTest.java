@@ -237,11 +237,11 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
                                 .and(MIGRATION_RUN.COMPLETED_AT.isNull()));
                 if (runId != null
                         && Boolean.TRUE.equals(probe.fetchOne(
-                        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity AS a"
-                                + " WHERE a.datname = pg_catalog.current_database()"
-                                + " AND a.application_name = ?"
-                                + " AND a.wait_event = 'PgSleep')",
-                        "dml_utils run " + runId + " worker 1")
+                                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity AS a"
+                                        + " WHERE a.datname = pg_catalog.current_database()"
+                                        + " AND a.application_name = ?"
+                                        + " AND a.wait_event = 'PgSleep')",
+                                "dml_utils run " + runId + " worker 1")
                         .get(0, Boolean.class))) {
                     return runId;
                 }

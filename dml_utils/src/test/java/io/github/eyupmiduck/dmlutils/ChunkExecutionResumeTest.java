@@ -18,18 +18,13 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 
-import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.migrationRunProcessingLockKey;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigintTarget.TEST_BIGINT_TARGET;
-import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.migrationRunProcessingLockKey;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -487,10 +482,10 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
     private void awaitAdvisoryWaiter(int lockKey) throws InterruptedException {
         for (int attempt = 0; attempt < 400; attempt++) {
             int waiting = dsl.fetchOne(
-                            "SELECT count(*) FROM pg_catalog.pg_locks"
-                                    + " WHERE locktype = 'advisory' AND NOT granted"
-                                    + " AND classid = ? AND objid = 4242",
-                            lockKey).get(0, Integer.class);
+                    "SELECT count(*) FROM pg_catalog.pg_locks"
+                            + " WHERE locktype = 'advisory' AND NOT granted"
+                            + " AND classid = ? AND objid = 4242",
+                    lockKey).get(0, Integer.class);
             if (waiting >= 1) {
                 return;
             }
@@ -617,14 +612,14 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
     private boolean processingLockHeld(long runId) {
         Long key = migrationRunProcessingLockKey(dsl.configuration(), runId);
         return Boolean.TRUE.equals(dsl.fetchOne(
-                        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks"
-                                + " WHERE locktype = 'advisory' AND granted"
-                                + " AND objsubid = 1"
-                                + " AND database = (SELECT oid FROM pg_catalog.pg_database"
-                                + "                 WHERE datname = pg_catalog.current_database())"
-                                + " AND classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)"
-                                + " AND objid = ((?::bigint & 4294967295::bigint)::oid))",
-                        key, key).get(0, Boolean.class));
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks"
+                        + " WHERE locktype = 'advisory' AND granted"
+                        + " AND objsubid = 1"
+                        + " AND database = (SELECT oid FROM pg_catalog.pg_database"
+                        + "                 WHERE datname = pg_catalog.current_database())"
+                        + " AND classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)"
+                        + " AND objid = ((?::bigint & 4294967295::bigint)::oid))",
+                key, key).get(0, Boolean.class));
     }
 
     /**

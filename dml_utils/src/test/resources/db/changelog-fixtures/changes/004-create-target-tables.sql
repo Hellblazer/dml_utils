@@ -56,7 +56,7 @@ COMMENT ON COLUMN dml_utils_fixtures.test_bytea_target.chash IS
 CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_composite_mixed_target
 (
     a bigint NOT NULL,
-    b text NOT NULL,
+    b text   NOT NULL,
     PRIMARY KEY (a, b)
 );
 
@@ -70,7 +70,7 @@ COMMENT ON COLUMN dml_utils_fixtures.test_composite_mixed_target.b IS
 CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_timestamptz_composite_target
 (
     created_at timestamptz NOT NULL,
-    id bigint NOT NULL,
+    id         bigint      NOT NULL,
     PRIMARY KEY (created_at, id)
 );
 
@@ -83,9 +83,9 @@ COMMENT ON COLUMN dml_utils_fixtures.test_timestamptz_composite_target.id IS
 
 CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_composite_three_target
 (
-    a text NOT NULL,
+    a text    NOT NULL,
     b integer NOT NULL,
-    c uuid NOT NULL,
+    c uuid    NOT NULL,
     PRIMARY KEY (b, a, c)
 );
 
@@ -100,9 +100,9 @@ COMMENT ON COLUMN dml_utils_fixtures.test_composite_three_target.c IS
 
 CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_bytea_composite_target
 (
-    tenant_id text NOT NULL,
-    collection text NOT NULL,
-    chash bytea NOT NULL,
+    tenant_id  text  NOT NULL,
+    collection text  NOT NULL,
+    chash      bytea NOT NULL,
     PRIMARY KEY (tenant_id, collection, chash)
 );
 
@@ -117,9 +117,9 @@ COMMENT ON COLUMN dml_utils_fixtures.test_bytea_composite_target.chash IS
 
 CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_composite_four_target
 (
-    a text NOT NULL,
-    b integer NOT NULL,
-    c uuid NOT NULL,
+    a text        NOT NULL,
+    b integer     NOT NULL,
+    c uuid        NOT NULL,
     d timestamptz NOT NULL,
     PRIMARY KEY (b, a, d, c)
 );
@@ -137,10 +137,10 @@ COMMENT ON COLUMN dml_utils_fixtures.test_composite_four_target.d IS
 
 CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_chunks_four_target
 (
-    tenant_id text NOT NULL,
-    collection text NOT NULL,
-    chash bytea NOT NULL,
-    embedding_model text NOT NULL,
+    tenant_id       text  NOT NULL,
+    collection      text  NOT NULL,
+    chash           bytea NOT NULL,
+    embedding_model text  NOT NULL,
     PRIMARY KEY (tenant_id, collection, chash, embedding_model)
 );
 

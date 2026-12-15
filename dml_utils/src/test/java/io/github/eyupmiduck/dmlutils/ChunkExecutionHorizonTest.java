@@ -10,11 +10,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
 import java.sql.Statement;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -245,9 +241,9 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
     /**
      * One non-null backend_xmin observation window for a worker.
      *
-     * @param xmin                   the snapshot xmin text
-     * @param startedNanos           when this xmin was first sampled
-     * @param completedWhenStarted   chunks completed at the first sample
+     * @param xmin                 the snapshot xmin text
+     * @param startedNanos         when this xmin was first sampled
+     * @param completedWhenStarted chunks completed at the first sample
      */
     private record XminSpan(String xmin, long startedNanos, long completedWhenStarted) {
     }

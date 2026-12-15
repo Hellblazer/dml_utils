@@ -3,16 +3,15 @@
 -- (its Liquibase history still records the old function changesets). A fresh
 -- database built from the current changelog never had the routines, so each
 -- block is a no-op there and the pre-019 catalog is restored.
-DO $guard$
-BEGIN
+DO
+$guard$
+    BEGIN
 
-    IF EXISTS (
-        SELECT 1
-        FROM liquibase.dml_utils_databasechangelog
-        WHERE id = 'function-dml_utils_lib.claim_migration_boundary'
-    )
-    THEN
-        EXECUTE $function_claimmigrationboundary$
+        IF EXISTS (SELECT 1
+                   FROM liquibase.dml_utils_databasechangelog
+                   WHERE id = 'function-dml_utils_lib.claim_migration_boundary')
+        THEN
+            EXECUTE $function_claimmigrationboundary$
 CREATE OR REPLACE FUNCTION dml_utils_lib.claim_migration_boundary(
     i_run_id dml_utils_data.non_null_bigint,
     i_boundary_no dml_utils_data.non_negative_bigint
@@ -53,22 +52,20 @@ BEGIN
 END;
 $$;
 $function_claimmigrationboundary$;
-        EXECUTE $comment_claimmigrationboundary$
+            EXECUTE $comment_claimmigrationboundary$
 COMMENT ON FUNCTION dml_utils_lib.claim_migration_boundary IS
     'Locks one pending migration_boundary row for the caller''s transaction and '
         'returns the claim timestamp. SECURITY DEFINER so the invoker-owned '
         'process_migration_chunk does not need metadata write privileges. The row '
         'lock is retained until the caller''s transaction ends.';
 $comment_claimmigrationboundary$;
-    END IF;
+        END IF;
 
-    IF EXISTS (
-        SELECT 1
-        FROM liquibase.dml_utils_databasechangelog
-        WHERE id = 'function-dml_utils_lib.process_migration_chunk'
-    )
-    THEN
-        EXECUTE $function_processmigrationchunk$
+        IF EXISTS (SELECT 1
+                   FROM liquibase.dml_utils_databasechangelog
+                   WHERE id = 'function-dml_utils_lib.process_migration_chunk')
+        THEN
+            EXECUTE $function_processmigrationchunk$
 CREATE OR REPLACE FUNCTION dml_utils_lib.process_migration_chunk(
     i_run_id dml_utils_data.non_null_bigint,
     i_boundary_no dml_utils_data.non_negative_bigint,
@@ -116,7 +113,7 @@ BEGIN
 END;
 $$;
 $function_processmigrationchunk$;
-        EXECUTE $comment_processmigrationchunk$
+            EXECUTE $comment_processmigrationchunk$
 COMMENT ON FUNCTION dml_utils_lib.process_migration_chunk IS
     'Claims one migration boundary through the owner-owned claim helper, runs its '
         'chunk SQL as the caller, captures ROW_COUNT, then completes the boundary '
@@ -127,15 +124,13 @@ COMMENT ON FUNCTION dml_utils_lib.process_migration_chunk IS
         'the invoker''s privileges; metadata writes are delegated to SECURITY '
         'DEFINER helpers.';
 $comment_processmigrationchunk$;
-    END IF;
+        END IF;
 
-    IF EXISTS (
-        SELECT 1
-        FROM liquibase.dml_utils_databasechangelog
-        WHERE id = 'function-dml_utils_lib.next_migration_chunk'
-    )
-    THEN
-        EXECUTE $function_nextmigrationchunk$
+        IF EXISTS (SELECT 1
+                   FROM liquibase.dml_utils_databasechangelog
+                   WHERE id = 'function-dml_utils_lib.next_migration_chunk')
+        THEN
+            EXECUTE $function_nextmigrationchunk$
 CREATE OR REPLACE FUNCTION dml_utils_lib.next_migration_chunk(
     i_run_id dml_utils_data.non_null_bigint,
     i_partition_wise dml_utils_data.non_null_boolean,
@@ -200,7 +195,7 @@ BEGIN
 END;
 $$;
 $function_nextmigrationchunk$;
-        EXECUTE $comment_nextmigrationchunk$
+            EXECUTE $comment_nextmigrationchunk$
 COMMENT ON FUNCTION dml_utils_lib.next_migration_chunk IS
     'Selects the next unclaimed boundary for a run (not in flight) and returns '
         'its render inputs from the shared migration_chunk_render_inputs helper: '
@@ -211,7 +206,7 @@ COMMENT ON FUNCTION dml_utils_lib.next_migration_chunk IS
         'it, so two coordinators can select the same boundary and the claim '
         'decides. A missing leaf or terminal snapshot raises 55000.';
 $comment_nextmigrationchunk$;
-    END IF;
+        END IF;
 
-END;
+    END;
 $guard$;

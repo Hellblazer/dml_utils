@@ -60,7 +60,7 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
     @Test
     void validatesTheTemplateInTheWorkerNotTheRenderer() throws Exception {
         assertEquals("SELECT 1", Routines.renderBlockChunkSql(dsl.configuration(),
-                "SELECT 1", PUBLIC_SCHEMA, "some_table", "t", 0L, 10L),
+                        "SELECT 1", PUBLIC_SCHEMA, "some_table", "t", 0L, 10L),
                 "render_block_chunk_sql substitutes what it finds without validating the template");
 
         long runId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines

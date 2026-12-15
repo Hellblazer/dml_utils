@@ -13,22 +13,20 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.migrationRunCalculationLockKey;
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.migrationRunProcessingLockKey;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigintTarget.TEST_BIGINT_TARGET;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedRange.TEST_PARTITIONED_RANGE;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestText.TEST_TEXT;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestTextTarget.TEST_TEXT_TARGET;
-import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.migrationRunCalculationLockKey;
-import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.migrationRunProcessingLockKey;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -43,6 +41,27 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
 
     private static final String SLOW_FUNCTION = "public.ce_concurrency_slow(bigint)";
     private static final String SLOW_TEXT_FUNCTION = "public.ce_concurrency_slow(text)";
+
+    /**
+     * Builds a top-level CALL for a primary-key run.
+     *
+     * @param template    the chunk template
+     * @param tableSchema the driving schema
+     * @param tableName   the driving table
+     * @param label       the run label
+     * @param chunkSize   the chunk size
+     * @param threads     the thread count
+     * @return the CALL statement
+     */
+    private static String callSql(String template, String tableSchema, String tableName,
+                                  String label, int chunkSize, int threads) {
+        return "CALL dml_utils.run_migration_chunks("
+                + DSL.inline(template) + ", "
+                + DSL.inline(tableSchema) + ", "
+                + DSL.inline(tableName) + ", "
+                + DSL.inline(label) + ", " + chunkSize + ", " + threads
+                + ", 't', 'primary_key', 1, 0, NULL, false, 3, 1000)";
+    }
 
     /**
      * Resets the fixture tables, migration metadata and slow probe functions
@@ -203,9 +222,9 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
         String calcLabel = uniqueLabel("calc-lock");
         long calcRunId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .populateMigrationBoundaries(dsl.configuration(),
-                "dml_utils_fixtures", "test_partitioned_range", calcLabel,
-                "UPDATE <driving_table> SET payload = 'x' WHERE <chunking_clause>",
-                2, 1, ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000);
+                        "dml_utils_fixtures", "test_partitioned_range", calcLabel,
+                        "UPDATE <driving_table> SET payload = 'x' WHERE <chunking_clause>",
+                        2, 1, ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000);
 
         long calcKey = migrationRunCalculationLockKey(dsl.configuration(), calcRunId);
         long processingKey = migrationRunProcessingLockKey(dsl.configuration(), calcRunId);
@@ -285,27 +304,6 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                 + " TO dml_utils_test");
         dsl.execute("GRANT EXECUTE ON FUNCTION " + SLOW_TEXT_FUNCTION
                 + " TO dml_utils_test");
-    }
-
-    /**
-     * Builds a top-level CALL for a primary-key run.
-     *
-     * @param template     the chunk template
-     * @param tableSchema  the driving schema
-     * @param tableName    the driving table
-     * @param label        the run label
-     * @param chunkSize    the chunk size
-     * @param threads      the thread count
-     * @return the CALL statement
-     */
-    private static String callSql(String template, String tableSchema, String tableName,
-                                  String label, int chunkSize, int threads) {
-        return "CALL dml_utils.run_migration_chunks("
-                + DSL.inline(template) + ", "
-                + DSL.inline(tableSchema) + ", "
-                + DSL.inline(tableName) + ", "
-                + DSL.inline(label) + ", " + chunkSize + ", " + threads
-                + ", 't', 'primary_key', 1, 0, NULL, false, 3, 1000)";
     }
 
     /**
@@ -400,14 +398,14 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
      */
     private boolean advisoryLockHeld(long key) {
         return Boolean.TRUE.equals(dsl.fetchOne(
-                        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks"
-                                + " WHERE locktype = 'advisory' AND granted"
-                                + " AND objsubid = 1"
-                                + " AND database = (SELECT oid FROM pg_catalog.pg_database"
-                                + "                 WHERE datname = pg_catalog.current_database())"
-                                + " AND classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)"
-                                + " AND objid = ((?::bigint & 4294967295::bigint)::oid))",
-                        key, key).get(0, Boolean.class));
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks"
+                        + " WHERE locktype = 'advisory' AND granted"
+                        + " AND objsubid = 1"
+                        + " AND database = (SELECT oid FROM pg_catalog.pg_database"
+                        + "                 WHERE datname = pg_catalog.current_database())"
+                        + " AND classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)"
+                        + " AND objid = ((?::bigint & 4294967295::bigint)::oid))",
+                key, key).get(0, Boolean.class));
     }
 
     /**
@@ -437,9 +435,9 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
      */
     private int countAdvisoryLockWaiters(int lockKey) {
         return dsl.fetchOne(
-                        "SELECT count(*) FROM pg_catalog.pg_locks"
-                                + " WHERE locktype = 'advisory' AND NOT granted"
-                                + " AND classid = ? AND objid = 4242",
-                        lockKey).get(0, Integer.class);
+                "SELECT count(*) FROM pg_catalog.pg_locks"
+                        + " WHERE locktype = 'advisory' AND NOT granted"
+                        + " AND classid = ? AND objid = 4242",
+                lockKey).get(0, Integer.class);
     }
 }

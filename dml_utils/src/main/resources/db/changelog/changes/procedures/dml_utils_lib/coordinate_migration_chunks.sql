@@ -19,37 +19,34 @@ CREATE OR REPLACE PROCEDURE dml_utils_lib.coordinate_migration_chunks(
 AS
 $$
 DECLARE
-    l_partition_wise        boolean;
-    l_run_id                bigint;
-    l_already_completed     boolean;
-    l_effective_threads     integer;
-    l_attempt_started_at    timestamptz;
-
-    l_pending_count         bigint;
-    l_launch_target         integer;
-    l_worker_no             integer;
-    l_launch_failed         boolean;
-    l_launch_error_sqlstate text;
-    l_launch_error_message  text;
-    l_in_flight             public.pg_background_handle[] := ARRAY []::public.pg_background_handle[];
-    l_handle                public.pg_background_handle;
-    l_worker_index          integer;
-    l_outcome               record;
-
-    l_cancelled_at          timestamptz;
-    l_paused_at             timestamptz;
-    l_last_state_check      timestamptz;
-    l_pids                  integer[];
-    l_cookies               bigint[];
-    l_mark_outcome          record;
-
-    l_failed_boundary_no    bigint;
-    l_failed_sqlstate       text;
-    l_failed_message        text;
+    l_partition_wise         boolean;
+    l_run_id                 bigint;
+    l_already_completed      boolean;
+    l_effective_threads      integer;
+    l_attempt_started_at     timestamptz;
+    l_pending_count          bigint;
+    l_launch_target          integer;
+    l_worker_no              integer;
+    l_launch_failed          boolean;
+    l_launch_error_sqlstate  text;
+    l_launch_error_message   text;
+    l_in_flight              public.pg_background_handle[] := ARRAY []::public.pg_background_handle[];
+    l_handle                 public.pg_background_handle;
+    l_worker_index           integer;
+    l_outcome                record;
+    l_cancelled_at           timestamptz;
+    l_paused_at              timestamptz;
+    l_last_state_check       timestamptz;
+    l_pids                   integer[];
+    l_cookies                bigint[];
+    l_mark_outcome           record;
+    l_failed_boundary_no     bigint;
+    l_failed_sqlstate        text;
+    l_failed_message         text;
     l_first_pending_boundary bigint;
-    l_worker_error_sqlstate text;
-    l_worker_error_message  text;
-    l_phase                 text := 'launch';
+    l_worker_error_sqlstate  text;
+    l_worker_error_message   text;
+    l_phase                  text                          := 'launch';
 BEGIN
     -- The coordinator observes workers' autonomous commits and polls the run row
     -- for pause/cancel, which needs a fresh snapshot per statement. This runs in
@@ -169,10 +166,9 @@ BEGIN
     LOOP
         BEGIN
             CASE l_phase
-                WHEN 'launch' THEN
-                    -- Launch min(threads, pending) long-lived workers. Count the
-                    -- pending chunk-start boundaries (boundaries with a following
-                    -- boundary), excluding completed and cancelled ones.
+                WHEN 'launch' THEN -- Launch min(threads, pending) long-lived workers. Count the
+                -- pending chunk-start boundaries (boundaries with a following
+                -- boundary), excluding completed and cancelled ones.
                     SELECT count(*)
                     INTO l_pending_count
                     FROM dml_utils_data.migration_boundary AS b
@@ -187,7 +183,7 @@ BEGIN
                                            WHEN l_pending_count < l_effective_threads
                                                THEN l_pending_count::integer
                                            ELSE l_effective_threads
-                                       END;
+                        END;
 
                     l_launch_failed := false;
                     l_launch_error_sqlstate := NULL;
@@ -256,14 +252,13 @@ BEGIN
                         l_phase := 'supervise';
                     END IF;
 
-                WHEN 'supervise' THEN
-                    -- Poll cancellation/pause at most every 100 ms while waiting for
-                    -- workers. On cancel go to the cancel step; a pause stops new
-                    -- claims in the workers themselves and is handled once the
-                    -- in-flight workers have drained.
+                WHEN 'supervise' THEN -- Poll cancellation/pause at most every 100 ms while waiting for
+                -- workers. On cancel go to the cancel step; a pause stops new
+                -- claims in the workers themselves and is handled once the
+                -- in-flight workers have drained.
                     IF l_last_state_check IS NULL
                         OR pg_catalog.clock_timestamp() - l_last_state_check
-                            >= interval '100 milliseconds'
+                           >= interval '100 milliseconds'
                     THEN
                         SELECT r.cancelled_at, r.paused_at
                         INTO l_cancelled_at, l_paused_at
@@ -385,11 +380,10 @@ BEGIN
                         END IF;
                     END IF;
 
-                WHEN 'finish' THEN
-                    -- No worker remains in flight. Completion is checked in the
-                    -- same priority as the previous coordinator: failure first,
-                    -- then pause (which may complete a finished run), then normal
-                    -- completion. A still-cancelled run goes to the cancel step.
+                WHEN 'finish' THEN -- No worker remains in flight. Completion is checked in the
+                -- same priority as the previous coordinator: failure first,
+                -- then pause (which may complete a finished run), then normal
+                -- completion. A still-cancelled run goes to the cancel step.
                     SELECT r.cancelled_at, r.paused_at
                     INTO l_cancelled_at, l_paused_at
                     FROM dml_utils_data.migration_run AS r
@@ -462,10 +456,9 @@ BEGIN
                         l_phase := 'done';
                     END IF;
 
-                WHEN 'cancel' THEN
-                    -- Stop the in-flight workers, detach their handles, and record
-                    -- the cancellation on the run and every uncompleted boundary in
-                    -- an autonomous worker so the marks survive a caller rollback.
+                WHEN 'cancel' THEN -- Stop the in-flight workers, detach their handles, and record
+                -- the cancellation on the run and every uncompleted boundary in
+                -- an autonomous worker so the marks survive a caller rollback.
                     l_pids := ARRAY(SELECT (h).pid
                                     FROM pg_catalog.unnest(l_in_flight) AS h);
                     l_cookies := ARRAY(SELECT (h).cookie
@@ -505,10 +498,9 @@ BEGIN
                     RAISE NOTICE 'migration run % for label % cancelled', l_run_id, i_label;
                     l_phase := 'done';
 
-                ELSE
-                    RAISE EXCEPTION 'unknown coordinator phase %', l_phase
-                        USING ERRCODE = '55000';
-            END CASE;
+                ELSE RAISE EXCEPTION 'unknown coordinator phase %', l_phase
+                    USING ERRCODE = '55000';
+                END CASE;
         EXCEPTION
             WHEN query_canceled THEN
                 -- QUERY_CANCELED is not caught by WHEN OTHERS. Cancel the

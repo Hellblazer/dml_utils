@@ -14,7 +14,6 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.stream.Stream;
 
-import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigintTarget.TEST_BIGINT_TARGET;
@@ -341,16 +340,16 @@ class ChunkExecutionGuaranteesTest extends PostgresTestBase {
      * One parameterized execution case: the source/target fixtures, template,
      * strategy, chunk size, seed SQL and expected row count.
      *
-     * @param name             the display name
-     * @param source           the driving fixture table
-     * @param target           the unique target fixture table
-     * @param template         the chunk SQL template
-     * @param strategy         the chunking strategy
-     * @param orderedKeyIndex  the ordered-key index, or null
-     * @param partitionWise    whether the run is partition-wise
-     * @param chunkSize        the chunk size
-     * @param seedSql          the source seed SQL
-     * @param expectedRows     the expected source and target row count
+     * @param name            the display name
+     * @param source          the driving fixture table
+     * @param target          the unique target fixture table
+     * @param template        the chunk SQL template
+     * @param strategy        the chunking strategy
+     * @param orderedKeyIndex the ordered-key index, or null
+     * @param partitionWise   whether the run is partition-wise
+     * @param chunkSize       the chunk size
+     * @param seedSql         the source seed SQL
+     * @param expectedRows    the expected source and target row count
      */
     private record GuaranteeCase(String name, Table<?> source, Table<?> target,
                                  String template, ChunkingStrategy strategy,
