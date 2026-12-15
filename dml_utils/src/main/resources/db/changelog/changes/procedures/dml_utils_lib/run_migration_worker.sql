@@ -9,55 +9,51 @@ CREATE OR REPLACE PROCEDURE dml_utils_lib.run_migration_worker(
 AS
 $$
 DECLARE
-    l_sql_text                text;
-    l_table_schema_name       text;
-    l_table_name              text;
-    l_table_alias             text;
-    l_chunk_by                dml_utils_data.chunking_strategy;
-    l_partition_wise          boolean;
-    l_sleep_ms                integer;
-    l_max_retries             integer;
-    l_retry_backoff_ms        integer;
-    l_key_columns             name[];
-    l_key_kinds               text[];
-    l_render_prepared         record;
-
-    l_cancelled_at            timestamptz;
-    l_paused_at               timestamptz;
-    l_total_chunks            bigint;
-    l_completed_chunks        bigint;
-    l_attempt_failed          boolean;
-    l_coordinator_alive       boolean;
-
-    l_boundary_no             bigint;
-    l_leaf_ordinal            integer;
-    l_previous_leaf_ordinal   integer;
-    l_chunk_schema_name       text;
-    l_chunk_table_name        text;
-    l_start_values            text[];
-    l_end_values              text[];
-    l_is_final                boolean;
-    l_claimed_at              timestamptz;
-    l_has_more                boolean;
-    l_chunk_sql               text;
-    l_rows_affected           bigint;
-    l_progress_pct            integer;
-
-    l_leaf_schema_name        text;
-    l_leaf_name               text;
-    l_leaf_oid                oid;
-    l_leaf_bound              text;
-    l_leaf_filepath           text;
-
-    l_no_work                 boolean;
-    l_failed                  boolean;
-    l_error_sqlstate          text;
-    l_error_message           text;
-    l_error_boundary_no       bigint;
-    l_retry_attempt           integer;
-    l_sleep_remaining_ms      integer;
-    l_slice_ms                integer;
-    l_stop_wait               boolean;
+    l_sql_text              text;
+    l_table_schema_name     text;
+    l_table_name            text;
+    l_table_alias           text;
+    l_chunk_by              dml_utils_data.chunking_strategy;
+    l_partition_wise        boolean;
+    l_sleep_ms              integer;
+    l_max_retries           integer;
+    l_retry_backoff_ms      integer;
+    l_key_columns           name[];
+    l_key_kinds             text[];
+    l_render_prepared       record;
+    l_cancelled_at          timestamptz;
+    l_paused_at             timestamptz;
+    l_total_chunks          bigint;
+    l_completed_chunks      bigint;
+    l_attempt_failed        boolean;
+    l_coordinator_alive     boolean;
+    l_boundary_no           bigint;
+    l_leaf_ordinal          integer;
+    l_previous_leaf_ordinal integer;
+    l_chunk_schema_name     text;
+    l_chunk_table_name      text;
+    l_start_values          text[];
+    l_end_values            text[];
+    l_is_final              boolean;
+    l_claimed_at            timestamptz;
+    l_has_more              boolean;
+    l_chunk_sql             text;
+    l_rows_affected         bigint;
+    l_progress_pct          integer;
+    l_leaf_schema_name      text;
+    l_leaf_name             text;
+    l_leaf_oid              oid;
+    l_leaf_bound            text;
+    l_leaf_filepath         text;
+    l_no_work               boolean;
+    l_failed                boolean;
+    l_error_sqlstate        text;
+    l_error_message         text;
+    l_error_boundary_no     bigint;
+    l_retry_attempt         integer;
+    l_sleep_remaining_ms    integer;
+    l_slice_ms              integer;
+    l_stop_wait             boolean;
 BEGIN
     PERFORM dml_utils_lib.assert_read_committed();
 
@@ -249,9 +245,9 @@ BEGIN
                                           least(
                                                   100::bigint,
                                                   (l_completed_chunks * 100) / l_total_chunks
-                                              )::integer
+                                          )::integer
                                       ELSE 0
-                                  END;
+                    END;
                 BEGIN
                     PERFORM public.pg_background_report_progress(
                             l_progress_pct,

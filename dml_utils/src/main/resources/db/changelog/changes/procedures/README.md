@@ -34,10 +34,10 @@ in the one transaction the entry `COMMIT` opened.
 
 ```sql
 CALL dml_utils.run_migration_chunks(
-    i_sql_text => 'UPDATE <driving_table> SET payload = ''done'' WHERE <chunking_clause>',
-    i_driving_table_schema_name => 'app',
-    i_driving_table_name => 'big_table',
-    i_label => 'backfill-payload');
+        i_sql_text => 'UPDATE <driving_table> SET payload = ''done'' WHERE <chunking_clause>',
+        i_driving_table_schema_name => 'app',
+        i_driving_table_name => 'big_table',
+        i_label => 'backfill-payload');
 ```
 
 ## `dml_utils`
@@ -223,8 +223,8 @@ RETURNS void
 ```
 
 `VOLATILE`, `SECURITY INVOKER`. The long-lived per-thread worker body for the
-worker-pool execution model (ADR 0007). Reads the stored run settings
-(`sql_text`, driving schema/name/alias, `chunk_by`, `partition_wise`, key
+worker-pool execution model (ADR 0007). Reads the stored run settings (`sql_text`, driving schema/name/alias,
+`chunk_by`, `partition_wise`, key
 columns/kinds, `sleep_ms`, `max_retries`, `retry_backoff_ms`), requires
 `READ COMMITTED`, prepares key render context once (or validates a blocks
 template once), and sets `application_name = 'dml_utils run <id> worker <n>'`.
@@ -241,8 +241,8 @@ recorded with `record_migration_error`, committed, and re-raised with its
 original SQLSTATE/message. Throttle and retry-backoff sleeps are 100 ms slices
 that `COMMIT` between slices and re-check all four stop signals. Exits normally on
 cancel, pause, failure latch, coordinator loss, or no eligible work. The
-launching coordinator must zero `statement_timeout` in its launching session
-(workers inherit it); `lock_timeout` remains inherited.
+launching coordinator must zero `statement_timeout` in its launching session (workers inherit it); `lock_timeout`
+remains inherited.
 
 ### `dml_utils_lib.coordinate_migration_chunks(...)`
 

@@ -755,8 +755,8 @@ run. Uses `migration_chunk_render_inputs` for the shared value derivation and
 returns all NULLs when nothing is claimable (done, all remaining pending rows are
 locked by other workers, or the only pending rows are waiting out a retry
 backoff). A boundary with `retry_after` in the future is skipped; when a new
-`i_attempt_started_at` first claims a boundary, its persisted retry state
-(`retry_count`, `retry_attempt_started_at`, `retry_after`) is lazily reset. A
+`i_attempt_started_at` first claims a boundary, its persisted retry state (`retry_count`, `retry_attempt_started_at`,
+`retry_after`) is lazily reset. A
 missing manifest leaf or terminal snapshot raises `55000`.
 
 ### `dml_utils_lib.complete_migration_boundary(i_run_id, i_boundary_no, i_started_at, i_rows_affected)`

@@ -535,7 +535,7 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 claimed.getOClaimedAt(), 0L);
 
         assertEquals(0, Routines.recordMigrationBoundaryRetry(
-                dsl.configuration(), runId, 0L, ATTEMPT_STARTED_AT, 0),
+                        dsl.configuration(), runId, 0L, ATTEMPT_STARTED_AT, 0),
                 "a terminal boundary is not retried and returns 0");
         MigrationBoundaryRecord completed = boundaryOf(dsl, runId, 0L);
         assertNotNull(completed.getCompletedAt());

@@ -27,7 +27,7 @@ BEGIN
       AND boundary.boundary_no = i_boundary_no
       AND boundary.completed_at IS NULL
       AND boundary.cancelled_at IS NULL
-    FOR NO KEY UPDATE;
+        FOR NO KEY UPDATE;
 
     IF NOT FOUND THEN
         RETURN 0;
@@ -48,9 +48,9 @@ BEGIN
                                        WHEN i_retry_backoff_ms = 0 THEN NULL
                                        ELSE pg_catalog.clock_timestamp()
                                            + pg_catalog.make_interval(
-                                                   secs => i_retry_backoff_ms::double precision
-                                                       / 1000.0)
-                                   END
+                                                    secs => i_retry_backoff_ms::double precision
+                                                        / 1000.0)
+            END
     WHERE run_id = i_run_id
       AND boundary_no = i_boundary_no;
 

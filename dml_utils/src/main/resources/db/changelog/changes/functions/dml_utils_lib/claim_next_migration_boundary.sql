@@ -48,8 +48,8 @@ BEGIN
       AND b.completed_at IS NULL
       AND b.cancelled_at IS NULL
       AND (b.retry_attempt_started_at IS DISTINCT FROM i_attempt_started_at
-          OR b.retry_after IS NULL
-          OR b.retry_after <= pg_catalog.clock_timestamp())
+        OR b.retry_after IS NULL
+        OR b.retry_after <= pg_catalog.clock_timestamp())
     ORDER BY b.boundary_no
     LIMIT 1 FOR NO KEY UPDATE OF b SKIP LOCKED;
 

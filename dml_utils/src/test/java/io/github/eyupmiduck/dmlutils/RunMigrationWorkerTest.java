@@ -6,11 +6,8 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.Migratio
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunLeafRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
-import org.jooq.DSLContext;
-import org.jooq.Field;
+import org.jooq.*;
 import org.jooq.Record;
-import org.jooq.SQLDialect;
-import org.jooq.Table;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,11 +58,68 @@ class RunMigrationWorkerTest extends PartitionTestBase {
     private static final Pattern VACUUM_TUPLES = Pattern.compile(
             "tuples: (\\d+) removed, (\\d+) remain, (\\d+) are dead but not yet removable");
 
-    private record WorkerResult(boolean completed, boolean hasError, String sqlstate,
-                                String errorMessage, long elapsedMs) {
+    /**
+     * Builds a chunk template calling one of the retry probe functions.
+     *
+     * @param functionName the probe function
+     * @param code         the SQLSTATE to raise
+     * @return the template
+     */
+    private static String retryTemplate(String functionName, String code) {
+        return "SELECT public." + functionName + "('" + code + "')"
+                + " FROM <driving_table> WHERE <chunking_clause>";
     }
 
-    private record VacuumReading(long removed, long notYetRemovable) {
+    /**
+     * Builds the slow chunk template that takes an advisory transaction lock
+     * before sleeping, so a test can prove a chunk is in flight.
+     *
+     * @param lockKey the advisory lock key
+     * @return the template
+     */
+    private static String slowTemplate(int lockKey) {
+        return "SELECT pg_advisory_xact_lock(" + lockKey + ", 4242), pg_sleep(0.5)"
+                + " FROM <driving_table> WHERE <chunking_clause>";
+    }
+
+    /**
+     * Picks a random positive advisory lock class id for a test.
+     *
+     * @return the key
+     */
+    private static int randomLockKey() {
+        return ThreadLocalRandom.current().nextInt(1, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Builds the worker CALL SQL with quoted literal arguments.
+     *
+     * @param runId          the run id
+     * @param coordinatorPid the coordinator backend pid
+     * @param attempt        the attempt start timestamp
+     * @param workerNo       the worker number
+     * @return the CALL statement
+     */
+    private static String workerCall(long runId, int coordinatorPid, OffsetDateTime attempt,
+                                     int workerNo) {
+        return "CALL dml_utils_lib.run_migration_worker("
+                + "i_run_id => " + runId
+                + ", i_coordinator_pid => " + coordinatorPid
+                + ", i_attempt_started_at => '"
+                + attempt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+                + "'::timestamptz"
+                + ", i_worker_no => " + workerNo + ")";
+    }
+
+    /**
+     * Asserts a worker finished normally without an error.
+     *
+     * @param result the worker outcome
+     */
+    private static void assertWorkerSucceeded(WorkerResult result) {
+        assertTrue(result.completed(), "the worker completed normally: " + result);
+        assertFalse(result.hasError(), "the worker must not report an error: " + result);
+        assertNull(result.sqlstate(), "a successful worker has no SQLSTATE");
     }
 
     /**
@@ -254,10 +308,10 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         assertEquals(20L, run.getTotalRowsAffected());
         assertEquals(20, completedBoundaries(runId));
         assertEquals(20L, dsl.fetchOne("SELECT sum(rows_affected)"
-                + " FROM dml_utils_data.migration_boundary WHERE run_id = ?", runId)
+                        + " FROM dml_utils_data.migration_boundary WHERE run_id = ?", runId)
                 .get(0, Long.class));
         assertEquals(20L, dsl.fetchOne("SELECT count(*) FROM dml_utils_data.migration_boundary"
-                + " WHERE run_id = ? AND rows_affected = 1", runId).get(0, Long.class),
+                        + " WHERE run_id = ? AND rows_affected = 1", runId).get(0, Long.class),
                 "every claimed boundary completed exactly once with one row");
     }
 
@@ -415,7 +469,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                         launcher.setAutoCommit(true);
                         DSLContext launcherContext = DSL.using(launcher, SQLDialect.POSTGRES);
                         assertEquals("1s", launcherContext.fetchOne("SHOW transaction_timeout")
-                                .get(0, String.class),
+                                        .get(0, String.class),
                                 "the fresh launcher inherits the 1s transaction_timeout");
                         Record handle = launcherContext.fetchOne(
                                 "SELECT (h).pid AS pid, (h).cookie AS cookie"
@@ -514,7 +568,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
     void workerInheritsDatabaseStatementTimeoutAtLaunch() throws Exception {
         String database = currentDatabase();
         String quotedDatabase = dsl.fetchOne(
-                "SELECT pg_catalog.format('%I', pg_catalog.current_database())")
+                        "SELECT pg_catalog.format('%I', pg_catalog.current_database())")
                 .get(0, String.class);
         try (Connection admin = openAdminConnection(database);
              Statement statement = admin.createStatement()) {
@@ -895,7 +949,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         seed.run();
         long runId = partitionWise
                 ? createPartitionRun(PARTITIONED_RANGE, UPDATE_TEMPLATE, strategy, chunkSize,
-                        index, 0, 3, 0)
+                index, 0, 3, 0)
                 : createRun(table, UPDATE_TEMPLATE, chunkSize, strategy, index, 0, 3, 0);
         WorkerResult result = runWorkerOnce(runId, dbNow());
         assertWorkerSucceeded(result);
@@ -981,39 +1035,6 @@ class RunMigrationWorkerTest extends PartitionTestBase {
     }
 
     /**
-     * Builds a chunk template calling one of the retry probe functions.
-     *
-     * @param functionName the probe function
-     * @param code         the SQLSTATE to raise
-     * @return the template
-     */
-    private static String retryTemplate(String functionName, String code) {
-        return "SELECT public." + functionName + "('" + code + "')"
-                + " FROM <driving_table> WHERE <chunking_clause>";
-    }
-
-    /**
-     * Builds the slow chunk template that takes an advisory transaction lock
-     * before sleeping, so a test can prove a chunk is in flight.
-     *
-     * @param lockKey the advisory lock key
-     * @return the template
-     */
-    private static String slowTemplate(int lockKey) {
-        return "SELECT pg_advisory_xact_lock(" + lockKey + ", 4242), pg_sleep(0.5)"
-                + " FROM <driving_table> WHERE <chunking_clause>";
-    }
-
-    /**
-     * Picks a random positive advisory lock class id for a test.
-     *
-     * @return the key
-     */
-    private static int randomLockKey() {
-        return ThreadLocalRandom.current().nextInt(1, Integer.MAX_VALUE);
-    }
-
-    /**
      * Returns the database clock timestamp, used as the attempt start.
      *
      * @return the timestamp
@@ -1049,26 +1070,6 @@ class RunMigrationWorkerTest extends PartitionTestBase {
     private void releaseProcessingLock(Connection coordinator, long runId) throws SQLException {
         Routines.releaseMigrationRunProcessingLock(
                 DSL.using(coordinator, SQLDialect.POSTGRES).configuration(), runId);
-    }
-
-    /**
-     * Builds the worker CALL SQL with quoted literal arguments.
-     *
-     * @param runId          the run id
-     * @param coordinatorPid the coordinator backend pid
-     * @param attempt        the attempt start timestamp
-     * @param workerNo       the worker number
-     * @return the CALL statement
-     */
-    private static String workerCall(long runId, int coordinatorPid, OffsetDateTime attempt,
-                                     int workerNo) {
-        return "CALL dml_utils_lib.run_migration_worker("
-                + "i_run_id => " + runId
-                + ", i_coordinator_pid => " + coordinatorPid
-                + ", i_attempt_started_at => '"
-                + attempt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-                + "'::timestamptz"
-                + ", i_worker_no => " + workerNo + ")";
     }
 
     /**
@@ -1133,8 +1134,8 @@ class RunMigrationWorkerTest extends PartitionTestBase {
      * @return a future with the worker outcome
      */
     private CompletableFuture<WorkerResult> launchWorkerAsync(long runId, int coordinatorPid,
-                                                               OffsetDateTime attempt,
-                                                               int workerNo) {
+                                                              OffsetDateTime attempt,
+                                                              int workerNo) {
         return CompletableFuture.supplyAsync(() -> {
             try {
                 return runWorkerViaLauncher(runId, coordinatorPid, attempt, workerNo);
@@ -1142,17 +1143,6 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                 throw new CompletionException(error);
             }
         });
-    }
-
-    /**
-     * Asserts a worker finished normally without an error.
-     *
-     * @param result the worker outcome
-     */
-    private static void assertWorkerSucceeded(WorkerResult result) {
-        assertTrue(result.completed(), "the worker completed normally: " + result);
-        assertFalse(result.hasError(), "the worker must not report an error: " + result);
-        assertNull(result.sqlstate(), "a successful worker has no SQLSTATE");
     }
 
     /**
@@ -1176,7 +1166,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                     launcher.setAutoCommit(true);
                     DSLContext context = DSL.using(launcher, SQLDialect.POSTGRES);
                     assertEquals("1s", context.fetchOne("SHOW statement_timeout")
-                            .get(0, String.class),
+                                    .get(0, String.class),
                             "the fresh launcher inherits the 1s role/database timeout");
                     Record handle = context.fetchOne(
                             "SELECT (h).pid AS pid, (h).cookie AS cookie"
@@ -1298,5 +1288,12 @@ class RunMigrationWorkerTest extends PartitionTestBase {
      */
     private long lastProbeValue() {
         return dsl.fetchOne("SELECT last_value FROM " + PROBE_SEQUENCE).get(0, Long.class);
+    }
+
+    private record WorkerResult(boolean completed, boolean hasError, String sqlstate,
+                                String errorMessage, long elapsedMs) {
+    }
+
+    private record VacuumReading(long removed, long notYetRemovable) {
     }
 }

@@ -6,10 +6,10 @@
 -- state when its first claim locks the boundary); retry_after holds the earliest
 -- time another worker may claim the boundary after a retryable failure.
 SELECT ddl_utils.add_columns(
-        i_schema_name => 'dml_utils_data',
-        i_table_name => 'migration_boundary',
-        i_column_names => ARRAY['retry_count', 'retry_attempt_started_at', 'retry_after']::text[],
-        i_column_types => ARRAY['dml_utils_data.non_negative_integer', 'timestamptz', 'timestamptz']::text[],
-        i_default_values => ARRAY['0'::text, NULL::text, NULL::text]::text[],
-        i_nullable => ARRAY[FALSE, TRUE, TRUE]::boolean[]
-     );
+               i_schema_name => 'dml_utils_data',
+               i_table_name => 'migration_boundary',
+               i_column_names => ARRAY ['retry_count', 'retry_attempt_started_at', 'retry_after']::text[],
+               i_column_types => ARRAY ['dml_utils_data.non_negative_integer', 'timestamptz', 'timestamptz']::text[],
+               i_default_values => ARRAY ['0'::text, NULL::text, NULL::text]::text[],
+               i_nullable => ARRAY [FALSE, TRUE, TRUE]::boolean[]
+       );
