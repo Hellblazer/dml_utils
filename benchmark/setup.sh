@@ -10,7 +10,9 @@
 # the bigint-keyed source supports partition-wise primary_key/blocks, and a
 # hash-partitioned copy of the UUIDv4 source supports partition-wise ordered_key.
 # The default workload (an INSERT into the target) leaves the source read-only,
-# which blocks requires.
+# which blocks requires. The benchmark server also preloads pg_stat_statements
+# with planning tracked, and creates the extension in the benchmark database, so
+# run.sh can optionally collect planning/WAL/horizon statistics.
 # Safe to re-run; pass --refresh to drop the container and its data volume first
 # (required after changing the server settings or the image).
 #
@@ -106,7 +108,10 @@ if ! docker inspect "$BENCH_CONTAINER" >/dev/null 2>&1; then
         "$BENCH_IMAGE" \
         postgres -c max_worker_processes="$BENCH_MAX_WORKER_PROCESSES" \
         -c shared_buffers="$BENCH_SHARED_BUFFERS" \
-        -c max_connections="$BENCH_MAX_CONNECTIONS" >/dev/null
+        -c max_connections="$BENCH_MAX_CONNECTIONS" \
+        -c shared_preload_libraries=pg_stat_statements \
+        -c pg_stat_statements.track=all \
+        -c pg_stat_statements.track_planning=on >/dev/null
 else
     # The container is reused only when it matches the effective config. Image,
     # server settings, volume, network and published port are applied only in the
@@ -121,7 +126,7 @@ else
     container_image_id="$(docker inspect -f '{{.Image}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
     [ "$container_image_id" = "$image_id" ] \
         || config_mismatch="${config_mismatch:+$config_mismatch, }image was rebuilt"
-    expected_cmd="postgres -c max_worker_processes=$BENCH_MAX_WORKER_PROCESSES -c shared_buffers=$BENCH_SHARED_BUFFERS -c max_connections=$BENCH_MAX_CONNECTIONS"
+    expected_cmd="postgres -c max_worker_processes=$BENCH_MAX_WORKER_PROCESSES -c shared_buffers=$BENCH_SHARED_BUFFERS -c max_connections=$BENCH_MAX_CONNECTIONS -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c pg_stat_statements.track_planning=on"
     actual_cmd="$(docker inspect -f '{{join .Config.Cmd " "}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
     [ "$actual_cmd" = "$expected_cmd" ] \
         || config_mismatch="${config_mismatch:+$config_mismatch, }server settings"
@@ -191,6 +196,11 @@ for _ in $(seq 1 90); do
     sleep 1
 done
 [ "$ready" = 1 ] || { echo "postgres did not become ready" >&2; exit 1; }
+
+# The benchmark container preloads pg_stat_statements; create the extension so
+# run.sh can collect planning/call statistics when BENCH_COLLECT_STATS=1. It is
+# idempotent, so re-running setup.sh refreshes the extension as well.
+psql_run -q -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"
 
 # Install ddl_utils first: dml_utils assumes it is present in the same database,
 # and dml_utils_data migrations call its DDL helpers. The versioned ddl_utils
