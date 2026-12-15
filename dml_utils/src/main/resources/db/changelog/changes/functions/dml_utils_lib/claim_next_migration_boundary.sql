@@ -43,8 +43,8 @@ BEGIN
     SELECT b.boundary_no,
            b.retry_attempt_started_at IS DISTINCT FROM i_attempt_started_at
                AND (b.retry_attempt_started_at IS NOT NULL
-                   OR b.retry_count::integer <> 0
-                   OR b.retry_after IS NOT NULL)
+               OR b.retry_count::integer <> 0
+               OR b.retry_after IS NOT NULL)
     INTO o_boundary_no, l_new_attempt
     FROM dml_utils_data.migration_boundary AS b
              JOIN dml_utils_data.migration_boundary AS next

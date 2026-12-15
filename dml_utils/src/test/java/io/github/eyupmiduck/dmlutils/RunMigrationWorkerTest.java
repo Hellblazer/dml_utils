@@ -123,6 +123,17 @@ class RunMigrationWorkerTest extends PartitionTestBase {
     }
 
     /**
+     * Asserts a worker finished normally without an error.
+     *
+     * @param result the worker outcome
+     */
+    private static void assertWorkerSucceeded(WorkerResult result) {
+        assertTrue(result.completed(), "the worker completed normally: " + result);
+        assertFalse(result.hasError(), "the worker must not report an error: " + result);
+        assertNull(result.sqlstate(), "a successful worker has no SQLSTATE");
+    }
+
+    /**
      * Launches a worker through the given launcher session and returns its
      * pg_background handle without waiting.
      *
@@ -167,17 +178,6 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                 outcome.get("sqlstate", String.class),
                 outcome.get("error_message", String.class),
                 0L);
-    }
-
-    /**
-     * Asserts a worker finished normally without an error.
-     *
-     * @param result the worker outcome
-     */
-    private static void assertWorkerSucceeded(WorkerResult result) {
-        assertTrue(result.completed(), "the worker completed normally: " + result);
-        assertFalse(result.hasError(), "the worker must not report an error: " + result);
-        assertNull(result.sqlstate(), "a successful worker has no SQLSTATE");
     }
 
     /**
