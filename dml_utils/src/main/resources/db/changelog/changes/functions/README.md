@@ -38,8 +38,9 @@ the helpers. Treat raw templates as trusted, or add a parser/template allowlist.
 
 One exception: `dml_utils_lib.migration_key_is_canonical` is loaded earlier, by
 `changes/sql_changes/006-create-migration-key-check.sql`, because the
-`migration_boundary_key_check` constraint is created with its table and calls it.
-Its drop lives in `changes/rollback/`.
+`migration_boundary_key_check` and
+`migration_run_leaf_terminal_canonical_check` constraints are created with their
+tables and call it. Its drop lives in `changes/rollback/`.
 
 Each routine file ends with a `COMMENT ON FUNCTION` (or `COMMENT ON PROCEDURE`)
 for the routine it creates, using the short form (`schema.name`, no argument
