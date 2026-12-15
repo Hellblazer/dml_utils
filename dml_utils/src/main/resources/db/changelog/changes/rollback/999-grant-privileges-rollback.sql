@@ -526,6 +526,22 @@ GRANT EXECUTE ON FUNCTION dml_utils_lib.record_migration_error(
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text
     ) TO public;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.migration_run_attempt_failed(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_null_timestamptz
+    ) FROM dml_utils_caller;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.migration_run_attempt_failed(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_null_timestamptz
+    ) TO public;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.first_migration_attempt_error(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_null_timestamptz
+    ) FROM dml_utils_caller;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.first_migration_attempt_error(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_null_timestamptz
+    ) TO public;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.build_boundary_population_sql(
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text,
