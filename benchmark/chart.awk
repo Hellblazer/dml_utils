@@ -19,15 +19,15 @@ BEGIN {
 
 NR == 1 { next }   # header
 
-strategy != "" && $1 != strategy { next }
-chunk_size != "" && $3 != chunk_size { next }
-pk_columns != "" && $10 != pk_columns { next }
-row_pw = ($11 == "yes") ? "yes" : "no"
-row_pw != partition_wise { next }
-row_workload = ($12 == "" ? "insert" : $12)
-row_workload != workload { next }
-
 {
+    if (strategy != "" && $1 != strategy) next
+    if (chunk_size != "" && $3 != chunk_size) next
+    if (pk_columns != "" && $10 != pk_columns) next
+    row_pw = ($11 == "yes") ? "yes" : "no"
+    if (row_pw != partition_wise) next
+    row_workload = ($12 == "" ? "insert" : $12)
+    if (row_workload != workload) next
+
     t = $4 + 0
     n[t]++
     s[t] += $9 + 0

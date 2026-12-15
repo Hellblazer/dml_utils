@@ -155,6 +155,15 @@ mkdir -p "$report_dir"
 } > "$report_dir/combined.csv"
 BENCH_RESULTS_DIR="$BENCH_RESULTS_DIR/smoke-report" BENCH_CSV=combined.csv \
     "$here/report.sh" >/dev/null
+# Every generated chart must actually be an SVG document (the awk filter must
+# not leak CSV rows before the SVG element).
+svg_count=0
+for svg in "$report_dir"/report-*.svg; do
+    [ -f "$svg" ] || continue
+    svg_count=$((svg_count + 1))
+    head -n 1 "$svg" | grep -q '^<svg xmlns="http://www.w3.org/2000/svg"'
+done
+[ "$svg_count" -gt 0 ]
 # A non-partitioned group must exist (the first loop pins
 # BENCH_PARTITION_WISE=0), and the partition-wise groups must stay separate.
 grep -q '^### strategy `primary_key`, key k1+k2+k3+k4, chunk_size 500 rows$' \
