@@ -244,6 +244,34 @@
         </rollback>
     </changeSet>
 
+    <!-- Persisted attempt-scoped retry state for the worker loop. It runs
+         before the routines include because claim_next_migration_boundary and
+         run_migration_worker reference these columns: a failure here (for
+         example a lock timeout in ddl_utils.add_columns) must leave no new
+         routines installed against a table without them. Added through
+         ddl_utils.add_columns so the ALTER TABLE uses the table's lock-aware
+         settings (AGENTS.md: no raw ALTER TABLE on dml_utils_data). -->
+    <changeSet id="017-add-boundary-retry-columns" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/017-add-boundary-retry-columns.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/017-add-boundary-retry-columns-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <!-- Documents the retry-state columns 017 added. -->
+    <changeSet id="018-comment-boundary-retry-columns" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/018-comment-boundary-retry-columns.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/018-comment-boundary-retry-columns-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <!-- Stored routines: one changeset each, one file per routine. They run
          after the tables so routines may reference them. -->
     <include file="functions.xml" relativeToChangelogFile="true"/>
@@ -371,30 +399,6 @@
                  relativeToChangelogFile="true"/>
         <rollback>
             <sqlFile path="rollback/016-comment-migration-error-run-created-index-rollback.sql"
-                     relativeToChangelogFile="true"/>
-        </rollback>
-    </changeSet>
-
-    <!-- Persisted attempt-scoped retry state for the worker loop. Added through
-         ddl_utils.add_columns so the ALTER TABLE uses the table's lock-aware
-         settings (AGENTS.md: no raw ALTER TABLE on dml_utils_data). -->
-    <changeSet id="017-add-boundary-retry-columns" author="lee.horner"
-               dbms="postgresql">
-        <sqlFile path="sql_changes/017-add-boundary-retry-columns.sql"
-                 relativeToChangelogFile="true"/>
-        <rollback>
-            <sqlFile path="rollback/017-add-boundary-retry-columns-rollback.sql"
-                     relativeToChangelogFile="true"/>
-        </rollback>
-    </changeSet>
-
-    <!-- Documents the retry-state columns 017 added. -->
-    <changeSet id="018-comment-boundary-retry-columns" author="lee.horner"
-               dbms="postgresql">
-        <sqlFile path="sql_changes/018-comment-boundary-retry-columns.sql"
-                 relativeToChangelogFile="true"/>
-        <rollback>
-            <sqlFile path="rollback/018-comment-boundary-retry-columns-rollback.sql"
                      relativeToChangelogFile="true"/>
         </rollback>
     </changeSet>

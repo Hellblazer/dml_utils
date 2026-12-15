@@ -568,6 +568,64 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
     }
 
     /**
+     * Claiming a fresh boundary that has never failed retryably leaves its retry
+     * state NULL/0/NULL unchanged, so the normal success path avoids an extra
+     * reset update.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void freshClaimLeavesRetryStateUntouched() throws Exception {
+        seedBigint(1);
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
+        MigrationRunRecord run = migrationRun(runId);
+        String[] keyKinds = keyKinds(runId);
+
+        ClaimNextMigrationBoundary claimed = claimNext(dsl, run, keyKinds);
+        assertEquals(0L, claimed.getOBoundaryNo());
+        MigrationBoundaryRecord boundary = boundaryOf(dsl, runId, 0L);
+        assertEquals(0, boundary.getRetryCount());
+        assertNull(boundary.getRetryAttemptStartedAt(),
+                "a fresh boundary is not stamped with the attempt timestamp until it retries");
+        assertNull(boundary.getRetryAfter());
+    }
+
+    /**
+     * Recording a retryable failure for a boundary currently claimed by another
+     * worker skips the locked row with SKIP LOCKED and returns 0 immediately, so
+     * an inherited lock_timeout cannot abort the failure handler.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void recordRetrySkipsALockedBoundaryWithoutWaiting() throws Exception {
+        seedBigint(1);
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
+        MigrationRunRecord run = migrationRun(runId);
+        String[] keyKinds = keyKinds(runId);
+
+        try (Connection holder = openTestConnection();
+             Connection recorder = openTestConnection()) {
+            holder.setAutoCommit(false);
+            DSLContext holderTx = DSL.using(holder, SQLDialect.POSTGRES);
+            ClaimNextMigrationBoundary claimed = claimNext(holderTx, run, keyKinds);
+            assertEquals(0L, claimed.getOBoundaryNo(),
+                    "the holder transaction locks the boundary row");
+
+            recorder.setAutoCommit(true);
+            DSLContext recorderDsl = DSL.using(recorder, SQLDialect.POSTGRES);
+            recorderDsl.execute("SET lock_timeout = '100ms'");
+            assertEquals(0, Routines.recordMigrationBoundaryRetry(
+                            recorderDsl.configuration(), runId, 0L,
+                            ATTEMPT_STARTED_AT, 1000),
+                    "SKIP LOCKED treats the in-progress claim like a non-pending boundary");
+            holder.rollback();
+            assertEquals(0, boundaryOf(dsl, runId, 0L).getRetryCount(),
+                    "the skipped retry did not modify the boundary");
+        }
+    }
+
+    /**
      * A NULL key-kinds array reaches the shared value derivation and is rejected
      * there with 22023 (the non-null-element domain permits a NULL array value).
      */

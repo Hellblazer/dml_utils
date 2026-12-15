@@ -112,6 +112,64 @@ class RunMigrationWorkerTest extends PartitionTestBase {
     }
 
     /**
+     * Builds the application name the worker sets for its pg_background session.
+     *
+     * @param runId    the run id
+     * @param workerNo the worker number
+     * @return the application name
+     */
+    private static String workerApplicationName(long runId, int workerNo) {
+        return "dml_utils run " + runId + " worker " + workerNo;
+    }
+
+    /**
+     * Launches a worker through the given launcher session and returns its
+     * pg_background handle without waiting.
+     *
+     * @param launcherContext the launcher session
+     * @param runId           the run id
+     * @param coordinatorPid  the coordinator backend pid
+     * @param attempt         the attempt start timestamp
+     * @param workerNo        the worker number
+     * @return the background worker handle
+     */
+    private WorkerHandle launchWorkerHandle(DSLContext launcherContext, long runId,
+                                            int coordinatorPid, OffsetDateTime attempt,
+                                            int workerNo) {
+        Record handle = launcherContext.fetchOne(
+                "SELECT (h).pid AS pid, (h).cookie AS cookie"
+                        + " FROM public.pg_background_launch(?::text) AS h",
+                workerCall(runId, coordinatorPid, attempt, workerNo));
+        return new WorkerHandle(handle.get("pid", Integer.class),
+                handle.get("cookie", Long.class));
+    }
+
+    /**
+     * Waits for a launched worker and reads its outcome, then detaches the
+     * handle.
+     *
+     * @param launcherContext the launcher session that owns the handle
+     * @param handle          the background worker handle
+     * @return the worker outcome
+     */
+    private WorkerResult awaitWorkerHandle(DSLContext launcherContext, WorkerHandle handle) {
+        launcherContext.execute("SELECT public.pg_background_wait(?::int4, ?::int8)",
+                handle.pid(), handle.cookie());
+        Record outcome = launcherContext.fetchOne(
+                "SELECT completed, has_error, sqlstate, error_message"
+                        + " FROM public.pg_background_outcome(?::int4, ?::int8)",
+                handle.pid(), handle.cookie());
+        launcherContext.execute("SELECT public.pg_background_detach(?::int4, ?::int8)",
+                handle.pid(), handle.cookie());
+        return new WorkerResult(
+                Boolean.TRUE.equals(outcome.get("completed", Boolean.class)),
+                Boolean.TRUE.equals(outcome.get("has_error", Boolean.class)),
+                outcome.get("sqlstate", String.class),
+                outcome.get("error_message", String.class),
+                0L);
+    }
+
+    /**
      * Asserts a worker finished normally without an error.
      *
      * @param result the worker outcome
@@ -334,8 +392,8 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         String maxSpanXmin = null;
         long maxSpanNanos = 0;
         VacuumReading vacuum = null;
-        long chunksBefore = 0;
         long chunksAfter = 0;
+        long oldestSnapshotChunks = 0;
         try {
             long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                     schema(TEST_BIGINT), name(TEST_BIGINT), uniqueLabel("worker-horizon"),
@@ -349,22 +407,21 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                     launcher.setAutoCommit(true);
                     DSLContext launcherContext = DSL.using(launcher, SQLDialect.POSTGRES);
                     launcherContext.execute("SET statement_timeout = '0'");
-                    Record handle = launcherContext.fetchOne(
-                            "SELECT (h).pid AS pid, (h).cookie AS cookie"
-                                    + " FROM public.pg_background_launch(?::text) AS h",
-                            workerCall(runId, coordinatorPid, attempt, 1));
-                    int workerPid = handle.get("pid", Integer.class);
-                    long cookie = handle.get("cookie", Long.class);
+                    WorkerHandle handle = launchWorkerHandle(launcherContext, runId,
+                            coordinatorPid, attempt, 1);
+                    int workerPid = handle.pid();
                     boolean vacuumed = false;
                     boolean appeared = false;
                     boolean finished = false;
                     long currentStart = 0;
+                    long completedWhenXminStarted = 0;
                     String currentXmin = null;
                     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
                     while (!finished) {
                         if (System.nanoTime() > deadline) {
                             fail("the worker did not finish within 30s");
                         }
+                        long completed = completedChunks(runId);
                         Record sample = dsl.fetchOne(
                                 "SELECT backend_xmin::text AS xmin"
                                         + " FROM pg_catalog.pg_stat_activity WHERE pid = ?",
@@ -383,6 +440,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                                 if (!xmin.equals(currentXmin)) {
                                     currentXmin = xmin;
                                     currentStart = now;
+                                    completedWhenXminStarted = completed;
                                 }
                                 long span = now - currentStart;
                                 if (span > maxSpanNanos) {
@@ -394,30 +452,16 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                                 currentStart = 0;
                             }
                         }
-                        long completed = completedChunks(runId);
                         if (!vacuumed && completed >= 3) {
                             vacuumed = true;
-                            chunksBefore = completed;
+                            oldestSnapshotChunks = currentXmin == null
+                                    ? completed : completedWhenXminStarted;
                             vacuum = vacuum();
                             chunksAfter = completedChunks(runId);
                         }
                         Thread.sleep(50);
                     }
-                    launcherContext.execute("SELECT public.pg_background_wait(?::int4, ?::int8)",
-                            workerPid, cookie);
-                    Record outcome = launcherContext.fetchOne(
-                            "SELECT completed, has_error, sqlstate, error_message"
-                                    + " FROM public.pg_background_outcome(?::int4, ?::int8)",
-                            workerPid, cookie);
-                    launcherContext.execute(
-                            "SELECT public.pg_background_detach(?::int4, ?::int8)",
-                            workerPid, cookie);
-                    assertWorkerSucceeded(new WorkerResult(
-                            Boolean.TRUE.equals(outcome.get("completed", Boolean.class)),
-                            Boolean.TRUE.equals(outcome.get("has_error", Boolean.class)),
-                            outcome.get("sqlstate", String.class),
-                            outcome.get("error_message", String.class),
-                            0L));
+                    assertWorkerSucceeded(awaitWorkerHandle(launcherContext, handle));
                 } finally {
                     releaseProcessingLock(coordinator, runId);
                 }
@@ -429,9 +473,11 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                     "one snapshot horizon must not span the run (xmin " + maxSpanXmin
                             + " held " + TimeUnit.NANOSECONDS.toMillis(maxSpanNanos) + " ms)");
             assertTrue(vacuum.removed() > 0, "VACUUM reclaims committed earlier chunks: " + vacuum);
-            assertTrue(vacuum.notYetRemovable()
-                            <= (chunksAfter - chunksBefore + 2) * chunkSize,
-                    "only current chunks may still be pinned by a live snapshot: " + vacuum);
+            long pinnedWindowChunks = Math.max(1L, chunksAfter - oldestSnapshotChunks + 1);
+            assertTrue(vacuum.notYetRemovable() <= pinnedWindowChunks * chunkSize,
+                    "only chunks committed since the oldest sampled snapshot may remain pinned: "
+                            + vacuum + " (snapshot started at completed=" + oldestSnapshotChunks
+                            + ", chunksAfter=" + chunksAfter + ")");
             MigrationRunRecord run = migrationRun(runId);
             assertEquals(20L, run.getTotalChunksCompleted());
             assertEquals(rows, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("done")));
@@ -471,29 +517,10 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                         assertEquals("1s", launcherContext.fetchOne("SHOW transaction_timeout")
                                         .get(0, String.class),
                                 "the fresh launcher inherits the 1s transaction_timeout");
-                        Record handle = launcherContext.fetchOne(
-                                "SELECT (h).pid AS pid, (h).cookie AS cookie"
-                                        + " FROM public.pg_background_launch(?::text) AS h",
-                                workerCall(runId, coordinatorPid, attempt, 1));
-                        int workerPid = handle.get("pid", Integer.class);
-                        long cookie = handle.get("cookie", Long.class);
+                        WorkerHandle handle = launchWorkerHandle(launcherContext, runId,
+                                coordinatorPid, attempt, 1);
                         launcherContext.execute("SET transaction_timeout = '0'");
-                        launcherContext.execute(
-                                "SELECT public.pg_background_wait(?::int4, ?::int8)",
-                                workerPid, cookie);
-                        Record outcome = launcherContext.fetchOne(
-                                "SELECT completed, has_error, sqlstate, error_message"
-                                        + " FROM public.pg_background_outcome(?::int4, ?::int8)",
-                                workerPid, cookie);
-                        launcherContext.execute(
-                                "SELECT public.pg_background_detach(?::int4, ?::int8)",
-                                workerPid, cookie);
-                        assertWorkerSucceeded(new WorkerResult(
-                                Boolean.TRUE.equals(outcome.get("completed", Boolean.class)),
-                                Boolean.TRUE.equals(outcome.get("has_error", Boolean.class)),
-                                outcome.get("sqlstate", String.class),
-                                outcome.get("error_message", String.class),
-                                0L));
+                        assertWorkerSucceeded(awaitWorkerHandle(launcherContext, handle));
                     } finally {
                         releaseProcessingLock(coordinator, runId);
                     }
@@ -641,7 +668,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
             try {
                 CompletableFuture<WorkerResult> future =
                         launchWorkerAsync(runId, pid, attempt, 1);
-                awaitChunkInFlight(runId, lockKey);
+                awaitChunkInFlight(runId, lockKey, 1);
                 assertEquals(runId,
                         io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines
                                 .pauseMigrationRun(dsl.configuration(), label));
@@ -677,7 +704,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
             try {
                 CompletableFuture<WorkerResult> future =
                         launchWorkerAsync(runId, pid, attempt, 1);
-                awaitChunkInFlight(runId, lockKey);
+                awaitChunkInFlight(runId, lockKey, 1);
                 assertEquals(runId,
                         io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines
                                 .cancelMigrationRun(dsl.configuration(), label));
@@ -715,7 +742,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
             try {
                 CompletableFuture<WorkerResult> future =
                         launchWorkerAsync(runId, pid, attempt, 1);
-                awaitChunkInFlight(runId, lockKey);
+                awaitChunkInFlight(runId, lockKey, 1);
                 Routines.recordMigrationError(dsl.configuration(), runId, 0L,
                         "55000", "latched failure");
                 assertWorkerSucceeded(future.get(30, TimeUnit.SECONDS));
@@ -748,7 +775,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
             int pid = acquireProcessingLock(coordinator, runId);
             CompletableFuture<WorkerResult> future =
                     launchWorkerAsync(runId, pid, attempt, 1);
-            awaitChunkInFlight(runId, lockKey);
+            awaitChunkInFlight(runId, lockKey, 1);
             releaseProcessingLock(coordinator, runId);
             assertWorkerSucceeded(future.get(30, TimeUnit.SECONDS));
         }
@@ -888,6 +915,100 @@ class RunMigrationWorkerTest extends PartitionTestBase {
     }
 
     /**
+     * A partition-wise blocks worker re-verifies the leaf on every chunk:
+     * detaching the current leaf between two chunks of that leaf makes the next
+     * chunk raise 55000 instead of completing against the detached table.
+     *
+     * @throws Exception if the worker, DDL or connection fails
+     */
+    @Test
+    void partitionWiseBlocksReverifiesLeafOnEveryChunk() throws Exception {
+        dsl.execute("INSERT INTO " + schema(TEST_PARTITIONED_RANGE) + "."
+                + name(TEST_PARTITIONED_RANGE)
+                + " (id, payload) SELECT g, repeat('x', 900)"
+                + " FROM generate_series(0, 99) AS g");
+        String blockTemplate = "SELECT 1 FROM <driving_table> WHERE <chunking_clause>";
+        long runId = createPartitionRun(PARTITIONED_RANGE, blockTemplate,
+                ChunkingStrategy.blocks, 1, null, 1000, 0, 0);
+        assertTrue(migrationRun(runId).getTotalChunks() > 1,
+                "the low leaf needs multiple block chunks");
+        OffsetDateTime attempt = dbNow();
+        boolean detached = false;
+        try (Connection coordinator = openTestConnection()) {
+            int pid = acquireProcessingLock(coordinator, runId);
+            try {
+                CompletableFuture<WorkerResult> future =
+                        launchWorkerAsync(runId, pid, attempt, 1);
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+                while (completedChunks(runId) < 1) {
+                    if (System.nanoTime() > deadline) {
+                        fail("the worker did not complete its first block chunk");
+                    }
+                    Thread.sleep(10);
+                }
+                executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "."
+                        + PARTITIONED_RANGE + " DETACH PARTITION " + PARTITION_SCHEMA
+                        + ".test_partitioned_range_low");
+                detached = true;
+                WorkerResult result = future.get(30, TimeUnit.SECONDS);
+                assertTrue(result.hasError(),
+                        "the next chunk in the detached leaf must fail closed");
+                assertEquals("55000", result.sqlstate());
+            } finally {
+                if (detached) {
+                    executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "."
+                            + PARTITIONED_RANGE + " ATTACH PARTITION " + PARTITION_SCHEMA
+                            + ".test_partitioned_range_low FOR VALUES FROM (0) TO (100)");
+                }
+                releaseProcessingLock(coordinator, runId);
+            }
+        }
+        assertEquals(1, completedBoundaries(runId),
+                "the first chunk commits before the leaf changes; the next fails");
+        MigrationErrorRecord error = dsl.fetchOne(MIGRATION_ERROR,
+                MIGRATION_ERROR.RUN_ID.eq(runId));
+        assertNotNull(error, "the leaf-change failure is recorded");
+        assertEquals("55000", error.getSqlstate());
+        assertEquals(1L, error.getBoundaryNo().longValue());
+    }
+
+    /**
+     * A failure from pg_background_report_progress (for example
+     * insufficient_privilege after EXECUTE is revoked) is best-effort and must
+     * not turn into a chunk migration_error or prevent the chunk from running.
+     *
+     * @throws Exception if the worker, privileges or connection fails
+     */
+    @Test
+    void progressReportingFailureDoesNotFailChunk() throws Exception {
+        String currentDatabase = currentDatabase();
+        try (Connection admin = openAdminConnection(currentDatabase);
+             Statement statement = admin.createStatement()) {
+            statement.execute("REVOKE EXECUTE ON FUNCTION"
+                    + " public.pg_background_report_progress(integer, text)"
+                    + " FROM pgbackground_role");
+            try {
+                assertFalse(Boolean.TRUE.equals(dsl.fetchOne(
+                                "SELECT pg_catalog.has_function_privilege(current_user,"
+                                        + " 'public.pg_background_report_progress(integer, text)',"
+                                        + " 'EXECUTE')").get(0, Boolean.class)),
+                        "the worker role must be denied the progress helper");
+                seedBigint(1);
+                long runId = createRun(TEST_BIGINT, UPDATE_TEMPLATE, 1,
+                        ChunkingStrategy.primary_key, null, 0, 0, 0);
+                WorkerResult result = runWorkerOnce(runId, dbNow());
+                assertWorkerSucceeded(result);
+                assertEquals(1, completedBoundaries(runId));
+                assertEquals(1, payloadCount(TEST_BIGINT, "done"));
+            } finally {
+                statement.execute("GRANT EXECUTE ON FUNCTION"
+                        + " public.pg_background_report_progress(integer, text)"
+                        + " TO pgbackground_role");
+            }
+        }
+    }
+
+    /**
      * With sleep_ms = 200 over five chunks, the four inter-chunk throttles are
      * visible in the boundary completion timestamps (at least 800 ms apart).
      *
@@ -948,7 +1069,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         dsl.truncate(table).execute();
         seed.run();
         long runId = partitionWise
-                ? createPartitionRun(PARTITIONED_RANGE, UPDATE_TEMPLATE, strategy, chunkSize,
+                ? createPartitionRun(name(table), UPDATE_TEMPLATE, strategy, chunkSize,
                 index, 0, 3, 0)
                 : createRun(table, UPDATE_TEMPLATE, chunkSize, strategy, index, 0, 3, 0);
         WorkerResult result = runWorkerOnce(runId, dbNow());
@@ -1168,25 +1289,14 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                     assertEquals("1s", context.fetchOne("SHOW statement_timeout")
                                     .get(0, String.class),
                             "the fresh launcher inherits the 1s role/database timeout");
-                    Record handle = context.fetchOne(
-                            "SELECT (h).pid AS pid, (h).cookie AS cookie"
-                                    + " FROM public.pg_background_launch(?::text) AS h",
-                            workerCall(runId, coordinatorPid, attempt, 1));
-                    int workerPid = handle.get("pid", Integer.class);
-                    long cookie = handle.get("cookie", Long.class);
+                    WorkerHandle handle = launchWorkerHandle(context, runId,
+                            coordinatorPid, attempt, 1);
                     context.execute("SET statement_timeout = '0'");
-                    context.execute("SELECT public.pg_background_wait(?::int4, ?::int8)",
-                            workerPid, cookie);
-                    Record outcome = context.fetchOne(
-                            "SELECT completed, has_error, sqlstate, error_message"
-                                    + " FROM public.pg_background_outcome(?::int4, ?::int8)",
-                            workerPid, cookie);
-                    context.execute("SELECT public.pg_background_detach(?::int4, ?::int8)",
-                            workerPid, cookie);
-                    assertTrue(Boolean.TRUE.equals(outcome.get("has_error", Boolean.class)),
+                    WorkerResult result = awaitWorkerHandle(context, handle);
+                    assertTrue(result.hasError(),
                             "the inherited statement_timeout must kill the worker CALL: "
-                                    + outcome);
-                    assertEquals("57014", outcome.get("sqlstate", String.class),
+                                    + result);
+                    assertEquals("57014", result.sqlstate(),
                             "the worker CALL is cancelled by its inherited timeout");
                 }
             } finally {
@@ -1202,12 +1312,14 @@ class RunMigrationWorkerTest extends PartitionTestBase {
      * lock, proving the first chunk is in flight, and checks its application
      * name was set.
      *
-     * @param runId   the run id
-     * @param lockKey the advisory lock class id
+     * @param runId    the run id
+     * @param lockKey  the advisory lock class id
+     * @param workerNo the worker number
      * @throws InterruptedException if the wait is interrupted
      */
-    private void awaitChunkInFlight(long runId, int lockKey) throws InterruptedException {
-        String applicationName = "dml_utils run " + runId + " worker 1";
+    private void awaitChunkInFlight(long runId, int lockKey, int workerNo)
+            throws InterruptedException {
+        String applicationName = workerApplicationName(runId, workerNo);
         for (int attempt = 0; attempt < 400; attempt++) {
             Boolean present = dsl.fetchOne(
                     "SELECT EXISTS (SELECT 1"
@@ -1292,6 +1404,9 @@ class RunMigrationWorkerTest extends PartitionTestBase {
 
     private record WorkerResult(boolean completed, boolean hasError, String sqlstate,
                                 String errorMessage, long elapsedMs) {
+    }
+
+    private record WorkerHandle(int pid, long cookie) {
     }
 
     private record VacuumReading(long removed, long notYetRemovable) {

@@ -187,9 +187,14 @@ BEGIN
                 -- Re-verify the live leaf when this worker moves to a leaf it has
                 -- not processed in this call (dml-aw7.29). The manifest is
                 -- immutable; assert_live_leaf_matches_manifest takes ACCESS SHARE
-                -- on the leaf for this transaction, protecting the chunk.
+                -- on the leaf for this transaction, protecting the chunk. The
+                -- transaction-scoped lock ends at COMMIT, so a partition-wise
+                -- blocks worker also re-verifies every chunk of the same leaf: a
+                -- heap rewrite or detach between two block chunks would otherwise
+                -- leave the remaining ctid boundaries pointing at the wrong heap.
                 IF l_partition_wise
-                    AND (l_previous_leaf_ordinal IS NULL
+                    AND (l_chunk_by = 'blocks'
+                        OR l_previous_leaf_ordinal IS NULL
                         OR l_previous_leaf_ordinal IS DISTINCT FROM l_leaf_ordinal)
                 THEN
                     SELECT leaf.leaf_schema_name::text,
@@ -253,7 +258,11 @@ BEGIN
                             l_progress_pct,
                             pg_catalog.format('boundary %s', l_boundary_no));
                 EXCEPTION
-                    WHEN undefined_function THEN
+                    -- Best-effort observability: a missing or failing progress
+                    -- helper must never fail the chunk. QUERY_CANCELED is not
+                    -- caught by OTHERS, so a coordinator/statement cancel still
+                    -- propagates as a run-control signal.
+                    WHEN OTHERS THEN
                         NULL;
                 END;
 
@@ -415,5 +424,6 @@ COMMENT ON PROCEDURE dml_utils_lib.run_migration_worker IS
         'processing lock is gone, or no eligible boundary remains. Requires READ '
         'COMMITTED; relies on the launching session setting statement_timeout=0 '
         '(ADR 0007); lock_timeout remains inherited. A partition-wise worker '
-        're-verifies the live leaf when it moves to a new leaf. SECURITY INVOKER '
-        'so the chunk SQL runs with the caller''s privileges.';
+        're-verifies the live leaf when it moves to a new leaf and on every '
+        'partition-wise blocks chunk. SECURITY INVOKER so the chunk SQL runs with '
+        'the caller''s privileges.';

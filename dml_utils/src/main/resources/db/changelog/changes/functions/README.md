@@ -755,9 +755,11 @@ run. Uses `migration_chunk_render_inputs` for the shared value derivation and
 returns all NULLs when nothing is claimable (done, all remaining pending rows are
 locked by other workers, or the only pending rows are waiting out a retry
 backoff). A boundary with `retry_after` in the future is skipped; when a new
-`i_attempt_started_at` first claims a boundary, its persisted retry state (`retry_count`, `retry_attempt_started_at`,
-`retry_after`) is lazily reset. A
-missing manifest leaf or terminal snapshot raises `55000`.
+`i_attempt_started_at` first claims a boundary that still carries retry state,
+its persisted retry state (`retry_count`, `retry_attempt_started_at`,
+`retry_after`) is lazily reset. A fresh boundary already has NULL/0/NULL retry
+state, so claiming it does not perform an extra reset update. A missing manifest
+leaf or terminal snapshot raises `55000`.
 
 ### `dml_utils_lib.complete_migration_boundary(i_run_id, i_boundary_no, i_started_at, i_rows_affected)`
 
@@ -2029,15 +2031,15 @@ RETURNS integer
 
 `VOLATILE`, `SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`. Atomically
 records one retryable failure for a pending boundary: locks it
-`FOR NO KEY UPDATE`, resets the retry state when the stored attempt timestamp
-differs from `i_attempt_started_at`, increments `retry_count`, sets
+`FOR NO KEY UPDATE SKIP LOCKED`, resets the retry state when the stored attempt
+timestamp differs from `i_attempt_started_at`, increments `retry_count`, sets
 `retry_after = clock_timestamp() + i_retry_backoff_ms` (NULL for zero backoff),
 and returns the new per-boundary retry attempt count. That count is global across
 workers and honours `retry_after` in the claim query, so a second worker cannot
 reset the budget or claim mid-backoff. Returns `0` when the boundary is missing,
-completed or cancelled (for example another worker completed it after this
-worker's claim rolled back), so the caller can skip the retry without overwriting
-terminal state.
+completed, cancelled, or locked by another worker's claim (for example another
+worker took it after this worker's claim rolled back), without blocking behind
+that worker; the caller can skip the retry without overwriting terminal state.
 
 ### `dml_utils_lib.migration_run_attempt_failed(i_run_id, i_attempt_started_at)`
 

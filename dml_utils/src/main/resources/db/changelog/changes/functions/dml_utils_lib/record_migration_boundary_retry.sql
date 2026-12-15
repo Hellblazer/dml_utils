@@ -17,8 +17,11 @@ DECLARE
 BEGIN
     -- Lock the pending boundary and read its current retry state. A boundary
     -- completed or cancelled by another worker while this worker was failing
-    -- cannot be retried; returning 0 lets the caller skip the retry instead of
-    -- failing the run over an already-resolved boundary.
+    -- cannot be retried; nor can one currently locked by another worker's claim.
+    -- SKIP LOCKED makes that case non-blocking (so an inherited lock_timeout
+    -- cannot abort the failure handler), and returning 0 lets the caller skip
+    -- the retry instead of failing the run over a boundary another worker now
+    -- owns.
     SELECT boundary.retry_count::integer,
            boundary.retry_attempt_started_at
     INTO l_retry_count, l_previous_attempt
@@ -27,7 +30,7 @@ BEGIN
       AND boundary.boundary_no = i_boundary_no
       AND boundary.completed_at IS NULL
       AND boundary.cancelled_at IS NULL
-        FOR NO KEY UPDATE;
+        FOR NO KEY UPDATE SKIP LOCKED;
 
     IF NOT FOUND THEN
         RETURN 0;
@@ -60,14 +63,14 @@ $$;
 
 COMMENT ON FUNCTION dml_utils_lib.record_migration_boundary_retry IS
     'Atomically records one retryable failure for a pending boundary in the '
-        'current attempt: locks the pending row FOR NO KEY UPDATE, resets the '
+        'current attempt: locks the pending row FOR NO KEY UPDATE SKIP LOCKED, resets the '
         'count when the stored attempt timestamp differs from '
         'i_attempt_started_at, increments retry_count, and sets retry_after to '
         'clock_timestamp() + i_retry_backoff_ms (NULL when the backoff is 0 so '
         'the boundary is immediately claimable). Returns the new retry count; the '
-        'worker compares it with max_retries. Returns 0 when the boundary is '
-        'missing, completed or cancelled (for example another worker completed it '
-        'after this worker''s claim rolled back), so the caller can skip the retry '
-        'without overwriting terminal state. SECURITY DEFINER with pinned '
-        'search_path so the invoker-owned worker can update metadata without '
-        'write grants.';
+        'worker compares it with max_retries. Locks with SKIP LOCKED: returns 0 '
+        'when the boundary is missing, completed, cancelled, or locked by another '
+        'worker''s claim (for example another worker took it after this worker''s '
+        'claim rolled back), so the caller can skip the retry without blocking or '
+        'overwriting terminal state. SECURITY DEFINER with pinned search_path so '
+        'the invoker-owned worker can update metadata without write grants.';

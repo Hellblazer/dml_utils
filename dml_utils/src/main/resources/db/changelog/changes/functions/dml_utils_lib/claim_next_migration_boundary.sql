@@ -35,10 +35,16 @@ BEGIN
     -- immediately instead of waiting for this claim.
     --
     -- A boundary whose retry_after is in the future is skipped by workers during
-    -- the global backoff; a boundary last touched by a different processing
-    -- attempt is immediately eligible and its stale retry state is reset below.
+    -- the global backoff; a boundary carrying retry state from a different
+    -- processing attempt is immediately eligible and its stale retry state is
+    -- reset below. A fresh boundary (NULL attempt timestamp, zero count, NULL
+    -- retry_after) needs no reset or stamp, avoiding a per-chunk UPDATE on the
+    -- normal success path.
     SELECT b.boundary_no,
            b.retry_attempt_started_at IS DISTINCT FROM i_attempt_started_at
+               AND (b.retry_attempt_started_at IS NOT NULL
+                   OR b.retry_count::integer <> 0
+                   OR b.retry_after IS NOT NULL)
     INTO o_boundary_no, l_new_attempt
     FROM dml_utils_data.migration_boundary AS b
              JOIN dml_utils_data.migration_boundary AS next
@@ -60,8 +66,9 @@ BEGIN
         RETURN;
     END IF;
 
-    -- Lazily reset the persisted retry budget when a new processing attempt
-    -- first claims a boundary. The row lock just acquired covers the update.
+    -- Lazily reset the persisted retry budget only when a new processing attempt
+    -- claims a boundary that still carries stale retry state. The row lock just
+    -- acquired covers the update.
     IF l_new_attempt THEN
         UPDATE dml_utils_data.migration_boundary
         SET retry_attempt_started_at = i_attempt_started_at,
@@ -114,10 +121,11 @@ COMMENT ON FUNCTION dml_utils_lib.claim_next_migration_boundary IS
         'whether another pending chunk-start boundary remains (o_has_more, for '
         'worker throttling). A boundary with retry_after in the future is skipped '
         'during the global backoff; a new i_attempt_started_at lazily resets the '
-        'persisted retry_count/retry_attempt_started_at/retry_after state when it '
-        'is claimed. The row lock is held until the caller''s transaction ends, so '
-        'the claim, chunk SQL and completion commit atomically and a failed chunk '
-        'leaves the boundary pending. Returns all NULLs when nothing is claimable. '
-        'SECURITY DEFINER with search_path = pg_catalog, pg_temp so the '
-        'invoker-owned worker can lock the metadata row without write grants; '
+        'persisted retry_count/retry_attempt_started_at/retry_after state only when '
+        'the claimed boundary still carries retry state (a fresh boundary needs no '
+        'reset update). The row lock is held until the caller''s transaction ends, '
+        'so the claim, chunk SQL and completion commit atomically and a failed '
+        'chunk leaves the boundary pending. Returns all NULLs when nothing is '
+        'claimable. SECURITY DEFINER with search_path = pg_catalog, pg_temp so '
+        'the invoker-owned worker can lock the metadata row without write grants; '
         'returns 55000 for a missing manifest leaf or terminal snapshot.';

@@ -229,10 +229,11 @@ columns/kinds, `sleep_ms`, `max_retries`, `retry_backoff_ms`), requires
 `READ COMMITTED`, prepares key render context once (or validates a blocks
 template once), and sets `application_name = 'dml_utils run <id> worker <n>'`.
 Each loop iteration checks cancel/pause/attempt-failed/coordinator-alive in one
-query, claims one boundary with `claim_next_migration_boundary`, verifies a new
-partition-wise leaf through `assert_live_leaf_matches_manifest`, renders and
-executes the chunk with `ROW_COUNT`, reports progress through
-`pg_background_report_progress`, and completes the boundary in the same
+query, claims one boundary with `claim_next_migration_boundary`, re-verifies a
+partition-wise leaf through `assert_live_leaf_matches_manifest` when moving to a
+new leaf and on every partition-wise blocks chunk (a heap rewrite invalidates
+ctid boundaries), renders and executes the chunk with `ROW_COUNT`, reports
+progress through `pg_background_report_progress`, and completes the boundary in the same
 transaction before `COMMIT`. It owns transient retries (`40001`, `40P01`,
 `55P03`): the persisted attempt-scoped per-boundary retry counter/backoff is
 updated by `record_migration_boundary_retry`, retries are globally eligible
