@@ -171,11 +171,38 @@ Each run calls `run_migration_chunks` once and reads the run's timestamps back:
 | `total_seconds`   | `completed_at - started_at`                                                        |
 | `pk_columns`      | the key columns, joined by `+` (`k1+k2`, or `created_at+id` for `ordered_key`)     |
 | `partition_wise`  | `yes` for a run inside the partitioned fixture, `no` otherwise                     |
+| `workload`        | the workload name (`insert` by default, `noop` for the near-free template)          |
 
 Warm-up runs are not recorded. `report.sh` groups the rows by `(strategy,
-chunk_size, pk_columns, partition_wise)` and averages the timing columns per
-group and thread value, so runs with different chunk sizes, key shapes or
-partition-wise flags are never combined.
+chunk_size, pk_columns, partition_wise, workload)` and averages the timing
+columns per group and thread value, so runs with different chunk sizes, key
+shapes, partition-wise flags or workloads are never combined. Older CSVs
+without a `workload` column are reported as `insert`.
+
+### Collected statistics (`BENCH_COLLECT_STATS=1`)
+
+With `BENCH_COLLECT_STATS=1`, `run.sh` appends one row per measured run to
+`results/<BENCH_STATS_CSV>` (default `benchmark-stats.csv`) in addition to the
+timing CSV:
+
+- before each measured run it calls `pg_stat_statements_reset()` and
+  `pg_stat_reset_shared('wal')`;
+- after each run it records totals from `pg_stat_statements` across all
+  statements (`total_plans`, `total_plan_time` in ms, `total_calls`) and for
+  statements matching the chunk template (`chunk_plans`, `chunk_plan_time` in
+  ms, `chunk_calls`; the default INSERT templates match the run's target table,
+  and the noop template matches SELECTs against the driving source table);
+- it records `wal_records`, `wal_bytes` and `wal_sync` from `pg_stat_wal`;
+- while the run is active, a side `psql` loop samples every 200 ms the maximum
+  `age(backend_xmin)` over `pg_background` workers in `pg_stat_activity` and
+  records the maximum as `max_xmin_age`.
+
+The identifying columns are `strategy`, `chunk_unit`, `chunk_size`, `threads`,
+`run`, `workload`, `partition_wise` and `pk_columns`, matching the timing CSV.
+`setup.sh` preloads `pg_stat_statements` with `pg_stat_statements.track = all`
+and `pg_stat_statements.track_planning = on`, and creates the extension in the
+benchmark database. Only the benchmark container is configured this way; the
+test image and `scripts/postgres` are unchanged.
 
 ## Partition-wise runs
 
@@ -248,6 +275,10 @@ personal overrides in a gitignored `config.local.env` (copy
 | `BENCH_RUNS`                              | `10`                                          | measured runs per thread value (the mean is over these)                                    |
 | `BENCH_WARMUP_RUNS`                       | `1`                                           | unrecorded warm-up runs per thread value                                                   |
 | `BENCH_SQL`                               | INSERT into the target                        | the workload run once per chunk                                                            |
+| `BENCH_SQL_TEMPLATE`                      | empty                                         | optional template override applied to every strategy instead of the default INSERT         |
+| `BENCH_WORKLOAD`                          | `insert`                                      | workload name recorded in the CSV/report; `noop` selects the near-free preset             |
+| `BENCH_COLLECT_STATS`                     | `0`                                           | `1` collects planning, WAL and horizon statistics into `BENCH_STATS_CSV`                  |
+| `BENCH_STATS_CSV`                         | `benchmark-stats.csv`                         | filename of the optional statistics CSV                                                    |
 | `BENCH_ORDERED_SQL`                       | INSERT into the ordered target                | the ordered-key workload                                                                   |
 | `BENCH_MAX_WORKER_PROCESSES`              | `30`                                          | must cover `BENCH_THREADS_TO`                                                              |
 | `BENCH_SHARED_BUFFERS`                    | `512MB`                                       | server setting for the run                                                                 |
@@ -263,6 +294,18 @@ payload into `bench_partitioned_target` for a partition-wise
 `primary_key`/`blocks` run; and to `BENCH_PARTITIONED_ORDERED_SQL`, which copies
 the UUID key, `created_at` and payload into `bench_partitioned_ordered_target` for
 a partition-wise `ordered_key` run.
+
+`BENCH_SQL_TEMPLATE` is a strategy-independent override: when set, `run.sh`
+passes it to `run_migration_chunks` instead of the default INSERT (and instead
+of the ordered or partition-wise INSERT templates). It must contain
+`<driving_table>` and `<chunking_clause>` exactly once. `BENCH_WORKLOAD=noop`
+is a named preset that sets `BENCH_SQL_TEMPLATE` to
+`SELECT 1 FROM <driving_table> WHERE <chunking_clause> AND false`, so the chunk
+does no row work and its time is almost all fixed per-chunk overhead. Set
+`BENCH_WORKLOAD` to a name when using a custom `BENCH_SQL_TEMPLATE`, so the CSV
+and report label it; the default workload name is `insert`. `BENCH_COLLECT_STATS`
+is optional and requires a container created (or refreshed) by the current
+`setup.sh`, which preloads `pg_stat_statements`.
 
 The derived values (`BENCH_PK_COLS_CSV`, `BENCH_PK_SELECT` and the default
 workload SQL) are built *after* `config.local.env` is sourced, so overriding
@@ -281,9 +324,9 @@ a variable number of rows. `primary_key` and `ordered_key` both chunk fixed rows
 so compare those two by `rows/chunk`; each uses its own source/target shape.
 `BENCH_PARTITION_WISE=1` applies the configured strategy inside each leaf of its
 partitioned fixture; see [Partition-wise runs](#partition-wise-runs).
-`run.sh` records the strategy, chunk unit and partition-wise flag in each CSV
-row, and `report.sh` reports them separately (one table and chart per strategy,
-key, chunk size and flag).
+`run.sh` records the strategy, chunk unit, partition-wise flag and workload in
+each CSV row, and `report.sh` reports them separately (one table and chart per
+strategy, key, chunk size, flag and workload).
 
 ## The benchmark database
 
@@ -308,6 +351,11 @@ database:
   workers per session (default 16). `run.sh` raises it to the run's thread count
   in the session that calls `run_migration_chunks`, so a sweep past 16 threads
   needs no server change.
+- **`pg_stat_statements`**: the benchmark container preloads it with
+  `shared_preload_libraries=pg_stat_statements`, `pg_stat_statements.track = all`
+  and `pg_stat_statements.track_planning = on`, and `setup.sh` creates the
+  extension in the benchmark database. This is benchmark-container-only and
+  supports `BENCH_COLLECT_STATS=1`.
 - **Schema**: the changelog is applied to the container's `dml_utils` database by
   the Liquibase image, so the routines under test are exactly the repository's.
 - **Data**: `sql/create-source.sql` creates `benchmark.bench_source` with
@@ -340,11 +388,12 @@ results are kept; recreate with `benchmark/setup.sh`).
 configured benchmark database. It creates an isolated container, volume and
 network, loads 2,000 rows, runs one measured run per chunking strategy (`primary_key`, `blocks` and `ordered_key`) with
 two threads, then one
-partition-wise run for each strategy over its three-leaf partitioned fixture, and
-tears everything down again. It also runs `report.sh` over a mixed
-partitioned/non-partitioned CSV, checks that both groups and every thread value
-appear in the page, and fails if the partition-wise `ordered_key` group is
-missing.
+partition-wise run for each strategy over its three-leaf partitioned fixture, then one
+`BENCH_WORKLOAD=noop` sweep with `BENCH_COLLECT_STATS=1`, and tears everything
+down again. It also checks the workload column and the statistics CSV, runs
+`report.sh` over a mixed partitioned/non-partitioned/noop CSV, checks that every
+group and thread value appears in the page (including a noop section), and fails
+if the partition-wise `ordered_key` group is missing.
 Pass `--keep` to leave the isolated database running (published on port 55434)
 for inspection.
 
@@ -373,8 +422,9 @@ benchmark/
   sql/create-ordered-target.sql  throwaway ordered-key destination
   sql/create-partitioned-source.sql  range-partitioned source for partition-wise runs
   sql/create-partitioned-ordered-source.sql  hash-partitioned ordered source
-  results/                generated: benchmark.csv, report.md,
-                          report-<strategy>[-partitioned]-<chunk_size>-<pk_columns>.svg,
+  results/                generated: benchmark.csv, benchmark-stats.csv (when
+                          stats are collected), report.md,
+                          report-<strategy>[-partitioned]-<chunk_size>-<pk_columns>[-workload-<name>].svg,
                           dataset.txt, ...
 ```
 
@@ -384,8 +434,9 @@ benchmark/
   compare thread values on the same machine and dataset.
 - The default workload is an `INSERT ... SELECT` from the source into a
   throwaway target, so the source is read-only and each run starts clean. Point
-  `BENCH_SQL` at a different statement to benchmark something else, and note that
-  `run_migration_chunks` assumes idempotent chunk SQL when resuming.
+  `BENCH_SQL` or `BENCH_SQL_TEMPLATE` at a different statement to benchmark
+  something else, or use `BENCH_WORKLOAD=noop` to measure fixed per-chunk
+  overhead. `run_migration_chunks` assumes idempotent chunk SQL when resuming.
 - The `blocks` strategy requires a quiescent, read-only, plain-heap source (see
   the block-chunking limitations in the routines README), or plain-heap leaves
   in a partition-wise run. The default INSERT-into-target workload satisfies

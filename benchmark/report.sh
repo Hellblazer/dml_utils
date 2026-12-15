@@ -3,9 +3,11 @@
 #
 # Reads results/<BENCH_CSV> (written by run.sh), captures the hardware and the
 # PostgreSQL settings used, and writes results/<BENCH_REPORT>. The results are
-# grouped by the chunking strategy, key, chunk size and partition-wise flag
-# recorded in each row, with one table and one SVG chart per group. Re-runnable:
-# it only reads the CSV, so the report can be regenerated at any time.
+# grouped by the chunking strategy, key, chunk size, partition-wise flag and
+# workload recorded in each row, with one table and one SVG chart per group.
+# Older CSVs without the workload column are treated as workload=insert.
+# Re-runnable: it only reads the CSV, so the report can be regenerated at any
+# time.
 #
 # Usage: benchmark/report.sh
 
@@ -35,12 +37,13 @@ if [ ! -f "$csv" ]; then
 fi
 
 # The report reads the CSV positionally, so a header that is not the shape this
-# version writes would silently shift every field. Accept the current 11-column
-# header and the older 10-column one (no partition_wise), and reject anything
-# else instead of producing a plausible-looking wrong report.
+# version writes would silently shift every field. Accept the current 12-column
+# header (with workload), the 11-column one without workload, and the older
+# 10-column one (no partition_wise); a missing workload is treated as insert.
+# Reject anything else instead of producing a plausible-looking wrong report.
 csv_header="$(head -n 1 "$csv")"
 case ",$csv_header," in
-    ,strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise,|,strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,) ;;
+    ,strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise,workload,|,strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise,|,strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,) ;;
     *)
         echo "unexpected CSV header in $csv; regenerate it with benchmark/run.sh --reset" >&2
         exit 2
@@ -154,17 +157,18 @@ partitioned_blocks="$(awk -F'|' '{ gsub(/ /, "", $1); if ($1 == "partitioned_blo
     "$dataset_file" 2>/dev/null || true)"
 
 # --- Per-strategy charts ----------------------------------------------------
-# One group per (strategy, chunk size, key columns, partition-wise). Older CSVs
-# have no partition_wise column, so an absent value counts as "no".
+# One group per (strategy, chunk size, key columns, partition-wise, workload).
+# Older CSVs have no partition_wise or workload column, so an absent
+# partition_wise counts as "no" and an absent workload as "insert".
 # Tab-separated, so a field cannot be split or glob-expanded. The CSV is an
 # input file that can be edited or come from an older version, so validate the
 # extracted fields before they become a filename.
-groups="$(awk -F, 'NR > 1 && $1 != "" { pw = ($11 == "yes") ? "yes" : "no"; print $1 "\t" $3 "\t" $10 "\t" pw }' "$csv" | sort -u)"
-printf '%s\n' "$groups" | while IFS="$(printf '\t')" read -r s cs pk pw; do
-    [ -n "$s" ] && [ -n "$cs" ] && [ -n "$pk" ] && [ -n "$pw" ] || continue
-    case "$s$cs$pk$pw" in
+groups="$(awk -F, 'NR > 1 && $1 != "" { pw = ($11 == "yes") ? "yes" : "no"; w = ($12 == "" ? "insert" : $12); print $1 "\t" $3 "\t" $10 "\t" pw "\t" w }' "$csv" | sort -u)"
+printf '%s\n' "$groups" | while IFS="$(printf '\t')" read -r s cs pk pw w; do
+    [ -n "$s" ] && [ -n "$cs" ] && [ -n "$pk" ] && [ -n "$pw" ] && [ -n "$w" ] || continue
+    case "$s$cs$pk$pw$w" in
         *[!A-Za-z0-9_+-]*)
-            echo "skipping malformed result group: $s/$cs/$pk/$pw" >&2
+            echo "skipping malformed result group: $s/$cs/$pk/$pw/$w" >&2
             continue
             ;;
     esac
@@ -172,8 +176,12 @@ printf '%s\n' "$groups" | while IFS="$(printf '\t')" read -r s cs pk pw; do
     if [ "$pw" = yes ]; then
         suffix="-partitioned"
     fi
-    awk -v strategy="$s" -v chunk_size="$cs" -v pk_columns="$pk" -v partition_wise="$pw" \
-        -f "$here/chart.awk" "$csv" > "$results_dir/report-${s}${suffix}-${cs}-${pk}.svg"
+    workload_suffix=""
+    if [ "$w" != insert ]; then
+        workload_suffix="-workload-${w}"
+    fi
+    awk -v strategy="$s" -v chunk_size="$cs" -v pk_columns="$pk" -v partition_wise="$pw" -v workload="$w" \
+        -f "$here/chart.awk" "$csv" > "$results_dir/report-${s}${suffix}-${cs}-${pk}${workload_suffix}.svg"
 done
 
 # --- Report -----------------------------------------------------------------
@@ -260,30 +268,43 @@ trap 'rm -f "$report_tmp"' EXIT
     if [ -z "$groups" ]; then
         echo "_no results yet_"
     fi
-    while IFS="$(printf '\t')" read -r s cs pk pw; do
-        [ -n "$s" ] && [ -n "$cs" ] && [ -n "$pk" ] && [ -n "$pw" ] || continue
-        case "$s$cs$pk$pw" in
+    while IFS="$(printf '\t')" read -r s cs pk pw w; do
+        [ -n "$s" ] && [ -n "$cs" ] && [ -n "$pk" ] && [ -n "$pw" ] && [ -n "$w" ] || continue
+        case "$s$cs$pk$pw$w" in
             *[!A-Za-z0-9_+-]*)
-                echo "skipping malformed result group: $s/$cs/$pk/$pw" >&2
+                echo "skipping malformed result group: $s/$cs/$pk/$pw/$w" >&2
                 continue
                 ;;
         esac
-        unit="$(awk -F, -v s="$s" -v c="$cs" -v key="$pk" -v pw="$pw" '
+        unit="$(awk -F, -v s="$s" -v c="$cs" -v key="$pk" -v pw="$pw" -v w="$w" '
             NR > 1 && $1 == s && $3 == c && $10 == key {
                 row_pw = ($11 == "yes") ? "yes" : "no"
-                if (row_pw == pw) { print $2; exit }
+                row_w = ($12 == "" ? "insert" : $12)
+                if (row_pw == pw && row_w == w) { print $2; exit }
             }' "$csv")"
         suffix=""
-        pw_label=""
+        workload_suffix=""
+        label_suffix=""
         if [ "$pw" = yes ]; then
             suffix="-partitioned"
-            pw_label=" (partition-wise)"
+            label_suffix="partition-wise"
         fi
-        echo "### strategy \`$s\`, key $pk, chunk_size $cs $unit$pw_label"
+        if [ "$w" != insert ]; then
+            workload_suffix="-workload-${w}"
+            if [ -n "$label_suffix" ]; then
+                label_suffix="$label_suffix, workload \`$w\`"
+            else
+                label_suffix="workload \`$w\`"
+            fi
+        fi
+        if [ -n "$label_suffix" ]; then
+            label_suffix=" ($label_suffix)"
+        fi
+        echo "### strategy \`$s\`, key $pk, chunk_size $cs $unit$label_suffix"
         echo
         echo "| threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |"
         echo "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"
-        awk -F, -v s="$s" -v c="$cs" -v key="$pk" -v pw="$pw" \
+        awk -F, -v s="$s" -v c="$cs" -v key="$pk" -v pw="$pw" -v w="$w" \
             -v src_rows="$src_rows" -v src_blocks="$src_blocks" -v ordered_rows="$ordered_rows" \
             -v partitioned_rows="$partitioned_rows" -v partitioned_blocks="$partitioned_blocks" \
             -v partitioned_ordered_rows="$partitioned_ordered_rows" '
@@ -291,7 +312,8 @@ trap 'rm -f "$report_tmp"' EXIT
             $1 != s || $3 != c || $10 != key { next }
             {
                 row_pw = ($11 == "yes") ? "yes" : "no"
-                if (row_pw != pw) { next }
+                row_w = ($12 == "" ? "insert" : $12)
+                if (row_pw != pw || row_w != w) { next }
                 t = $4
                 n[t]++
                 ch[t] += $6
@@ -324,7 +346,14 @@ trap 'rm -f "$report_tmp"' EXIT
                 }
             }' "$csv"
         echo
-        echo "![run_migration_chunks ($s$pw_label, key $pk, chunk_size $cs): mean total time vs threads](report-${s}${suffix}-${cs}-${pk}.svg)"
+        chart_label="$s"
+        if [ "$pw" = yes ]; then
+            chart_label="$chart_label, partition-wise"
+        fi
+        if [ "$w" != insert ]; then
+            chart_label="$chart_label, workload $w"
+        fi
+        echo "![run_migration_chunks ($chart_label, key $pk, chunk_size $cs): mean total time vs threads](report-${s}${suffix}-${cs}-${pk}${workload_suffix}.svg)"
         echo
     done <<EOF
 $groups

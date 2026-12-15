@@ -7,10 +7,15 @@
 # results/<BENCH_CSV>. BENCH_CHUNK_BY selects the strategy; set
 # BENCH_PARTITION_WISE=1 to run it inside the matching partitioned fixture
 # instead (the range-partitioned bigint copy for primary_key/blocks, the
-# hash-partitioned UUID copy for ordered_key). Results accumulate across
-# invocations; pass --reset to start a fresh CSV. The CSV is not locked, so one
-# sweep per CSV at a time (give concurrent runs their own BENCH_RESULTS_DIR, as
-# smoke.sh does). Format it with report.sh.
+# hash-partitioned UUID copy for ordered_key). BENCH_SQL_TEMPLATE overrides the
+# workload SQL for every strategy, and BENCH_WORKLOAD=noop selects the built-in
+# near-free template; the workload name is recorded in the CSV. With
+# BENCH_COLLECT_STATS=1 each measured run also appends planning, WAL and
+# horizon statistics to results/<BENCH_STATS_CSV> (a second CSV). Results
+# accumulate across invocations; pass --reset to start fresh CSVs. The CSVs are
+# not locked, so run one sweep per results file at a time (give concurrent runs
+# their own BENCH_RESULTS_DIR, as smoke.sh does). Format the timing CSV with
+# report.sh.
 #
 # Usage: benchmark/run.sh [--reset]
 
@@ -139,6 +144,24 @@ if [ "$partition_wise" = 1 ]; then
     esac
 fi
 
+# A generic template override wins over the strategy-specific default INSERT
+# templates (including the ordered and partition-wise ones).
+if [ -n "$BENCH_SQL_TEMPLATE" ]; then
+    run_sql="$BENCH_SQL_TEMPLATE"
+fi
+
+# Pattern used to select the chunk statements from pg_stat_statements. The
+# default INSERT templates name the throwaway target table; the noop template
+# has no target and is a SELECT against the driving source table (pg_stat_
+# statements normalizes its literal `false` to a parameter, so match the SELECT
+# and source table instead). The noop pattern also excludes the boundary
+# population INSERT whose query text embeds the source SQL.
+if [ "$BENCH_WORKLOAD" = "noop" ]; then
+    chunk_query_pattern="SELECT %${run_table}%"
+else
+    chunk_query_pattern="%${run_target}%"
+fi
+
 # The key column names, joined by '+' so a report group key has no spaces.
 if [ "$BENCH_CHUNK_BY" = ordered_key ]; then
     pk_columns_csv="created_at+id"
@@ -184,9 +207,17 @@ fi
 
 results_dir="$here/$BENCH_RESULTS_DIR"
 csv="$results_dir/$BENCH_CSV"
+stats_csv="$results_dir/$BENCH_STATS_CSV"
 mkdir -p "$results_dir"
 if [ "$reset" = 1 ] || [ ! -s "$csv" ]; then
-    printf 'strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise\n' > "$csv"
+    printf 'strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise,workload\n' > "$csv"
+fi
+if [ "$BENCH_COLLECT_STATS" = 1 ]; then
+    if [ "$reset" = 1 ] || [ ! -s "$stats_csv" ]; then
+        printf 'strategy,chunk_unit,chunk_size,threads,run,workload,partition_wise,pk_columns,total_plans,total_plan_time,total_calls,chunk_plans,chunk_plan_time,chunk_calls,wal_records,wal_bytes,wal_sync,max_xmin_age\n' > "$stats_csv"
+    fi
+elif [ "$reset" = 1 ]; then
+    rm -f "$stats_csv"
 fi
 
 psql_run() {
@@ -201,51 +232,36 @@ psql_stdin() {
 # A measurement is exactly four comma-separated numeric fields. A missing run
 # row, a duplicate label (several rows) or a NULL timing must fail loudly rather
 # than silently corrupting the CSV.
-validate_measurement() {
-    case "$1" in
+validate_numeric_row() {
+    _v_nr_expected="$1"
+    _v_nr_row="$2"
+    case "$_v_nr_row" in
         *'
 '*) return 1 ;;
     esac
-    old_ifs=$IFS
+    _v_nr_old_ifs=$IFS
     IFS=,
     # Disable globbing while splitting: a field such as * must stay a field.
     set -f
     # shellcheck disable=SC2086
-    set -- $1
+    set -- $_v_nr_row
     set +f
-    IFS=$old_ifs
-    [ "$#" -eq 4 ] || return 1
-    for field in "$@"; do
+    IFS=$_v_nr_old_ifs
+    [ "$#" -eq "$_v_nr_expected" ] || return 1
+    for _v_nr_field in "$@"; do
         # A plain decimal: digits with at most one dot, no exponent, sign or
         # whitespace. psql prints timings this way; anything else means the row
         # was not produced by the measurement query.
-        case "$field" in
+        case "$_v_nr_field" in
             ''|.*|*.|*[!0-9.]*|*.*.*) return 1 ;;
         esac
     done
 }
 
-# run_once <threads> <kind> <run_no> <record:0|1>
-run_once() {
-    threads="$1"
-    kind="$2"
-    run_no="$3"
-    record="$4"
-
-    # date +%s is POSIX; %N is GNU-only and degenerates to a literal N on BSD,
-    # which made repeated sweeps reuse labels. The PID separates invocations.
-    label="bench-${threads}-${kind}-${run_no}-$(date +%s)-$$"
-
-    if [ "$BENCH_TRUNCATE_TARGET" = 1 ]; then
-        psql_run -q -v ON_ERROR_STOP=1 \
-            -c "TRUNCATE \"${BENCH_SCHEMA}\".\"${run_target}\""
-    fi
-
-    # pg_background caps concurrent workers per session at
-    # pg_background.max_workers (16 by default), independently of the server's
-    # max_worker_processes, so raise it to this run's thread count before
-    # launching the workers. It is a user-settable GUC, so this needs no server
-    # change.
+# Runs the migration CALL for the current run_once invocation. It is a function
+# so stats collection can start it in the background and sample the horizon
+# while it is active.
+run_migration_call() {
     psql_stdin -q -v ON_ERROR_STOP=1 \
         -v sql="$run_sql" \
         -v schema="$BENCH_SCHEMA" \
@@ -267,6 +283,66 @@ CALL dml_utils.run_migration_chunks(
     i_threads => :'threads',
     i_chunk_by => :'chunk_by' :boundary_clause :partition_clause);
 SQL
+}
+
+# run_once <threads> <kind> <run_no> <record:0|1>
+run_once() {
+    threads="$1"
+    kind="$2"
+    run_no="$3"
+    record="$4"
+    max_xmin_age=0
+
+    # date +%s is POSIX; %N is GNU-only and degenerates to a literal N on BSD,
+    # which made repeated sweeps reuse labels. The PID separates invocations.
+    label="bench-${threads}-${kind}-${run_no}-$(date +%s)-$$"
+
+    if [ "$BENCH_TRUNCATE_TARGET" = 1 ]; then
+        psql_run -q -v ON_ERROR_STOP=1 \
+            -c "TRUNCATE \"${BENCH_SCHEMA}\".\"${run_target}\""
+    fi
+
+    collect_stats=0
+    if [ "$BENCH_COLLECT_STATS" = 1 ] && [ "$record" = 1 ]; then
+        collect_stats=1
+        # Reset WAL first and pg_stat_statements last, so the reset statement
+        # itself is not counted among the measured run's statements.
+        psql_run -q -v ON_ERROR_STOP=1 \
+            -c "SELECT pg_stat_reset_shared('wal'); SELECT pg_stat_statements_reset();" \
+            >/dev/null
+    fi
+
+    # pg_background caps concurrent workers per session at
+    # pg_background.max_workers (16 by default), independently of the server's
+    # max_worker_processes, so raise it to this run's thread count before
+    # launching the workers. It is a user-settable GUC, so this needs no server
+    # change.
+    if [ "$collect_stats" = 1 ]; then
+        run_migration_call &
+        run_pid=$!
+        while kill -0 "$run_pid" 2>/dev/null; do
+            sample="$(psql_run -At -v ON_ERROR_STOP=1 \
+                -c "SELECT coalesce(max(pg_catalog.age(backend_xmin)), 0) FROM pg_catalog.pg_stat_activity WHERE backend_type = 'pg_background'" \
+                2>/dev/null)" || sample=""
+            case "$sample" in
+                ''|*[!0-9]*)
+                    echo "horizon sample was not an integer: '$sample'" >&2
+                    exit 1
+                    ;;
+            esac
+            if [ "$sample" -gt "$max_xmin_age" ]; then
+                max_xmin_age="$sample"
+            fi
+            sleep 0.2
+        done
+        wait_status=0
+        wait "$run_pid" || wait_status=$?
+        if [ "$wait_status" -ne 0 ]; then
+            exit "$wait_status"
+        fi
+    else
+        run_migration_call
+    fi
 
     # chunks, range_seconds, chunk_seconds, total_seconds. The chunk count is the
     # boundary count minus the terminal boundary.
@@ -283,16 +359,50 @@ WHERE label = :'label';
 SQL
 )"
 
-    if ! validate_measurement "$row"; then
+    if ! validate_numeric_row 4 "$row"; then
         echo "measurement for label $label is not four numeric fields: $row" >&2
         exit 1
     fi
 
+    if [ "$collect_stats" = 1 ]; then
+        stats_row="$(psql_stdin -At -F, -v ON_ERROR_STOP=1 \
+            -v chunk_pattern="$chunk_query_pattern" -f - <<'SQL'
+WITH pss AS (
+    SELECT coalesce(sum(s.plans), 0)::bigint AS total_plans,
+           coalesce(round(sum(s.total_plan_time)::numeric, 3), 0) AS total_plan_time,
+           coalesce(sum(s.calls), 0)::bigint AS total_calls,
+           coalesce(sum(s.plans) FILTER (WHERE s.query LIKE :'chunk_pattern'), 0)::bigint AS chunk_plans,
+           coalesce(round(sum(s.total_plan_time) FILTER (WHERE s.query LIKE :'chunk_pattern')::numeric, 3), 0) AS chunk_plan_time,
+           coalesce(sum(s.calls) FILTER (WHERE s.query LIKE :'chunk_pattern'), 0)::bigint AS chunk_calls
+    FROM public.pg_stat_statements AS s
+)
+SELECT p.total_plans,
+       p.total_plan_time,
+       p.total_calls,
+       p.chunk_plans,
+       p.chunk_plan_time,
+       p.chunk_calls,
+       w.wal_records,
+       w.wal_bytes,
+       w.wal_sync
+FROM pss AS p
+CROSS JOIN pg_catalog.pg_stat_wal AS w;
+SQL
+)"
+        if ! validate_numeric_row 9 "$stats_row"; then
+            echo "stats for label $label are not nine numeric fields: $stats_row" >&2
+            exit 1
+        fi
+    fi
+
     if [ "$record" = 1 ]; then
-        printf '%s,%s,%s,%s,%s,%s,%s,%s\n' "$BENCH_CHUNK_BY" "$chunk_unit" "$BENCH_CHUNK_SIZE" "$threads" "$run_no" "$row" "$pk_columns_csv" "$partition_flag" >> "$csv"
-        echo "strategy=$BENCH_CHUNK_BY partition_wise=$partition_flag threads=$threads run=$run_no chunks=$(printf '%s' "$row" | cut -d, -f1) range=$(printf '%s' "$row" | cut -d, -f2)s chunk=$(printf '%s' "$row" | cut -d, -f3)s total=$(printf '%s' "$row" | cut -d, -f4)s" >&2
+        printf '%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$BENCH_CHUNK_BY" "$chunk_unit" "$BENCH_CHUNK_SIZE" "$threads" "$run_no" "$row" "$pk_columns_csv" "$partition_flag" "$BENCH_WORKLOAD" >> "$csv"
+        if [ "$collect_stats" = 1 ]; then
+            printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$BENCH_CHUNK_BY" "$chunk_unit" "$BENCH_CHUNK_SIZE" "$threads" "$run_no" "$BENCH_WORKLOAD" "$partition_flag" "$pk_columns_csv" "$stats_row" "$max_xmin_age" >> "$stats_csv"
+        fi
+        echo "strategy=$BENCH_CHUNK_BY workload=$BENCH_WORKLOAD partition_wise=$partition_flag threads=$threads run=$run_no chunks=$(printf '%s' "$row" | cut -d, -f1) range=$(printf '%s' "$row" | cut -d, -f2)s chunk=$(printf '%s' "$row" | cut -d, -f3)s total=$(printf '%s' "$row" | cut -d, -f4)s" >&2
     else
-        echo "strategy=$BENCH_CHUNK_BY partition_wise=$partition_flag threads=$threads warmup=$run_no done" >&2
+        echo "strategy=$BENCH_CHUNK_BY workload=$BENCH_WORKLOAD partition_wise=$partition_flag threads=$threads warmup=$run_no done" >&2
     fi
 }
 
@@ -304,7 +414,7 @@ if [ "$BENCH_CHUNK_BY" = ordered_key ]; then
 else
     key_desc="${BENCH_PK_COLUMNS} pk column(s)"
 fi
-echo "sweep: strategy=${BENCH_CHUNK_BY} (${chunk_unit}), partition_wise=${partition_flag}, ${key_desc}, ${src_rows} rows, threads ${BENCH_THREADS_FROM}..${BENCH_THREADS_TO}, ${BENCH_RUNS} measured + ${BENCH_WARMUP_RUNS} warm-up run(s) each" >&2
+echo "sweep: strategy=${BENCH_CHUNK_BY} (${chunk_unit}), workload=${BENCH_WORKLOAD}, partition_wise=${partition_flag}, ${key_desc}, ${src_rows} rows, threads ${BENCH_THREADS_FROM}..${BENCH_THREADS_TO}, ${BENCH_RUNS} measured + ${BENCH_WARMUP_RUNS} warm-up run(s) each" >&2
 threads="$BENCH_THREADS_FROM"
 while [ "$threads" -le "$BENCH_THREADS_TO" ]; do
     warmup=1
@@ -321,3 +431,6 @@ while [ "$threads" -le "$BENCH_THREADS_TO" ]; do
 done
 
 echo "results appended to $csv" >&2
+if [ "$BENCH_COLLECT_STATS" = 1 ]; then
+    echo "statistics appended to $stats_csv" >&2
+fi

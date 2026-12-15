@@ -388,6 +388,9 @@ Before and after implementing option 1, measure with the existing
    1 ms with option 2) on the same hardware. If not, the probe misjudged where
    the time goes, and the design should be revisited before going further.
 
+The baseline (before implementation) is recorded in
+[`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
+
 ## Suggested work items
 
 1. Add the near-free-template benchmark variant and capture the current fixed

@@ -22,3 +22,13 @@
 !lhorner_laptop_oct_2026/**/report.md
 !lhorner_laptop_oct_2026/**/report-*.svg
 !lhorner_laptop_oct_2026/strategy-comparison.md
+!lhorner_laptop_dec_2026/
+!lhorner_laptop_dec_2026/**/
+!lhorner_laptop_dec_2026/**/benchmark.csv
+!lhorner_laptop_dec_2026/**/benchmark-stats.csv
+!lhorner_laptop_dec_2026/**/dataset.txt
+!lhorner_laptop_dec_2026/**/hardware.txt
+!lhorner_laptop_dec_2026/**/postgres-settings.txt
+!lhorner_laptop_dec_2026/**/fixed-overhead.md
+!lhorner_laptop_dec_2026/**/report.md
+!lhorner_laptop_dec_2026/**/report-*.svg

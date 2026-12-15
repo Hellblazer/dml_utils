@@ -1,10 +1,11 @@
 # chart.awk - emit an SVG line chart of the benchmark means.
 #
 # Reads the results CSV
-# (strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise)
+# (strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise,workload)
 # on stdin and writes an SVG of the mean total time vs threads to stdout. Pass
-# -v strategy=..., -v chunk_size=N, -v pk_columns=k1+k2 and
-# -v partition_wise=yes|no to plot only that group. Pure awk: no plotting library
+# -v strategy=..., -v chunk_size=N, -v pk_columns=k1+k2,
+# -v partition_wise=yes|no and -v workload=insert|noop to plot only that group.
+# A missing workload column is treated as insert. Pure awk: no plotting library
 # needed, so the benchmark keeps working with nothing but Docker and the shell.
 
 BEGIN {
@@ -13,6 +14,7 @@ BEGIN {
     if (chunk_size == "") chunk_size = ""
     if (pk_columns == "") pk_columns = ""
     if (partition_wise == "") partition_wise = "no"
+    if (workload == "") workload = "insert"
 }
 
 NR == 1 { next }   # header
@@ -22,6 +24,8 @@ chunk_size != "" && $3 != chunk_size { next }
 pk_columns != "" && $10 != pk_columns { next }
 row_pw = ($11 == "yes") ? "yes" : "no"
 row_pw != partition_wise { next }
+row_workload = ($12 == "" ? "insert" : $12)
+row_workload != workload { next }
 
 {
     t = $4 + 0
@@ -82,7 +86,8 @@ END {
 
     printf "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" viewBox=\"0 0 %d %d\" font-family=\"sans-serif\">\n", W, H, W, H
     printf "  <rect width=\"%d\" height=\"%d\" fill=\"white\"/>\n", W, H
-    printf "  <text x=\"%d\" y=\"26\" font-size=\"16\" font-weight=\"bold\" text-anchor=\"middle\">run_migration_chunks (%s, key %s, chunk_size %s): mean total time vs threads</text>\n", ml + pw / 2, strategy, pk_columns, chunk_size
+    workload_label = (workload == "insert") ? "" : ", workload " workload
+    printf "  <text x=\"%d\" y=\"26\" font-size=\"16\" font-weight=\"bold\" text-anchor=\"middle\">run_migration_chunks (%s%s, key %s, chunk_size %s): mean total time vs threads</text>\n", ml + pw / 2, strategy, workload_label, pk_columns, chunk_size
 
     # Horizontal grid and whole-number y labels.
     for (v = 0; v <= ymax + 1e-9; v += step) {

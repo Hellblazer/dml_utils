@@ -3,7 +3,8 @@
 #
 # Creates an isolated benchmark database, runs one measured run per chunking
 # strategy (primary_key, blocks and ordered_key) with two threads, then one
-# partition-wise run for each strategy, and removes the database again.
+# partition-wise run for each strategy, then a noop-workload sweep with
+# statistics and horizon collection, and removes the database again.
 # The dataset is tiny and deterministic, and config.local.env is ignored, so the
 # result does not depend on a developer's personal sweep.
 #
@@ -115,6 +116,28 @@ for strategy in primary_key blocks ordered_key; do
         BENCH_CSV="smoke-partitioned-$strategy.csv" "$here/run.sh" --reset
 done
 
+# One noop-workload sweep exercises BENCH_WORKLOAD=noop, the workload column,
+# BENCH_COLLECT_STATS=1 (pg_stat_statements, pg_stat_wal and horizon sampling)
+# and report.sh's workload grouping.
+BENCH_PARTITION_WISE=0 BENCH_CHUNK_BY=primary_key BENCH_WORKLOAD=noop \
+    BENCH_COLLECT_STATS=1 BENCH_CSV="smoke-noop-primary_key.csv" \
+    "$here/run.sh" --reset
+noop_csv="$results_dir/smoke-noop-primary_key.csv"
+head -n 1 "$noop_csv" | grep -q ',workload$'
+awk -F, 'NR > 1 { if (NF != 12 || $12 != "noop") { print "bad noop CSV row: " $0 > "/dev/stderr"; exit 1 } }' "$noop_csv"
+[ -s "$results_dir/benchmark-stats.csv" ]
+head -n 1 "$results_dir/benchmark-stats.csv" | grep -q ',max_xmin_age$'
+awk -F, 'NR > 1 {
+    if (NF != 18) { print "bad stats CSV row: " $0 > "/dev/stderr"; exit 1 }
+    for (i = 9; i <= 18; i++)
+        if ($i !~ /^[0-9]+(\.[0-9]+)?$/) {
+            print "non-numeric stats field " i ": " $0 > "/dev/stderr"; exit 1
+        }
+    rows++
+}
+END { if (rows != 2) { print "expected 2 stats rows, got " rows > "/dev/stderr"; exit 1 } }' \
+    "$results_dir/benchmark-stats.csv"
+
 # The report must keep the partition-wise rows in their own group and keep every
 # thread value (the CSV grouping keys on the flag and the thread count).
 report_dir="$results_dir/smoke-report"
@@ -128,6 +151,7 @@ mkdir -p "$report_dir"
     tail -n +2 "$results_dir/smoke-partitioned-primary_key.csv"
     tail -n +2 "$results_dir/smoke-partitioned-blocks.csv"
     tail -n +2 "$results_dir/smoke-partitioned-ordered_key.csv"
+    tail -n +2 "$results_dir/smoke-noop-primary_key.csv"
 } > "$report_dir/combined.csv"
 BENCH_RESULTS_DIR="$BENCH_RESULTS_DIR/smoke-report" BENCH_CSV=combined.csv \
     "$here/report.sh" >/dev/null
@@ -144,6 +168,8 @@ grep -q '^### strategy `primary_key`, key k1+k2+k3+k4, chunk_size 500 rows (part
 grep -q '^### strategy `blocks`, key k1+k2+k3+k4, chunk_size 500 blocks (partition-wise)$' \
     "$report_dir/report.md"
 grep -q '^### strategy `ordered_key`, key created_at+id, chunk_size 500 rows (partition-wise)' \
+    "$report_dir/report.md"
+grep -q '^### strategy `primary_key`, key k1+k2+k3+k4, chunk_size 500 rows (workload `noop`)$' \
     "$report_dir/report.md"
 # Every group's table carries both thread values, each one exactly once. A page-
 # wide grep or a count of two rows would pass with a duplicated value.
