@@ -241,15 +241,15 @@ CREATE UNIQUE INDEX orders_created_at_id_key
     ON app.orders (created_at, id);
 
 CALL dml_utils.run_migration_chunks(
-               i_sql_text =>
-                   'UPDATE <driving_table> SET processed_at = now() WHERE <chunking_clause>',
-               i_driving_table_schema_name => 'app',
-               i_driving_table_name => 'orders',
-               i_label => 'orders-processed',
-               i_chunk_size => 10000,
-               i_threads => 4,
-               i_chunk_by => 'ordered_key',
-               i_boundary_key_index => 'orders_created_at_id_key');
+        i_sql_text =>
+            'UPDATE <driving_table> SET processed_at = now() WHERE <chunking_clause>',
+        i_driving_table_schema_name => 'app',
+        i_driving_table_name => 'orders',
+        i_label => 'orders-processed',
+        i_chunk_size => 10000,
+        i_threads => 4,
+        i_chunk_by => 'ordered_key',
+        i_boundary_key_index => 'orders_created_at_id_key');
 ```
 
 `i_boundary_key_index` is required for `ordered_key` and rejected for the other
@@ -282,15 +282,15 @@ CREATE TABLE app.events_2026_02 PARTITION OF app.events
     FOR VALUES FROM ('2026-02-01') TO ('2026-03-01');
 
 CALL dml_utils.run_migration_chunks(
-               i_sql_text =>
-                   'UPDATE <driving_table> SET payload = payload WHERE <chunking_clause>',
-               i_driving_table_schema_name => 'app',
-               i_driving_table_name => 'events',
-               i_label => 'events-partition-backfill',
-               i_chunk_size => 10000,
-               i_threads => 4,
-               i_chunk_by => 'primary_key',
-               i_partition_wise => true);
+        i_sql_text =>
+            'UPDATE <driving_table> SET payload = payload WHERE <chunking_clause>',
+        i_driving_table_schema_name => 'app',
+        i_driving_table_name => 'events',
+        i_label => 'events-partition-backfill',
+        i_chunk_size => 10000,
+        i_threads => 4,
+        i_chunk_by => 'primary_key',
+        i_partition_wise => true);
 ```
 
 `i_partition_wise` is a modifier, not a fourth `i_chunk_by` value: `primary_key`,
@@ -377,12 +377,12 @@ Backfill `region` in chunks of 10,000 rows:
 
 ```sql
 CALL dml_utils.run_migration_chunks(
-               i_sql_text =>
-                   'UPDATE <driving_table> SET region = ''unknown'' WHERE <chunking_clause>',
-               i_driving_table_schema_name => 'app',
-               i_driving_table_name => 'events',
-               i_label => 'events-region-backfill',
-               i_chunk_size => 10000);
+        i_sql_text =>
+            'UPDATE <driving_table> SET region = ''unknown'' WHERE <chunking_clause>',
+        i_driving_table_schema_name => 'app',
+        i_driving_table_name => 'events',
+        i_label => 'events-region-backfill',
+        i_chunk_size => 10000);
 ```
 
 `i_chunk_size` defaults to `1000` and must be positive; omit it to use the
@@ -441,14 +441,14 @@ every reference resolves:
 
 ```sql
 CALL dml_utils.run_migration_chunks(
-               i_sql_text =>
-                   'UPDATE <driving_table> SET payload = payload || ''{"migrated":true}'''
-                       ' WHERE <chunking_clause>',
-               i_driving_table_schema_name => 'app',
-               i_driving_table_name => 'events',
-               i_label => 'events-payload-migrate',
-               i_chunk_size => 5000,
-               i_driving_table_alias => 'e');
+        i_sql_text =>
+            'UPDATE <driving_table> SET payload = payload || ''{"migrated":true}'''
+                ' WHERE <chunking_clause>',
+        i_driving_table_schema_name => 'app',
+        i_driving_table_name => 'events',
+        i_label => 'events-payload-migrate',
+        i_chunk_size => 5000,
+        i_driving_table_alias => 'e');
 ```
 
 ### Example: running a function over every row
@@ -471,11 +471,11 @@ $$;
 
 ```sql
 CALL dml_utils.run_function_over_table(
-               i_driving_table_schema_name => 'app',
-               i_driving_table_name => 'dogs',
-               i_function_schema_name => 'app',
-               i_function_name => 'review_dog',
-               i_chunk_size => 1000);
+        i_driving_table_schema_name => 'app',
+        i_driving_table_name => 'dogs',
+        i_function_schema_name => 'app',
+        i_function_name => 'review_dog',
+        i_chunk_size => 1000);
 ```
 
 The wrapper validates the function up front (it must return `void` and take the

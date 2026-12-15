@@ -114,7 +114,7 @@ Suggested dependencies (for `bd dep add`):
        rows `'2026-01-01 00:00+00' + n * interval '1 hour'`, n = 0..47.
     2. In **psql** (not JDBC): `SET TimeZone = 'Asia/Shanghai'; SET DateStyle = 'SQL, MDY';`
     3.
-    `CALL dml_utils.run_migration_chunks(i_label => 'ds', i_sql_text => 'UPDATE <driving_table> SET payload = ''done'' WHERE <chunking_clause>', i_driving_table_schema_name => 'dml_utils_fixtures', i_driving_table_name => 'test_timestamptz_pk', i_chunk_size => 10);`
+  `CALL dml_utils.run_migration_chunks(i_label => 'ds', i_sql_text => 'UPDATE <driving_table> SET payload = ''done'' WHERE <chunking_clause>', i_driving_table_schema_name => 'dml_utils_fixtures', i_driving_table_name => 'test_timestamptz_pk', i_chunk_size => 10);`
     4. Expected: 48 rows `done`. Hypothesised actual: 34 rows (00:00Z–13:00Z untouched), run reported complete.
     5. Repeat on PG 18 as the version-behaviour control.
 
@@ -218,10 +218,10 @@ Suggested dependencies (for `bd dep add`):
   validated not-null).
 - **Reproducible scenario** (PG 18):
     1.
-    `CREATE TABLE s.o (a int NOT NULL, b int, done bool DEFAULT false); CREATE UNIQUE INDEX o_ab ON s.o(a, b); INSERT INTO s.o(a, b) SELECT g/10, g%10 FROM generate_series(0, 999) g; INSERT INTO s.o(a, b) VALUES (5, NULL), (50, NULL); ALTER TABLE s.o ADD CONSTRAINT b_nn NOT NULL b NOT VALID;`
+  `CREATE TABLE s.o (a int NOT NULL, b int, done bool DEFAULT false); CREATE UNIQUE INDEX o_ab ON s.o(a, b); INSERT INTO s.o(a, b) SELECT g/10, g%10 FROM generate_series(0, 999) g; INSERT INTO s.o(a, b) VALUES (5, NULL), (50, NULL); ALTER TABLE s.o ADD CONSTRAINT b_nn NOT NULL b NOT VALID;`
     2.
-    `CALL dml_utils.run_migration_chunks(..., i_driving_table_name => 'o', i_chunk_size => 10, i_chunk_by => 'ordered_key', i_boundary_key_index => 'o_ab', ...)`
-    with a template setting `done = true`.
+  `CALL dml_utils.run_migration_chunks(..., i_driving_table_name => 'o', i_chunk_size => 10, i_chunk_by => 'ordered_key', i_boundary_key_index => 'o_ab', ...)`
+  with a template setting `done = true`.
     3. Expected: rejected with `0A000` ("must be NOT NULL"). Hypothesised actual: accepted; `(5,NULL)` and `(50,NULL)`
        stay `done = false`, or the run ends with 22023.
     4. Control: on PG 16/17 step 1 fails at `NOT VALID`.
@@ -266,8 +266,8 @@ Suggested dependencies (for `bd dep add`):
     2. 10 rows, chunk size 1, template raising 22012 for boundary 3's row
        (`... AND (CASE WHEN t.id = 4 THEN 1/0 ELSE 1 END) = 1`).
     3.
-    `CALL dml_utils.run_migration_chunks(..., i_label => 'tx02', i_chunk_size => 1, i_threads => 1, i_max_retries => 0)`
-    with a 30 s client timeout.
+  `CALL dml_utils.run_migration_chunks(..., i_label => 'tx02', i_chunk_size => 1, i_threads => 1, i_max_retries => 0)`
+  with a 30 s client timeout.
     4. Expected: bounded failure with a `migration_error` row for boundary 3. Hypothesised actual: other boundaries
        complete; boundary 3 is relaunched continuously; `migration_error` empty; the `CALL` ends only at the client
        timeout.
@@ -359,13 +359,13 @@ Suggested dependencies (for `bd dep add`):
 - **Reproducible scenario**:
     1. Default config (`max_worker_processes = 8`, logical replication launcher running), 100 rows.
     2.
-    `CALL dml_utils.run_migration_chunks(..., i_label => 'tx04', i_chunk_size => 1, i_threads => current_setting('max_worker_processes')::int)`.
+  `CALL dml_utils.run_migration_chunks(..., i_label => 'tx04', i_chunk_size => 1, i_threads => current_setting('max_worker_processes')::int)`.
     3. Expected: rejected up front, or runs with fewer workers / waits. Hypothesised actual: the 8th launch raises
        53000; 7 chunks drain and commit; `CALL` raises 53000; `migration_error` empty; re-`CALL` repeats.
     4. Variant: Session C occupies all but one slot with `pg_background_launch('SELECT pg_sleep(600)')`; run
        `i_threads => 2` → aborts instead of waiting. With exactly two free slots and a template failing on boundary 0
        while boundary 1 sleeps → WARNING "could not launch the failure-recording worker", no error row, CALL raises
-       22012.
+        22012.
 - **Why existing tests don't catch it**: `RunMigrationChunksTest.rejectsTooManyThreads` and `ResolveMigrationRunTest` (~
   line 310) test only `max + 1`; `setMigrationRunThreadsRejectsMoreThanMaxWorkerProcesses` (~727-750) asserts the
   ceiling is *accepted* but never runs with it.
@@ -684,7 +684,7 @@ Suggested dependencies (for `bd dep add`):
 - **Reproducible scenario**:
     1. Insert 100 rows into the bigint fixture, each with `n = 0`.
     2.
-    `CALL dml_utils.run_migration_chunks(i_sql_text => 'UPDATE <driving_table> SET n = n + 1 /* WHERE <chunking_clause> */', i_driving_table_schema_name => 'dml_utils_fixtures', i_driving_table_name => '<bigint fixture>', i_label => 'tmpl', i_chunk_size => 10, i_threads => 1);`
+  `CALL dml_utils.run_migration_chunks(i_sql_text => 'UPDATE <driving_table> SET n = n + 1 /* WHERE <chunking_clause> */', i_driving_table_schema_name => 'dml_utils_fixtures', i_driving_table_name => '<bigint fixture>', i_label => 'tmpl', i_chunk_size => 10, i_threads => 1);`
     3. Expected: rejected with `22023` before any run row exists. Hypothesised actual: the run completes with 10 chunks,
        every row has `n = 10`, and `total_rows_affected = 1000`.
     4. Multi-statement variant: template `UPDATE <driving_table> SET n = n + 1 WHERE <chunking_clause>; SELECT 1`.
@@ -713,6 +713,7 @@ Suggested dependencies (for `bd dep add`):
   passes.
 
 ### DMLR-27: "Key columns must not change" contract is undocumented for
+
 `primary_key` runs and not detected; re-keying templates process rows twice
 
 - **Also reported as**: unconfirmed lead 4 (see [Investigated leads](#investigated-leads))
@@ -733,9 +734,9 @@ Suggested dependencies (for `bd dep add`):
 - **Reproducible scenario**:
     1. Table `s.k (id bigint PRIMARY KEY, n int NOT NULL DEFAULT 0)` with ids `10, 20, ..., 1000` (100 rows).
     2.
-    `CALL dml_utils.run_migration_chunks(i_sql_text => 'UPDATE <driving_table> SET id = id + 105, n = n + 1 WHERE <chunking_clause>', ..., i_driving_table_name => 'k', i_chunk_size => 10, i_threads => 1, i_label => 'rekey');`
-        - The boundaries are 10, 110, ..., 910, with terminal 1000. The `+105` offset ends in 5, so it never collides
-          with an existing id.
+  `CALL dml_utils.run_migration_chunks(i_sql_text => 'UPDATE <driving_table> SET id = id + 105, n = n + 1 WHERE <chunking_clause>', ..., i_driving_table_name => 'k', i_chunk_size => 10, i_threads => 1, i_label => 'rekey');`
+  - The boundaries are 10, 110, ..., 910, with terminal 1000. The `+105` offset ends in 5, so it never collides
+  with an existing id.
     3. Expected: every row has `n = 1`, or the documentation forbids this. Hypothesised actual: rows from the early
        chunks have `n` of 2 or more, because the moved keys fall into the next pending range, and
        `sum(rows_affected) > 100`.
@@ -957,9 +958,9 @@ Suggested dependencies (for `bd dep add`):
     - None of this is documented. `blocks` users get a clear `42809`; key-strategy users get nothing.
 - **Reproducible scenario**:
     1.
-    `CREATE TABLE s.par (id bigint PRIMARY KEY, n int DEFAULT 0); CREATE TABLE s.ch () INHERITS (s.par); INSERT INTO s.par (id) SELECT generate_series(1, 10); INSERT INTO s.ch (id) SELECT generate_series(5, 14);`
+  `CREATE TABLE s.par (id bigint PRIMARY KEY, n int DEFAULT 0); CREATE TABLE s.ch () INHERITS (s.par); INSERT INTO s.par (id) SELECT generate_series(1, 10); INSERT INTO s.ch (id) SELECT generate_series(5, 14);`
     2.
-    `CALL dml_utils.run_migration_chunks(i_sql_text => 'UPDATE <driving_table> SET n = n + 1 WHERE <chunking_clause>', ..., i_driving_table_name => 'par', i_chunk_size => 1, i_threads => 1, i_label => 'inh');`
+  `CALL dml_utils.run_migration_chunks(i_sql_text => 'UPDATE <driving_table> SET n = n + 1 WHERE <chunking_clause>', ..., i_driving_table_name => 'par', i_chunk_size => 1, i_threads => 1, i_label => 'inh');`
     3. Expected: `42809` before any run row exists, matching `blocks`. Hypothesised actual: the run is created, and
        processing raises `22023` ("chunk start boundary must be less than the end boundary") at the first duplicated
        key, after earlier chunks have committed.

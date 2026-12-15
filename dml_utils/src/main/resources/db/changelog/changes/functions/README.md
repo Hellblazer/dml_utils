@@ -725,6 +725,34 @@ non-heap relation.
 `SECURITY DEFINER`. Locks and claims one boundary row, returning its start time
 so the worker can complete it.
 
+###
+`dml_utils_lib.claim_next_migration_boundary(i_run_id, i_partition_wise, i_key_kinds, i_default_schema_name, i_default_table_name)`
+
+```sql
+i_run_id              dml_utils_data.non_null_bigint
+i_partition_wise      dml_utils_data.non_null_boolean
+i_key_kinds           dml_utils_data.non_null_element_text_array
+i_default_schema_name dml_utils_data.non_null_text
+i_default_table_name  dml_utils_data.non_null_text
+RETURNS record
+    (o_boundary_no bigint, o_leaf_ordinal integer, o_chunk_schema_name text,
+     o_chunk_table_name text, o_start_values text[], o_end_values text[],
+     o_is_final boolean, o_claimed_at timestamptz, o_has_more boolean)
+```
+
+`VOLATILE`, `SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`. Atomically
+claims the lowest pending chunk-start boundary for a run with
+`FOR NO KEY UPDATE OF b SKIP LOCKED` in `boundary_no` order, locking only the
+claimed row so a `migration_error` foreign-key insert's `FOR KEY SHARE` check
+does not block and adjacent claims do not skip each other. Returns the boundary
+number, leaf ordinal, chunk schema/table, start/end key values, final flag,
+`clock_timestamp()` claim time for `complete_migration_boundary`, and
+`o_has_more` indicating another pending chunk-start boundary remains for the
+run. Uses `migration_chunk_render_inputs` for the shared value derivation and
+returns all NULLs when nothing is claimable (done or all remaining pending rows
+are locked by other workers). A missing manifest leaf or terminal snapshot
+raises `55000`.
+
 ### `dml_utils_lib.complete_migration_boundary(i_run_id, i_boundary_no, i_started_at, i_rows_affected)`
 
 `SECURITY DEFINER`. Marks a claimed boundary complete with its row count,
@@ -1101,6 +1129,32 @@ pick the array for each position. The chunk predicate re-casts each value; a
 unsupported kind, a wrong number of entries, or a present value array that is
 not aligned; the argument domain rejects a NULL element or a non-1-D/non-1-based
 kinds array with `23514`.
+
+###
+`dml_utils_lib.migration_chunk_render_inputs(i_run_id, i_boundary_no, i_partition_wise, i_key_kinds, i_default_schema_name, i_default_table_name)`
+
+```sql
+i_run_id              dml_utils_data.non_null_bigint
+i_boundary_no         dml_utils_data.non_negative_bigint
+i_partition_wise      dml_utils_data.non_null_boolean
+i_key_kinds           dml_utils_data.non_null_element_text_array
+i_default_schema_name dml_utils_data.non_null_text
+i_default_table_name  dml_utils_data.non_null_text
+RETURNS record
+    (o_leaf_ordinal integer, o_chunk_schema_name text, o_chunk_table_name text,
+     o_start_values text[], o_end_values text[], o_is_final boolean)
+```
+
+`STABLE`, `SECURITY INVOKER`, `SET search_path = pg_catalog, pg_temp`. Derives one
+chunk's render inputs from an already selected start boundary and its following
+boundary: start/end key values through `migration_key_pair_values`, the leaf
+ordinal and, for partition-wise runs, the leaf's terminal snapshot when the next
+boundary is in another leaf (inclusive bound, final flag true). A missing
+manifest leaf or terminal snapshot raises `55000`; returns no row when the
+boundary does not exist or has no following boundary. Shared by
+`next_migration_chunk` and `claim_next_migration_boundary`. The final flag uses
+`NOT EXISTS(boundary_no = b + 2)` instead of a per-call `max(boundary_no)` scan,
+equivalent for contiguous boundaries `0..N` (the terminal boundary is `N`).
 
 ### `dml_utils_lib.migration_key_pair_values(i_start_key, i_end_key, i_key_kinds)`
 
@@ -2553,9 +2607,11 @@ RETURNS record
 ```
 
 `STABLE`, `SECURITY INVOKER`. Selects the next unclaimed boundary (not in
-flight), extracts its start/end keys and, for a partition-wise run, ends the
-last chunk of each leaf at the manifest high-water snapshot with an inclusive
-bound. Returns no boundary number when nothing is left.
+flight) and returns its render inputs from the shared
+`migration_chunk_render_inputs` helper: start/end keys and, for a partition-wise
+run, the last chunk of each leaf ended at the manifest high-water snapshot with
+an inclusive bound. Returns no boundary number when nothing is left. Selection
+is advisory; the atomic claim decides.
 
 ### `dml_utils_lib.record_migration_worker_failure(i_run_id, i_boundary_no, i_sqlstate, i_error_message)`
 
