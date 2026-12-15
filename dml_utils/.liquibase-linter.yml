@@ -24,5 +24,18 @@ include:
 
 # A finding is accepted by listing its rule under `exclude`, or by downgrading
 # it under `rules`. The verify gate fails on `error` findings (see the
-# --fail-on argument in pom.xml), so an included warning rule is reported but
-# does not by itself fail the build.
+# --fail-on argument in pom.xml), so every included rule is raised to `error`
+# to ensure it actually gates the build.
+rules:
+  changeset-prefer-single-statement:
+    severity: error
+  require-concurrent-index-creation:
+    severity: error
+  require-concurrent-index-deletion:
+    severity: error
+  changeset-rollback-required:
+    severity: error
+  require-not-valid-constraint:
+    severity: error
+  require-if-exists-on-drop:
+    severity: error
