@@ -755,6 +755,25 @@
                      relativeToChangelogFile="true"/>
         </rollback>
     </changeSet>
+    <changeSet id="function-dml_utils_lib.migration_run_attempt_failed" author="lee.horner"
+               dbms="postgresql" runOnChange="true">
+        <createProcedure path="functions/dml_utils_lib/migration_run_attempt_failed.sql"
+                         relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="functions-rollback/dml_utils_lib/migration_run_attempt_failed-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <changeSet id="function-dml_utils_lib.first_migration_attempt_error" author="lee.horner"
+               dbms="postgresql" runOnChange="true">
+        <createProcedure path="functions/dml_utils_lib/first_migration_attempt_error.sql"
+                         relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="functions-rollback/dml_utils_lib/first_migration_attempt_error-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
 
     <changeSet id="function-dml_utils.explain_function_over_table" author="lee.horner"
                dbms="postgresql" runOnChange="true">

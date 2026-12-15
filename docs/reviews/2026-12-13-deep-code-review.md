@@ -735,13 +735,13 @@ Suggested dependencies (for `bd dep add`):
     1. Table `s.k (id bigint PRIMARY KEY, n int NOT NULL DEFAULT 0)` with ids `10, 20, ..., 1000` (100 rows).
     2.
   `CALL dml_utils.run_migration_chunks(i_sql_text => 'UPDATE <driving_table> SET id = id + 105, n = n + 1 WHERE <chunking_clause>', ..., i_driving_table_name => 'k', i_chunk_size => 10, i_threads => 1, i_label => 'rekey');`
-  - The boundaries are 10, 110, ..., 910, with terminal 1000. The `+105` offset ends in 5, so it never collides
-  with an existing id.
-    3. Expected: every row has `n = 1`, or the documentation forbids this. Hypothesised actual: rows from the early
-       chunks have `n` of 2 or more, because the moved keys fall into the next pending range, and
-       `sum(rows_affected) > 100`.
-    4. Partition-wise control: on a list-partitioned fixture with `PRIMARY KEY (status, id)`, a template
-       `SET status = 'archived'` fails with `23514` on the first chunk.
+    - The boundaries are 10, 110, ..., 910, with terminal 1000. The `+105` offset ends in 5, so it never collides
+      with an existing id.
+        3. Expected: every row has `n = 1`, or the documentation forbids this. Hypothesised actual: rows from the early
+           chunks have `n` of 2 or more, because the moved keys fall into the next pending range, and
+           `sum(rows_affected) > 100`.
+        4. Partition-wise control: on a list-partitioned fixture with `PRIMARY KEY (status, id)`, a template
+           `SET status = 'archived'` fails with `23514` on the first chunk.
 - **Why existing tests don't catch it**: no test template modifies a key or partition-key column. A search for
   `SET id =` and similar patterns across `T/` finds none. The exactly-once accumulating templates (`ByteaKeyTest`,
   `FourColumnKeyTest`, `OrderedKeyIntegrationTest`) increment non-key columns only.

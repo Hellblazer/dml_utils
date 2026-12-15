@@ -726,6 +726,7 @@ non-heap relation.
 so the worker can complete it.
 
 ###
+
 `dml_utils_lib.claim_next_migration_boundary(i_run_id, i_partition_wise, i_key_kinds, i_default_schema_name, i_default_table_name)`
 
 ```sql
@@ -1131,6 +1132,7 @@ not aligned; the argument domain rejects a NULL element or a non-1-D/non-1-based
 kinds array with `23514`.
 
 ###
+
 `dml_utils_lib.migration_chunk_render_inputs(i_run_id, i_boundary_no, i_partition_wise, i_key_kinds, i_default_schema_name, i_default_table_name)`
 
 ```sql
@@ -2009,6 +2011,39 @@ a caller that holds only `EXECUTE` on the metadata helpers (no direct `INSERT` o
 `migration_error`) can record the failure; the insert is parameterized and
 writes only the caller-supplied values, and `EXECUTE` is granted explicitly with
 `PUBLIC` revoked.
+
+### `dml_utils_lib.migration_run_attempt_failed(i_run_id, i_attempt_started_at)`
+
+```sql
+i_run_id             dml_utils_data.non_null_bigint
+i_attempt_started_at dml_utils_data.non_null_timestamptz
+RETURNS boolean
+```
+
+`STABLE`, `SECURITY INVOKER`, `SET search_path = pg_catalog, pg_temp`. Returns
+true when `dml_utils_data.migration_error` has a row for the run whose
+`created_at` is at or after the attempt start, which is the worker failure latch
+for the current processing call. The coordinator takes the attempt timestamp
+with `clock_timestamp()` after acquiring the processing lock; worker error rows
+are recorded in transactions that begin after it, while errors from earlier
+calls are older and ignored. The caller role already has `SELECT` on
+`migration_error`, so no `SECURITY DEFINER` wrapper is needed; the
+`migration_error_run_created_error_idx` index serves the lookup.
+
+### `dml_utils_lib.first_migration_attempt_error(i_run_id, i_attempt_started_at)`
+
+```sql
+i_run_id             dml_utils_data.non_null_bigint
+i_attempt_started_at dml_utils_data.non_null_timestamptz
+RETURNS record (o_boundary_no bigint, o_sqlstate text, o_message text)
+```
+
+`STABLE`, `SECURITY INVOKER`, `SET search_path = pg_catalog, pg_temp`. Returns
+the earliest error of the current attempt for the run (created_at at or after
+the attempt start), ordered by `created_at` then `error_id`, so the coordinator
+can re-raise the first failure with its original SQLSTATE and message. Returns
+no row when the attempt has no recorded error. Uses the same granted
+`migration_error` SELECT and index as `migration_run_attempt_failed`.
 
 ### `dml_utils_lib.build_key_render_columns(i_table_alias, i_schema_name, i_table_name, i_key_columns, i_key_kinds)`
 
