@@ -424,6 +424,32 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.migration_run_calculation_lock_key(
 GRANT EXECUTE ON FUNCTION dml_utils_lib.migration_run_calculation_lock_key(
     dml_utils_data.non_null_bigint
     ) TO public;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.migration_run_processing_lock_key(
+    dml_utils_data.non_null_bigint
+    ) FROM dml_utils_caller;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.migration_run_processing_lock_key(
+    dml_utils_data.non_null_bigint
+    ) TO public;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.acquire_migration_run_processing_lock(
+    dml_utils_data.non_null_bigint
+    ) FROM dml_utils_caller;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.acquire_migration_run_processing_lock(
+    dml_utils_data.non_null_bigint
+    ) TO public;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.release_migration_run_processing_lock(
+    dml_utils_data.non_null_bigint
+    ) FROM dml_utils_caller;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.release_migration_run_processing_lock(
+    dml_utils_data.non_null_bigint
+    ) TO public;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.migration_run_coordinator_alive(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.positive_integer
+    ) FROM dml_utils_caller;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.migration_run_coordinator_alive(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.positive_integer
+    ) TO public;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_migration_tree_unchanged(
     dml_utils_data.non_null_bigint
     ) FROM dml_utils_caller;
