@@ -728,7 +728,7 @@ so the worker can complete it.
 
 ###
 
-`dml_utils_lib.claim_next_migration_boundary(i_run_id, i_partition_wise, i_key_kinds, i_default_schema_name, i_default_table_name)`
+`dml_utils_lib.claim_next_migration_boundary(i_run_id, i_partition_wise, i_key_kinds, i_default_schema_name, i_default_table_name, i_attempt_started_at)`
 
 ```sql
 i_run_id              dml_utils_data.non_null_bigint
@@ -736,6 +736,7 @@ i_partition_wise      dml_utils_data.non_null_boolean
 i_key_kinds           dml_utils_data.non_null_element_text_array
 i_default_schema_name dml_utils_data.non_null_text
 i_default_table_name  dml_utils_data.non_null_text
+i_attempt_started_at  dml_utils_data.non_null_timestamptz
 RETURNS record
     (o_boundary_no bigint, o_leaf_ordinal integer, o_chunk_schema_name text,
      o_chunk_table_name text, o_start_values text[], o_end_values text[],
@@ -751,9 +752,12 @@ number, leaf ordinal, chunk schema/table, start/end key values, final flag,
 `clock_timestamp()` claim time for `complete_migration_boundary`, and
 `o_has_more` indicating another pending chunk-start boundary remains for the
 run. Uses `migration_chunk_render_inputs` for the shared value derivation and
-returns all NULLs when nothing is claimable (done or all remaining pending rows
-are locked by other workers). A missing manifest leaf or terminal snapshot
-raises `55000`.
+returns all NULLs when nothing is claimable (done, all remaining pending rows are
+locked by other workers, or the only pending rows are waiting out a retry
+backoff). A boundary with `retry_after` in the future is skipped; when a new
+`i_attempt_started_at` first claims a boundary, its persisted retry state
+(`retry_count`, `retry_attempt_started_at`, `retry_after`) is lazily reset. A
+missing manifest leaf or terminal snapshot raises `55000`.
 
 ### `dml_utils_lib.complete_migration_boundary(i_run_id, i_boundary_no, i_started_at, i_rows_affected)`
 
@@ -2012,6 +2016,28 @@ a caller that holds only `EXECUTE` on the metadata helpers (no direct `INSERT` o
 `migration_error`) can record the failure; the insert is parameterized and
 writes only the caller-supplied values, and `EXECUTE` is granted explicitly with
 `PUBLIC` revoked.
+
+### `dml_utils_lib.record_migration_boundary_retry(i_run_id, i_boundary_no, i_attempt_started_at, i_retry_backoff_ms)`
+
+```sql
+i_run_id             dml_utils_data.non_null_bigint
+i_boundary_no        dml_utils_data.non_negative_bigint
+i_attempt_started_at dml_utils_data.non_null_timestamptz
+i_retry_backoff_ms   dml_utils_data.non_negative_integer
+RETURNS integer
+```
+
+`VOLATILE`, `SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`. Atomically
+records one retryable failure for a pending boundary: locks it
+`FOR NO KEY UPDATE`, resets the retry state when the stored attempt timestamp
+differs from `i_attempt_started_at`, increments `retry_count`, sets
+`retry_after = clock_timestamp() + i_retry_backoff_ms` (NULL for zero backoff),
+and returns the new per-boundary retry attempt count. That count is global across
+workers and honours `retry_after` in the claim query, so a second worker cannot
+reset the budget or claim mid-backoff. Returns `0` when the boundary is missing,
+completed or cancelled (for example another worker completed it after this
+worker's claim rolled back), so the caller can skip the retry without overwriting
+terminal state.
 
 ### `dml_utils_lib.migration_run_attempt_failed(i_run_id, i_attempt_started_at)`
 

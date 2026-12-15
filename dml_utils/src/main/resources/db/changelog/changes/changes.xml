@@ -375,6 +375,30 @@
         </rollback>
     </changeSet>
 
+    <!-- Persisted attempt-scoped retry state for the worker loop. Added through
+         ddl_utils.add_columns so the ALTER TABLE uses the table's lock-aware
+         settings (AGENTS.md: no raw ALTER TABLE on dml_utils_data). -->
+    <changeSet id="017-add-boundary-retry-columns" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/017-add-boundary-retry-columns.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/017-add-boundary-retry-columns-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <!-- Documents the retry-state columns 017 added. -->
+    <changeSet id="018-comment-boundary-retry-columns" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/018-comment-boundary-retry-columns.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/018-comment-boundary-retry-columns-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <!-- A single, re-runnable changeset for all caller grants. runOnChange
          makes Liquibase re-apply it whenever this SQL changes, so new grants
          reach existing databases. Keep the statements idempotent. -->

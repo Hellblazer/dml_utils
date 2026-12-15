@@ -27,6 +27,18 @@
         </rollback>
     </changeSet>
 
+    <!-- The long-lived per-thread worker loop for the worker-pool design
+         (ADR 0007). It is a procedure because it COMMITs between chunks. -->
+    <changeSet id="procedure-dml_utils_lib.run_migration_worker" author="lee.horner"
+               dbms="postgresql" runOnChange="true">
+        <createProcedure path="procedures/dml_utils_lib/run_migration_worker.sql"
+                         relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="procedures-rollback/dml_utils_lib/run_migration_worker-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <changeSet id="procedure-dml_utils.run_migration_chunks" author="lee.horner"
                dbms="postgresql" runOnChange="true">
         <createProcedure path="procedures/dml_utils/run_migration_chunks.sql"

@@ -44,6 +44,8 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
     private static final String TEMPLATE =
             "SELECT 1 FROM <driving_table> WHERE <chunking_clause>";
     private static final Long[] ARRAY_EMPTY = new Long[0];
+    private static final OffsetDateTime ATTEMPT_STARTED_AT =
+            OffsetDateTime.parse("2026-01-01T00:00:00Z");
 
     private static void assertClaimMatchesOld(ClaimNextMigrationBoundary claim,
                                               NextMigrationChunk old) {
@@ -416,7 +418,8 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
 
         assertSqlState("55000", () -> Routines.claimNextMigrationBoundary(
                 dsl.configuration(), runId, true, keyKinds,
-                run.getDrivingTableSchemaName(), run.getDrivingTableName()));
+                run.getDrivingTableSchemaName(), run.getDrivingTableName(),
+                ATTEMPT_STARTED_AT));
     }
 
     /**
@@ -455,16 +458,113 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
     void rejectsNullArgumentsThroughDomains() {
         assertDomainViolation(() -> Routines.claimNextMigrationBoundary(
                 dsl.configuration(), null, false, new String[]{"bigint"},
-                "dml_utils_fixtures", "test_bigint"));
+                "dml_utils_fixtures", "test_bigint", ATTEMPT_STARTED_AT));
         assertDomainViolation(() -> Routines.claimNextMigrationBoundary(
                 dsl.configuration(), 1L, null, new String[]{"bigint"},
-                "dml_utils_fixtures", "test_bigint"));
+                "dml_utils_fixtures", "test_bigint", ATTEMPT_STARTED_AT));
         assertDomainViolation(() -> Routines.claimNextMigrationBoundary(
                 dsl.configuration(), 1L, false, new String[]{"bigint"},
-                null, "test_bigint"));
+                null, "test_bigint", ATTEMPT_STARTED_AT));
         assertDomainViolation(() -> Routines.claimNextMigrationBoundary(
                 dsl.configuration(), 1L, false, new String[]{"bigint"},
-                "dml_utils_fixtures", null));
+                "dml_utils_fixtures", null, ATTEMPT_STARTED_AT));
+        assertDomainViolation(() -> Routines.claimNextMigrationBoundary(
+                dsl.configuration(), 1L, false, new String[]{"bigint"},
+                "dml_utils_fixtures", "test_bigint", null));
+    }
+
+    /**
+     * Recording a retryable failure persists the attempt-scoped retry count and
+     * future retry_after; the same attempt cannot claim the boundary during the
+     * backoff, while a new attempt lazily resets the retry state and claims it.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void persistedRetryBackoffBlocksSameAttemptAndResetsForNewAttempt() throws Exception {
+        seedBigint(1);
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
+        MigrationRunRecord run = migrationRun(runId);
+        String[] keyKinds = keyKinds(runId);
+
+        int retryCount = Routines.recordMigrationBoundaryRetry(
+                dsl.configuration(), runId, 0L, ATTEMPT_STARTED_AT, 60_000);
+        assertEquals(1, retryCount);
+        MigrationBoundaryRecord retried = boundaryOf(dsl, runId, 0L);
+        assertEquals(1, retried.getRetryCount());
+        assertEquals(ATTEMPT_STARTED_AT.toInstant(),
+                retried.getRetryAttemptStartedAt().toInstant());
+        assertNotNull(retried.getRetryAfter(), "a non-zero backoff sets retry_after");
+
+        assertAllNull(claimNext(dsl, run, keyKinds, ATTEMPT_STARTED_AT),
+                "the same attempt skips a boundary waiting out retry_after");
+
+        OffsetDateTime nextAttempt = ATTEMPT_STARTED_AT.plusSeconds(1);
+        ClaimNextMigrationBoundary claimed = claimNext(dsl, run, keyKinds, nextAttempt);
+        assertEquals(0L, claimed.getOBoundaryNo(),
+                "a retry_after from an older attempt does not block the new attempt");
+        MigrationBoundaryRecord reset = boundaryOf(dsl, runId, 0L);
+        assertEquals(0, reset.getRetryCount(), "the new attempt resets the retry count");
+        assertEquals(nextAttempt.toInstant(),
+                reset.getRetryAttemptStartedAt().toInstant(),
+                "the new attempt records its timestamp on first claim");
+        assertNull(reset.getRetryAfter(), "the new attempt clears the old retry_after");
+    }
+
+    /**
+     * The retry count increments globally across calls, zero backoff leaves the
+     * boundary immediately claimable, and recording a retry for a completed
+     * boundary is a no-op returning 0.
+     */
+    @Test
+    void retryCountIncrementsGloballyAndCompletesTerminalBoundaryAsNoOp() {
+        seedBigint(1);
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
+        MigrationRunRecord run = migrationRun(runId);
+        String[] keyKinds = keyKinds(runId);
+
+        assertEquals(1, Routines.recordMigrationBoundaryRetry(
+                dsl.configuration(), runId, 0L, ATTEMPT_STARTED_AT, 0));
+        assertNull(boundaryOf(dsl, runId, 0L).getRetryAfter(),
+                "zero backoff leaves the boundary immediately eligible");
+        ClaimNextMigrationBoundary claimed = claimNext(dsl, run, keyKinds);
+        assertEquals(0L, claimed.getOBoundaryNo());
+        assertEquals(1, boundaryOf(dsl, runId, 0L).getRetryCount(),
+                "reclaiming within the same attempt keeps the persisted count");
+        Routines.completeMigrationBoundary(dsl.configuration(), runId, 0L,
+                claimed.getOClaimedAt(), 0L);
+
+        assertEquals(0, Routines.recordMigrationBoundaryRetry(
+                dsl.configuration(), runId, 0L, ATTEMPT_STARTED_AT, 0),
+                "a terminal boundary is not retried and returns 0");
+        MigrationBoundaryRecord completed = boundaryOf(dsl, runId, 0L);
+        assertNotNull(completed.getCompletedAt());
+        assertEquals(1, completed.getRetryCount(),
+                "the completed boundary is untouched by the retry record");
+    }
+
+    /**
+     * The retry recorder is SECURITY DEFINER with PUBLIC revoked, so
+     * dml_utils_caller can persist retry state without direct UPDATE grants.
+     *
+     * @throws Exception if a connection fails
+     */
+    @Test
+    void callerCanRecordRetryWithoutMetadataWriteGrants() throws Exception {
+        seedBigint(1);
+        long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
+        try (Connection callerConnection = openTestConnection()) {
+            callerConnection.setAutoCommit(true);
+            setRole(callerConnection, "dml_utils_caller");
+            DSLContext caller = DSL.using(callerConnection, SQLDialect.POSTGRES);
+            assertFalse(Boolean.TRUE.equals(dsl.fetchOne(
+                                    "SELECT pg_catalog.has_table_privilege('dml_utils_caller',"
+                                            + " 'dml_utils_data.migration_boundary', 'UPDATE')")
+                            .get(0, Boolean.class)),
+                    "this test proves the recorder does not need direct UPDATE privileges");
+            assertEquals(1, Routines.recordMigrationBoundaryRetry(
+                    caller.configuration(), runId, 0L, ATTEMPT_STARTED_AT, 0));
+        }
     }
 
     /**
@@ -477,7 +577,7 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
         long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
         assertSqlState("22023", () -> Routines.claimNextMigrationBoundary(
                 dsl.configuration(), runId, false, null,
-                schema(TEST_BIGINT), name(TEST_BIGINT)));
+                schema(TEST_BIGINT), name(TEST_BIGINT), ATTEMPT_STARTED_AT));
     }
 
     private long populate(Table<?> table, ChunkingStrategy strategy, String index, int chunkSize) {
@@ -497,9 +597,14 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
 
     private ClaimNextMigrationBoundary claimNext(DSLContext context, MigrationRunRecord run,
                                                  String[] keyKinds) {
+        return claimNext(context, run, keyKinds, ATTEMPT_STARTED_AT);
+    }
+
+    private ClaimNextMigrationBoundary claimNext(DSLContext context, MigrationRunRecord run,
+                                                 String[] keyKinds, OffsetDateTime attempt) {
         return Routines.claimNextMigrationBoundary(context.configuration(), run.getRunId(),
                 run.getPartitionWise(), keyKinds, run.getDrivingTableSchemaName(),
-                run.getDrivingTableName());
+                run.getDrivingTableName(), attempt);
     }
 
     private NextMigrationChunk nextChunk(DSLContext context, MigrationRunRecord run,

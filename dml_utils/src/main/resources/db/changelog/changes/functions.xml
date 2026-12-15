@@ -676,6 +676,16 @@
         </rollback>
     </changeSet>
 
+    <changeSet id="function-dml_utils_lib.record_migration_boundary_retry" author="lee.horner"
+               dbms="postgresql" runOnChange="true">
+        <createProcedure path="functions/dml_utils_lib/record_migration_boundary_retry.sql"
+                         relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="functions-rollback/dml_utils_lib/record_migration_boundary_retry-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <changeSet id="function-dml_utils_lib.complete_migration_boundary" author="lee.horner"
                dbms="postgresql" runOnChange="true">
         <createProcedure path="functions/dml_utils_lib/complete_migration_boundary.sql"
