@@ -2002,7 +2002,7 @@ i_message     dml_utils_data.non_null_text
 RETURNS void
 ```
 
-`SECURITY DEFINER` with `search_path = pg_catalog`. Inserts one row into
+`SECURITY DEFINER` with `search_path = pg_catalog, pg_temp`. Inserts one row into
 `dml_utils_data.migration_error` for a failed chunk worker. Intended to run
 inside a `pg_background` worker so the row commits autonomously;
 `run_migration_chunks` calls it that way before re-raising a chunk failure, so

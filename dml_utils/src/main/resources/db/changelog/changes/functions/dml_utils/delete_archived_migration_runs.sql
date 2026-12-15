@@ -7,7 +7,7 @@ CREATE OR REPLACE FUNCTION dml_utils.delete_archived_migration_runs(
     LANGUAGE plpgsql
     VOLATILE
     SECURITY DEFINER
-    SET search_path = pg_catalog
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 DECLARE
