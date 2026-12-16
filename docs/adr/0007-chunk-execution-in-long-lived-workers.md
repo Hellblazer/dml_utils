@@ -53,7 +53,11 @@ horizon criterion: sampled `age(backend_xmin)` reached 756 XIDs at 100-row
 wall-clock probe measured worker transaction durations of 0.11–0.47 s, not
 growing linearly with run length; this contention is tracked in `dml-azl.13`
 and resolved by [ADR 0008: Boundary-authoritative progress with sharded worker
-counters](0008-boundary-authoritative-progress.md).
+counters](0008-boundary-authoritative-progress.md). The
+[post-fix sweep (`dml-kwh.9`)](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
+measured zero sampled `migration_run` lock waits, bounded worker snapshot
+durations (max 41.3 ms overall; 9.9 ms at 16 threads), and 16-thread
+`primary_key` total speedups of 1.21x-5.39x over the after sweep below.
 
 ## Decision
 
@@ -305,4 +309,6 @@ run-level view. Note that `pg_stat_activity.backend_type` for these workers is
   `benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md);
   the post-implementation results and raw statistics are in
   [
-  `fixed_overhead/after/`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md).
+  `fixed_overhead/after/`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md);
+  the boundary-authoritative post-fix sweep is in
+  [`worker_progress_shards/`](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md).

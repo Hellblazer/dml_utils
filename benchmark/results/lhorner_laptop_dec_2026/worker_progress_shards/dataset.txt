@@ -1,0 +1,8 @@
+blocks | 935
+ordered_rows | 100000
+partitioned_blocks | 936
+partitioned_leaves | 4
+partitioned_ordered_blocks | 1139
+partitioned_ordered_rows | 100000
+partitioned_rows | 100000
+rows | 100000
