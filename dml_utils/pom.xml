@@ -443,6 +443,16 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
+                    <!-- Run test classes in reused JVM forks (test.forkCount).
+                         Each fork starts its own PostgreSQL container and builds
+                         its own template database once, then clones a private
+                         database per test class as before, so classes in a fork
+                         stay isolated. Separate forks also isolate cluster-wide
+                         test effects (ALTER ROLE settings, pg_background
+                         worker-slot exhaustion, VACUUM/horizon sampling) that
+                         would race if concurrent test classes shared a container. -->
+                    <forkCount>${test.forkCount}</forkCount>
+                    <reuseForks>true</reuseForks>
                     <systemPropertyVariables>
                         <postgres.image>${postgres.image}</postgres.image>
                         <upgrade.current.version>${revision}</upgrade.current.version>

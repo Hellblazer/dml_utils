@@ -1297,12 +1297,22 @@ class RunMigrationChunksTest extends PostgresTestBase {
     void aFailedChunkStopsLaunchingFurtherChunks() {
         createSource(1, 2, 3, 4, 5, 6);
         String label = label("threads-stop");
+        // Successful chunks wait long enough for the failing chunk's latch row to
+        // commit, so a sibling cannot race through the remaining chunks before
+        // the failure becomes visible; the suppression check is deterministic.
+        dsl.execute("CREATE OR REPLACE FUNCTION public.dml_test_threads_stop_done(p_id bigint)"
+                + " RETURNS text LANGUAGE plpgsql AS $$ BEGIN"
+                + " PERFORM pg_catalog.pg_sleep(0.5); RETURN 'done'; END $$");
         String template =
                 "UPDATE <driving_table> SET payload ="
-                        + " CASE WHEN id = 3 THEN (id / 0)::text ELSE 'done' END"
+                        + " CASE WHEN id = 3 THEN (id / 0)::text"
+                        + " ELSE public.dml_test_threads_stop_done(id) END"
                         + " WHERE <chunking_clause>";
-
-        assertSqlState("22012", () -> runWith(label, template, 1, 2, TEST_BIGINT));
+        try {
+            assertSqlState("22012", () -> runWith(label, template, 1, 2, TEST_BIGINT));
+        } finally {
+            dsl.execute("DROP FUNCTION IF EXISTS public.dml_test_threads_stop_done(bigint)");
+        }
 
         long runId = runId(label);
         assertFalse(runCompleted(runId), "a failed run must not be marked complete");
