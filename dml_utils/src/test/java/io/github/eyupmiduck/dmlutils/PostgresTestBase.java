@@ -43,9 +43,7 @@ import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.Migration
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestCompositeMixed.TEST_COMPOSITE_MIXED;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestOrderedKey.TEST_ORDERED_KEY;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * dml_utils' PostgreSQL test base: the shared
@@ -58,9 +56,6 @@ import static org.junit.jupiter.api.Assertions.fail;
  * private database per test class as the {@code dml_utils_test} role.
  */
 abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.testing.PostgresTestBase {
-
-    private static final Pattern VACUUM_TUPLES = Pattern.compile(
-            "tuples: (\\d+) removed, (\\d+) remain, (\\d+) are dead but not yet removable");
 
     /**
      * The schema Liquibase keeps its tracking tables in, so they stay out of the
@@ -114,7 +109,6 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
             POSTGRES_IMAGE, ChangelogTestSupport.MASTER_RESOURCE,
             DATABASE_CHANGELOG_TABLE, DATABASE_CHANGELOG_LOCK_TABLE, FIXTURES_RESOURCE,
             PostgresTestBase::installProjectExtensionsAndDdlUtils);
-
     /**
      * The one project profile, shared by this base and every contract so a
      * schema, role or directory rename cannot drift between them. The managed
@@ -137,7 +131,6 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
                     "dml_utils_fixtures", "ddl_utils", "ddl_utils_lib")
             .baselineChangelogs("db/changelog-install/ddl-utils/db/changelog/db.changelog-master.xml")
             .build();
-
     /**
      * The profile for the previous-release upgrade test: the plain dml_utils
      * master (not the install changelog) so it compares dml_utils with its own
@@ -148,6 +141,8 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
             .routineSchemas(TestSchemas.APPLICATION)
             .callerRole("dml_utils_caller")
             .build();
+    private static final Pattern VACUUM_TUPLES = Pattern.compile(
+            "tuples: (\\d+) removed, (\\d+) remain, (\\d+) are dead but not yet removable");
 
     /**
      * Installs the extensions the changelog's routines need into a database,
@@ -391,6 +386,18 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
                 "timestamptz position");
         assertEquals(id, boundary.getBoundaryId().getBigintValues()[1].longValue(),
                 "bigint position");
+    }
+
+    /**
+     * Returns a sorted copy of the values.
+     *
+     * @param values the values to sort
+     * @return the sorted copy
+     */
+    protected static List<String> sorted(List<String> values) {
+        List<String> copy = new ArrayList<>(values);
+        Collections.sort(copy);
+        return copy;
     }
 
     /**
@@ -775,18 +782,6 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
-     * Returns a sorted copy of the values.
-     *
-     * @param values the values to sort
-     * @return the sorted copy
-     */
-    protected static List<String> sorted(List<String> values) {
-        List<String> copy = new ArrayList<>(values);
-        Collections.sort(copy);
-        return copy;
-    }
-
-    /**
      * VACUUMs a fixture table as its owner and reads the tuple counts from the
      * verbose output.
      *
@@ -808,15 +803,6 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
             }
         }
         return fail("VACUUM (VERBOSE) printed no tuple counts for the driving table");
-    }
-
-    /**
-     * The tuple counts printed by one VACUUM.
-     *
-     * @param removed         dead rows removed
-     * @param notYetRemovable dead rows the VACUUM could not remove
-     */
-    protected record VacuumReading(long removed, long notYetRemovable) {
     }
 
     /**
@@ -1388,6 +1374,15 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         } catch (Exception ignored) {
             call.cancel(true);
         }
+    }
+
+    /**
+     * The tuple counts printed by one VACUUM.
+     *
+     * @param removed         dead rows removed
+     * @param notYetRemovable dead rows the VACUUM could not remove
+     */
+    protected record VacuumReading(long removed, long notYetRemovable) {
     }
 
     /**

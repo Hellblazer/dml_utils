@@ -509,5 +509,4 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
     }
 
 
-
 }
