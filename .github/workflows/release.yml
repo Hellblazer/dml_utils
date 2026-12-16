@@ -45,7 +45,7 @@ jobs:
       contents: write
       packages: write
       pull-requests: write
-    uses: eyupmiduck/workflow_library/.github/workflows/maven-release.yml@16adb4400f7e82020f791cc367775819220ebb60
+    uses: eyupmiduck/workflow_library/.github/workflows/maven-release.yml@4024b26859149a01d211a94e814c69f0f5c73558
     with:
       java-version: "25"
       postgres-version: postgres:17-alpine
@@ -61,3 +61,5 @@ jobs:
       bump-snapshot: true
     secrets:
       release-token: ${{ secrets.RELEASE_TOKEN }}
+      dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+      dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
