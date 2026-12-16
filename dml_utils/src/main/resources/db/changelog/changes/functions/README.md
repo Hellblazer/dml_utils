@@ -832,8 +832,8 @@ with a following boundary) remains incomplete; clears any pause in the same
 update. It derives the exact completed-chunk and rows-affected totals from the
 completed chunk-start `migration_boundary` rows (the terminal high-water boundary
 is not a chunk), writes them to `migration_run` atomically with `completed_at`,
-and replaces every progress shard with one exact reconciliation shard
-(`worker_pid = 0`). Idempotent, leaves a cancelled run unchanged.
+and replaces every progress shard with one exact reconciliation shard (`worker_pid = 0`). Idempotent, leaves a cancelled
+run unchanged.
 
 ### `dml_utils_lib.reconcile_migration_run_progress(i_run_id)`
 
@@ -2904,7 +2904,8 @@ granted to no one). The `BEFORE UPDATE ... FOR EACH ROW` trigger on
 filepath) when its boundaries are computed. It also freezes `started_at` once
 set, and `total_chunks` once `boundaries_calculated_at` is set (the two are
 written together);
-`total_chunks_completed` and `total_rows_affected` remain mutable because finalization writes their exact boundary-derived values atomically with `completed_at`. It allows `paused_at` to be set or cleared on an unfinished,
+`total_chunks_completed` and `total_rows_affected` remain mutable because finalization writes their exact
+boundary-derived values atomically with `completed_at`. It allows `paused_at` to be set or cleared on an unfinished,
 non-cancelled run, rejects pausing a terminal run, rejects a paused run that is
 also archived, and rejects rewriting a non-NULL `paused_at`. `cancelled_at`,
 `completed_at` and `archived_at` are set once: rewriting or clearing any of them

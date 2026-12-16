@@ -34,7 +34,7 @@ AS
 $$
 WITH source AS (SELECT r.run_id,
                        r.label,
-                       r.chunk_by::text                          AS chunk_by,
+                       r.chunk_by::text AS chunk_by,
                        r.partition_wise,
                        CASE
                            WHEN r.archived_at IS NOT NULL THEN 'archived'
@@ -43,7 +43,7 @@ WITH source AS (SELECT r.run_id,
                            WHEN r.paused_at IS NOT NULL THEN 'paused'
                            WHEN r.boundaries_calculated_at IS NULL THEN 'calculating'
                            ELSE 'active'
-                           END                                   AS status,
+                           END          AS status,
                        r.total_chunks,
                        r.total_chunks_completed,
                        r.total_rows_affected,
@@ -58,19 +58,19 @@ WITH source AS (SELECT r.run_id,
                        CASE
                            WHEN coalesce(shard.has_reconciliation_shard, FALSE)
                                AND coalesce(shard.completed_chunks, 0)
-                                   BETWEEN 0 AND r.total_chunks
+                                    BETWEEN 0 AND r.total_chunks
                                AND (r.completed_at IS NULL
-                               OR (coalesce(shard.completed_chunks, 0)
-                                   = r.total_chunks_completed
-                               AND coalesce(shard.rows_affected, 0)
-                                   = r.total_rows_affected))
+                                   OR (coalesce(shard.completed_chunks, 0)
+                                           = r.total_chunks_completed
+                                       AND coalesce(shard.rows_affected, 0)
+                                           = r.total_rows_affected))
                                THEN TRUE
                            ELSE FALSE
-                           END                                   AS trusts_shards,
+                           END          AS trusts_shards,
                        coalesce(shard.completed_chunks, 0)::bigint
-                                                                 AS shard_completed_chunks,
+                                        AS shard_completed_chunks,
                        coalesce(shard.rows_affected, 0)::bigint
-                                                                 AS shard_rows_affected,
+                                        AS shard_rows_affected,
                        r.paused_at,
                        r.max_retries,
                        r.retry_backoff_ms,
@@ -81,7 +81,7 @@ WITH source AS (SELECT r.run_id,
                        r.archived_at
                 FROM dml_utils_data.migration_run AS r
                          LEFT JOIN LATERAL (
-                    SELECT pg_catalog.bool_or(progress.worker_pid = 0) AS has_reconciliation_shard,
+                    SELECT pg_catalog.bool_or(progress.worker_pid = 0)       AS has_reconciliation_shard,
                            pg_catalog.sum(progress.completed_chunks)::bigint AS completed_chunks,
                            pg_catalog.sum(progress.rows_affected)::bigint    AS rows_affected
                     FROM dml_utils_data.migration_run_worker_progress AS progress
@@ -104,7 +104,7 @@ WITH source AS (SELECT r.run_id,
                                              FROM dml_utils_data.migration_boundary AS next
                                              WHERE next.run_id = boundary.run_id
                                                AND next.boundary_no = boundary.boundary_no + 1))
-                         END                                   AS completed_chunks,
+                         END AS completed_chunks,
                      CASE
                          WHEN r.trusts_shards THEN r.shard_rows_affected
                          ELSE (SELECT coalesce(
@@ -116,7 +116,7 @@ WITH source AS (SELECT r.run_id,
                                              FROM dml_utils_data.migration_boundary AS next
                                              WHERE next.run_id = boundary.run_id
                                                AND next.boundary_no = boundary.boundary_no + 1))
-                         END                                   AS rows_affected,
+                         END AS rows_affected,
                      -- Wall-clock time since the start, up to the terminal
                      -- timestamp or now while the run is unfinished.
                      CASE
@@ -125,7 +125,7 @@ WITH source AS (SELECT r.run_id,
                                                                       r.cancelled_at,
                                                                       pg_catalog.now())
                              - r.started_at) * 1000)::bigint
-                         END                                   AS elapsed_ms,
+                         END AS elapsed_ms,
                      r.paused_at,
                      r.max_retries,
                      r.retry_backoff_ms,
@@ -159,14 +159,14 @@ WITH source AS (SELECT r.run_id,
                               AND b.elapsed_ms > 0
                               THEN b.completed_chunks::double precision
                               / (b.elapsed_ms / 1000.0)
-                          END AS chunks_per_second,
+                          END                             AS chunks_per_second,
                       CASE
                           WHEN b.boundaries_calculated_at IS NOT NULL
                               AND b.completed_chunks > 0
                               AND b.elapsed_ms > 0
                               THEN b.rows_affected::double precision
                               / (b.elapsed_ms / 1000.0)
-                          END AS rows_per_second
+                          END                             AS rows_per_second
                FROM base AS b),
      computed AS (SELECT r.run_id,
                          r.label,
@@ -193,7 +193,7 @@ WITH source AS (SELECT r.run_id,
                                  THEN CASE
                                           WHEN r.boundaries_calculated_at IS NULL THEN 0.0
                                           ELSE 100.0
-                                          END
+                                 END
                              ELSE pg_catalog.round(
                                      100.0 * r.completed_chunks / r.total_chunks,
                                      2)::double precision
@@ -225,7 +225,7 @@ SELECT c.run_id,
            WHEN c.remaining_chunks = 0 THEN COALESCE(c.completed_at, c.cancelled_at, pg_catalog.now())
            ELSE pg_catalog.now()
                + pg_catalog.make_interval(secs => c.estimated_remaining_ms / 1000.0)
-           END       AS estimated_completion_at,
+           END         AS estimated_completion_at,
        c.paused_at,
        c.max_retries,
        c.retry_backoff_ms,

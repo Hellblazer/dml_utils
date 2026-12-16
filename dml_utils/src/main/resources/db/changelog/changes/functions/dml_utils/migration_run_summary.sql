@@ -76,17 +76,17 @@ FROM dml_utils_data.migration_run AS r
     SELECT CASE
                WHEN coalesce(shard.has_reconciliation_shard, FALSE)
                    AND coalesce(shard.completed_chunks, 0)
-                       BETWEEN 0 AND r.total_chunks
+                        BETWEEN 0 AND r.total_chunks
                    AND (r.completed_at IS NULL
-                   OR (coalesce(shard.completed_chunks, 0)
-                       = r.total_chunks_completed
-                   AND coalesce(shard.rows_affected, 0)
-                       = r.total_rows_affected))
+                       OR (coalesce(shard.completed_chunks, 0)
+                               = r.total_chunks_completed
+                           AND coalesce(shard.rows_affected, 0)
+                               = r.total_rows_affected))
                    THEN TRUE
                ELSE FALSE
-               END                             AS trusts_shards,
+               END                                     AS trusts_shards,
            coalesce(shard.completed_chunks, 0)::bigint AS completed_chunks
-    FROM (SELECT pg_catalog.bool_or(progress.worker_pid = 0) AS has_reconciliation_shard,
+    FROM (SELECT pg_catalog.bool_or(progress.worker_pid = 0)       AS has_reconciliation_shard,
                  pg_catalog.sum(progress.completed_chunks)::bigint AS completed_chunks,
                  pg_catalog.sum(progress.rows_affected)::bigint    AS rows_affected
           FROM dml_utils_data.migration_run_worker_progress AS progress

@@ -19,11 +19,7 @@ import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.Migration
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunWorkerProgress.MIGRATION_RUN_WORKER_PROGRESS;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies the boundary-authoritative progress protocol: new runs get a
@@ -245,10 +241,10 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
                     .completeMigrationBoundary(context.configuration(), runId, 0L,
                             OffsetDateTime.now(), 3L);
             assertNotNull(context.select(MIGRATION_BOUNDARY.COMPLETED_AT)
-                    .from(MIGRATION_BOUNDARY)
-                    .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
-                    .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
-                    .fetchOne(MIGRATION_BOUNDARY.COMPLETED_AT),
+                            .from(MIGRATION_BOUNDARY)
+                            .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
+                            .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
+                            .fetchOne(MIGRATION_BOUNDARY.COMPLETED_AT),
                     "the boundary is completed inside the transaction");
             assertEquals(1, context.fetchCount(MIGRATION_RUN_WORKER_PROGRESS,
                             MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId)

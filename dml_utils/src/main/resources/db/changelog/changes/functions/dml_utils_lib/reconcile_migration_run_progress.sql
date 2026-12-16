@@ -58,7 +58,8 @@ BEGIN
                   WHERE next.run_id = boundary.run_id
                     AND next.boundary_no = boundary.boundary_no + 1);
 
-    DELETE FROM dml_utils_data.migration_run_worker_progress
+    DELETE
+    FROM dml_utils_data.migration_run_worker_progress
     WHERE run_id = i_run_id;
 
     INSERT INTO dml_utils_data.migration_run_worker_progress

@@ -63,7 +63,8 @@ BEGIN
     -- shard in the same transaction as the finalized run totals, so progress
     -- and summary reads agree with completed_at even if earlier shards were
     -- stale or missing.
-    DELETE FROM dml_utils_data.migration_run_worker_progress
+    DELETE
+    FROM dml_utils_data.migration_run_worker_progress
     WHERE run_id = i_run_id;
 
     INSERT INTO dml_utils_data.migration_run_worker_progress

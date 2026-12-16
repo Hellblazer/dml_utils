@@ -602,18 +602,6 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
-     * Progress-shard totals for one run.
-     *
-     * @param hasBaseline     whether the reconciliation/baseline shard exists
-     * @param completedChunks summed completed chunks
-     * @param rowsAffected    summed rows affected
-     * @param shardCount      number of shard rows
-     */
-    protected record ShardTotals(boolean hasBaseline, long completedChunks,
-                                 long rowsAffected, long shardCount) {
-    }
-
-    /**
      * Counts the run's completed boundaries.
      *
      * @param runId the run id
@@ -1266,5 +1254,17 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         } catch (Exception ignored) {
             call.cancel(true);
         }
+    }
+
+    /**
+     * Progress-shard totals for one run.
+     *
+     * @param hasBaseline     whether the reconciliation/baseline shard exists
+     * @param completedChunks summed completed chunks
+     * @param rowsAffected    summed rows affected
+     * @param shardCount      number of shard rows
+     */
+    protected record ShardTotals(boolean hasBaseline, long completedChunks,
+                                 long rowsAffected, long shardCount) {
     }
 }

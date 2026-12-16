@@ -363,8 +363,8 @@ class BaselineUpgradeTest extends UpgradeContract {
                 assertEquals(rowsBeforeResume, progressBefore.getTotalRowsAffected(),
                         "upgraded legacy progress derives rows from boundaries");
                 assertEquals(completedBeforeResume, Routines.migrationRunSummary(
-                                upgradedOwner.configuration(), label).getFirst()
-                        .getTotalChunksCompleted(),
+                                        upgradedOwner.configuration(), label).getFirst()
+                                .getTotalChunksCompleted(),
                         "upgraded legacy summary derives completed chunks from boundaries");
                 assertEquals(2, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run_leaf"
                                 + " WHERE (terminal_boundary_id).bigint_values IS NOT NULL"
@@ -425,8 +425,8 @@ class BaselineUpgradeTest extends UpgradeContract {
                 assertEquals(rowsAfter, progressAfter.getTotalRowsAffected(),
                         "finalized progress reports every completed row");
                 assertEquals(completedAfter, Routines.migrationRunSummary(
-                                finalOwnerDsl.configuration(), label).getFirst()
-                        .getTotalChunksCompleted(),
+                                        finalOwnerDsl.configuration(), label).getFirst()
+                                .getTotalChunksCompleted(),
                         "finalized summary reports every completed chunk");
                 assertEquals(1, scalar(owner,
                                 "SELECT count(*) FROM dml_utils_data.migration_run_worker_progress"
