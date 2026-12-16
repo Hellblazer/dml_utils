@@ -268,7 +268,8 @@ worker-pool execution model (ADR 0007). Reads the stored run settings (`sql_text
 `chunk_by`, `partition_wise`, key
 columns/kinds, `sleep_ms`, `max_retries`, `retry_backoff_ms`), requires
 `READ COMMITTED`, pins `standard_conforming_strings = on` for its session,
-checks the run's stored key-collation snapshot, prepares key render context once (or validates a blocks template once),
+resolves and checks key strategies through `migration_run_boundary_key` (which verifies the stored key and its collations),
+prepares the key render context once (or validates a blocks template once),
 and sets
 `application_name = 'dml_utils run <id> worker <n>'`.
 Each loop iteration checks cancel/pause/attempt-failed/coordinator-alive in one

@@ -147,8 +147,17 @@ BEGIN
     PERFORM dml_utils_lib.acquire_migration_run_processing_lock(i_run_id => l_run_id);
     -- Existing runs created before the sharded progress protocol have no
     -- baseline shard; backfill one from completed boundaries before workers
-    -- launch. Runs under the protocol already have it, so this is a no-op.
-    PERFORM dml_utils_lib.reconcile_migration_run_progress(i_run_id => l_run_id);
+    -- launch. Runs under the protocol already have it, so check the baseline
+    -- here and avoid calling the reconciliation routine at all on the common
+    -- path (the routine is large and a fresh coordinator session would pay to
+    -- compile it on every run).
+    IF NOT EXISTS (SELECT 1
+                   FROM dml_utils_data.migration_run_worker_progress AS progress
+                   WHERE progress.run_id = l_run_id
+                     AND progress.worker_pid = 0)
+    THEN
+        PERFORM dml_utils_lib.reconcile_migration_run_progress(i_run_id => l_run_id);
+    END IF;
     l_attempt_started_at := pg_catalog.clock_timestamp();
     IF l_partition_wise THEN
         l_calculation_lock_key := dml_utils_lib.migration_run_calculation_lock_key(

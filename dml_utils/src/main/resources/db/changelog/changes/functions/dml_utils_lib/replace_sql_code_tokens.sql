@@ -22,6 +22,29 @@ DECLARE
     l_clause_length                  integer;
     l_output                         text[]  := ARRAY []::text[];
 BEGIN
+    -- Fast path: with no quote, comment or dollar-quote syntax every position
+    -- is executable SQL, so plain replacements are equivalent and avoid
+    -- compiling the lexical scanner in a fresh worker session. Guard the
+    -- replacements too, so inserting one replacement cannot feed the other
+    -- token replacement (the slow path walks the original positions once).
+    IF pg_catalog.strpos(i_sql_text, '''') = 0
+        AND pg_catalog.strpos(i_sql_text, '"') = 0
+        AND pg_catalog.strpos(i_sql_text, '$') = 0
+        AND pg_catalog.strpos(i_sql_text, '--') = 0
+        AND pg_catalog.strpos(i_sql_text, '/*') = 0
+        AND pg_catalog.strpos(i_driving_table_replacement, '<driving_table>') = 0
+        AND pg_catalog.strpos(i_driving_table_replacement, '<chunking_clause>') = 0
+        AND pg_catalog.strpos(i_chunking_clause_replacement, '<driving_table>') = 0
+        AND pg_catalog.strpos(i_chunking_clause_replacement, '<chunking_clause>') = 0
+    THEN
+        RETURN pg_catalog.replace(
+                pg_catalog.replace(i_sql_text,
+                                   '<driving_table>',
+                                   i_driving_table_replacement),
+                '<chunking_clause>',
+                i_chunking_clause_replacement);
+    END IF;
+
     -- Replace the template tokens only where they occur in executable SQL.
     -- A token inside a comment or literal is data and must stay untouched;
     -- mask_sql_non_code marks which positions are code, and the other positions
