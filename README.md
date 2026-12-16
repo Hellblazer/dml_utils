@@ -296,8 +296,13 @@ FROM pg_stat_activity
 WHERE application_name LIKE 'dml_utils run 42 worker %';
 
 -- Run-level progress, rows and ETA:
-SELECT status, completed_chunks, total_chunks, percent_complete,
-       total_rows_affected, chunks_per_second, estimated_remaining_ms
+SELECT status,
+       completed_chunks,
+       total_chunks,
+       percent_complete,
+       total_rows_affected,
+       chunks_per_second,
+       estimated_remaining_ms
 FROM dml_utils.migration_run_progress(i_run_id => 42);
 ```
 

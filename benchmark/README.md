@@ -195,22 +195,22 @@ described below (older CSVs without them remain readable):
   and the noop template matches SELECTs against the driving source table);
 - it records `wal_records`, `wal_bytes` and `wal_sync` from `pg_stat_wal`;
 - while the run is active, a side `psql` loop samples every 200 ms:
-  - the maximum `age(backend_xmin)` over `pg_background` workers in
-    `pg_stat_activity`, recorded as `max_xmin_age`;
-  - the maximum active `pg_background` transaction wall-clock duration, using
-    `clock_timestamp() - xact_start` of sessions with a non-NULL `xact_start`,
-    in milliseconds, recorded as `max_worker_snapshot_ms` (the largest single
-    sample; a sample interval can miss shorter transactions);
-  - the peak number of `dml_utils run ... worker ...` backends waiting on any
-    lock (`wait_event_type = 'Lock'`), recorded as `max_worker_lock_waiters`;
-  - the number of samples with at least one worker waiting specifically on the
-    `migration_run` row lock, recorded as `migration_run_lock_wait_samples`,
-    and the peak simultaneous count of such workers, recorded as
-    `max_migration_run_lock_waiters`. The sampler counts ungranted tuple locks on
-    `dml_utils_data.migration_run` and `transactionid` waits whose blocker holds
-    a `migration_run` relation or tuple lock. Sampling is a side observation and
-    cannot catch every instant; pair it with `max_xmin_age` and end-to-end
-    timing.
+    - the maximum `age(backend_xmin)` over `pg_background` workers in
+      `pg_stat_activity`, recorded as `max_xmin_age`;
+    - the maximum active `pg_background` transaction wall-clock duration, using
+      `clock_timestamp() - xact_start` of sessions with a non-NULL `xact_start`,
+      in milliseconds, recorded as `max_worker_snapshot_ms` (the largest single
+      sample; a sample interval can miss shorter transactions);
+    - the peak number of `dml_utils run ... worker ...` backends waiting on any
+      lock (`wait_event_type = 'Lock'`), recorded as `max_worker_lock_waiters`;
+    - the number of samples with at least one worker waiting specifically on the
+      `migration_run` row lock, recorded as `migration_run_lock_wait_samples`,
+      and the peak simultaneous count of such workers, recorded as
+      `max_migration_run_lock_waiters`. The sampler counts ungranted tuple locks on
+      `dml_utils_data.migration_run` and `transactionid` waits whose blocker holds
+      a `migration_run` relation or tuple lock. Sampling is a side observation and
+      cannot catch every instant; pair it with `max_xmin_age` and end-to-end
+      timing.
 
 The identifying columns are `strategy`, `chunk_unit`, `chunk_size`, `threads`,
 `run`, `workload`, `partition_wise` and `pk_columns`, matching the timing CSV.

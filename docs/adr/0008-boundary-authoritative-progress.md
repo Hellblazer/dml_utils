@@ -98,7 +98,7 @@ bounded cache, not the source of truth.
 - `worker_pid = 0` is reserved for a **reconciliation/baseline shard**. It stores
   exact totals derived from completed chunk-start boundaries at protocol
   boundaries. The row is the marker that a run's shards are a trustworthy cache
-  of `migration_boundary`, so progress reads can aggregate at most O(threads)
+  of `migration_boundary`, so progress reads can aggregate at most O (threads)
   rows instead of scanning boundaries.
 - A new run inserts a zero-valued baseline shard in its creation transaction (in
   `populate_migration_boundaries`). A legacy run created before this protocol has
@@ -154,8 +154,8 @@ Behavior across lifecycle states:
 2. writes `total_chunks_completed`, `total_rows_affected`, `completed_at` and
    `paused_at = NULL` in one `UPDATE`, satisfying
    `migration_run_completed_progress_check` and time-order constraints;
-3. deletes every progress shard for the run and inserts one exact baseline shard
-   (`worker_pid = 0`) with the finalized totals. A second call is a no-op and
+3. deletes every progress shard for the run and inserts one exact baseline shard (`worker_pid = 0`) with the finalized
+   totals. A second call is a no-op and
    leaves timestamps and shards unchanged.
 
 This makes finalization independent of stale/missing shard rows and stale run
@@ -174,8 +174,8 @@ reconciliation and finalization helpers whose `search_path` is pinned to
 ## Alternatives rejected
 
 - **Boundary-only aggregation on every progress read (no cache).** Correct but
-  O(chunks) per progress/summary call on production-sized runs; the shard cache
-  keeps the normal path O(threads) while boundaries remain authoritative and
+  O (chunks) per progress/summary call on production-sized runs; the shard cache
+  keeps the normal path O (threads) while boundaries remain authoritative and
   drive the legacy/fallback path.
 - **Coordinator-batched counter updates.** A coordinator polling workers would
   either delay durable progress, lose counts on coordinator failure, or
@@ -200,7 +200,7 @@ reconciliation and finalization helpers whose `search_path` is pinned to
 - Schema changes are additive: new table, comments, set_updated_at trigger,
   grants and rollback files; existing public API signatures and output columns
   are unchanged except internal metadata columns now hold finalized totals.
-- Progress/summary query cost is O(shards) for protocol runs; legacy or
+- Progress/summary query cost is O (shards) for protocol runs; legacy or
   untrusted runs pay a boundary scan until reconciliation or finalization, which
   is bounded to legacy/fallback states.
 - Archive/delete cleanup relies on the FK cascade and the existing terminal-only
