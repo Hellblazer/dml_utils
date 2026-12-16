@@ -1,6 +1,7 @@
 package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -73,8 +74,9 @@ class AssertCallerCanSelectRelationTest extends PostgresTestBase {
     void rejectsRowLevelSecurityTheDefinerWouldBypass() throws Exception {
         createRlsProbe(false);
         try {
-            assertSqlState("55000", () -> dsl.execute(
-                    "SELECT " + SCHEMA + ".caller_select_rls_probe()"));
+            assertSqlState("55000", () -> dsl.select(DSL.function(
+                            DSL.name(SCHEMA, "caller_select_rls_probe"), Object.class))
+                    .fetch());
         } finally {
             dropRlsProbe();
         }
@@ -90,8 +92,9 @@ class AssertCallerCanSelectRelationTest extends PostgresTestBase {
     void acceptsRowLevelSecurityForcedOnTheDefiner() throws Exception {
         createRlsProbe(true);
         try {
-            assertDoesNotThrow(() -> dsl.execute(
-                    "SELECT " + SCHEMA + ".caller_select_rls_probe()"));
+            assertDoesNotThrow(() -> dsl.select(DSL.function(
+                            DSL.name(SCHEMA, "caller_select_rls_probe"), Object.class))
+                    .fetch());
         } finally {
             dropRlsProbe();
         }

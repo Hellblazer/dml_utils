@@ -191,15 +191,12 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
                 blockerStatement.execute("SELECT pg_advisory_xact_lock(" + blockKey
                         + ", 4242)");
                 call = CompletableFuture.runAsync(() -> {
-                    try (Connection owner = openOwnerConnection();
-                         Statement statement = owner.createStatement()) {
-                        statement.execute("CALL dml_utils.run_migration_chunks("
-                                + "i_sql_text => " + DSL.inline(TEMPLATE) + ", "
-                                + "i_driving_table_schema_name => " + DSL.inline(PARTITION_SCHEMA)
-                                + ", i_driving_table_name => '" + PARTITIONED_RANGE + "', "
-                                + "i_label => " + DSL.inline(label) + ", "
-                                + "i_chunk_size => 1, i_threads => 1, "
-                                + "i_partition_wise => true)");
+                    try (Connection owner = openOwnerConnection()) {
+                        DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
+                        io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
+                                ownerDsl.configuration(), TEMPLATE, PARTITION_SCHEMA,
+                                PARTITIONED_RANGE, label, 1, 1, "t",
+                                ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000);
                     } catch (SQLException error) {
                         throw new CompletionException(error);
                     }
@@ -437,9 +434,10 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
 
         try (Connection other = openTestConnection()) {
             other.setAutoCommit(false);
+            long calculationKey = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                    .migrationRunCalculationLockKey(dsl.configuration(), runId);
             try (Statement statement = other.createStatement()) {
-                statement.execute("SELECT pg_advisory_xact_lock("
-                        + "dml_utils_lib.migration_run_calculation_lock_key(" + runId + "))");
+                statement.execute("SELECT pg_advisory_xact_lock(" + calculationKey + ")");
 
                 assertSqlState("55000",
                         () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId));

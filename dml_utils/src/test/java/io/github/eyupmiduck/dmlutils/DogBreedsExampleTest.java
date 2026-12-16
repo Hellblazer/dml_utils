@@ -1,7 +1,7 @@
 package io.github.eyupmiduck.dmlutils;
 
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationBoundaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationRunSummaryRecord;
-import org.jooq.Record;
 import org.jooq.Table;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
@@ -11,8 +11,11 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.MigrationRunSummary.MIGRATION_RUN_SUMMARY;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -136,26 +139,27 @@ class DogBreedsExampleTest extends PostgresTestBase {
 
         // The terminal high-water boundary has no chunk to complete, so every
         // boundary must be completed or be the terminal one.
-        Record boundaries = dsl.fetchOne("""
-                WITH bounds AS (
-                    SELECT b.boundary_no,
-                           b.completed_at,
-                           max(b.boundary_no) OVER () AS max_no
-                    FROM dml_utils_data.migration_run AS r
-                             JOIN dml_utils_data.migration_boundary AS b ON b.run_id = r.run_id
-                    WHERE r.label = ?
-                      AND r.archived_at IS NULL)
-                SELECT count(*) AS total,
-                       count(DISTINCT boundary_no) AS distinct_no,
-                       bool_and(completed_at IS NOT NULL OR boundary_no = max_no)
-                           AS all_chunks_completed
-                FROM bounds
-                """, label);
-        int total = boundaries.get("total", Integer.class);
+        List<MigrationBoundaryRecord> boundaries = dsl.selectFrom(MIGRATION_BOUNDARY)
+                .where(MIGRATION_BOUNDARY.RUN_ID.in(
+                        dsl.select(MIGRATION_RUN.RUN_ID)
+                                .from(MIGRATION_RUN)
+                                .where(MIGRATION_RUN.LABEL.eq(label)
+                                        .and(MIGRATION_RUN.ARCHIVED_AT.isNull()))))
+                .fetch();
+        int total = boundaries.size();
         assertTrue(total > 0, "the example stores chunk boundaries");
-        assertEquals(total, boundaries.get("distinct_no", Integer.class),
+        Set<Long> distinctNumbers = boundaries.stream()
+                .map(MigrationBoundaryRecord::getBoundaryNo)
+                .collect(Collectors.toSet());
+        assertEquals(total, distinctNumbers.size(),
                 "the boundary query has no duplicate boundary_no values");
-        assertTrue(boundaries.get("all_chunks_completed", Boolean.class),
+        long maxNo = distinctNumbers.stream()
+                .mapToLong(Long::longValue)
+                .max()
+                .orElse(0L);
+        assertTrue(boundaries.stream().allMatch(boundary ->
+                        boundary.getCompletedAt() != null
+                                || boundary.getBoundaryNo().longValue() == maxNo),
                 "every chunk boundary completed (the terminal boundary has no chunk)");
     }
 }

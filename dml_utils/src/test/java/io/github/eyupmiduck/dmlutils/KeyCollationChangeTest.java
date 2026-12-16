@@ -2,6 +2,7 @@ package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -146,9 +147,9 @@ class KeyCollationChangeTest extends PostgresTestBase {
             assertSqlState("55000", () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(),
                     TEMPLATE, SCHEMA, PARTITIONED_TABLE, label, 2, 1, "t",
                     ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000));
-            assertEquals(0L, dsl.fetchOne("SELECT count(*) FROM " + SCHEMA + "."
-                                    + PARTITIONED_TABLE + " WHERE payload = 'done'")
-                            .get(0, Long.class),
+            assertEquals(0, dsl.fetchCount(
+                            DSL.table(DSL.name(SCHEMA, PARTITIONED_TABLE)),
+                            DSL.field(DSL.name("payload"), String.class).eq("done")),
                     "the rejected run must not process any chunk");
         } finally {
             executeAsOwner("DROP TABLE IF EXISTS " + SCHEMA + "."
@@ -169,8 +170,10 @@ class KeyCollationChangeTest extends PostgresTestBase {
         long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                 SCHEMA, TEST_ORDERED_KEY_TEXT.getName(), label, TEMPLATE, 1, 1,
                 ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
-        dsl.execute("UPDATE dml_utils_data.migration_run"
-                + " SET primary_key_collations = NULL WHERE run_id = ?", runId);
+        dsl.update(MIGRATION_RUN)
+                .setNull(MIGRATION_RUN.PRIMARY_KEY_COLLATIONS)
+                .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                .execute();
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, SCHEMA,
                 TEST_ORDERED_KEY_TEXT.getName(), label, 1, 1, "t",

@@ -3,6 +3,7 @@ package io.github.eyupmiduck.dmlutils;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.MigrationKeyPairValues;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.time.OffsetDateTime;
@@ -125,10 +126,12 @@ class MigrationKeyPairValuesTest extends PostgresTestBase {
                 new MigrationKeyRecord(null, null, null, new OffsetDateTime[]{end}, null),
                 new String[]{"timestamptz"});
 
-        assertEquals(start.toInstant(), dsl.fetchOne("SELECT ?::timestamptz", values.getOStartValues()[0])
-                .get(0, OffsetDateTime.class).toInstant());
-        assertEquals(end.toInstant(), dsl.fetchOne("SELECT ?::timestamptz", values.getOEndValues()[0])
-                .get(0, OffsetDateTime.class).toInstant());
+        assertEquals(start.toInstant(), dsl.select(
+                        DSL.inline(values.getOStartValues()[0]).cast(OffsetDateTime.class))
+                .fetchOne(0, OffsetDateTime.class).toInstant());
+        assertEquals(end.toInstant(), dsl.select(
+                        DSL.inline(values.getOEndValues()[0]).cast(OffsetDateTime.class))
+                .fetchOne(0, OffsetDateTime.class).toInstant());
     }
 
     /**

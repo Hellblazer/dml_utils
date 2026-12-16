@@ -1,11 +1,16 @@
 package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.changelogvalidator.testing.ChangelogTestSupport;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import liquibase.Liquibase;
 import liquibase.database.Database;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
@@ -15,6 +20,7 @@ import java.sql.Statement;
 import java.util.List;
 import java.util.UUID;
 
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -92,26 +98,32 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
      * @param primary {@code true} for a primary-key run, {@code false} for an
      *                ordered-key run
      */
-    private static void insertRun(Connection owner, int columns, String label, boolean primary)
-            throws SQLException {
-        StringBuilder names = new StringBuilder();
-        StringBuilder kinds = new StringBuilder();
-        for (int i = 1; i <= columns; i++) {
-            names.append(i > 1 ? "," : "").append("'k").append(i).append("'");
-            kinds.append(i > 1 ? "," : "").append("'text'");
+    private static void insertRun(Connection owner, int columns, String label, boolean primary) {
+        String[] names = new String[columns];
+        String[] kinds = new String[columns];
+        for (int i = 0; i < columns; i++) {
+            names[i] = "k" + (i + 1);
+            kinds[i] = "text";
         }
-        String strategy = primary ? "primary_key" : "ordered_key";
-        String keyColumns = primary
-                ? "primary_key_columns, primary_key_kinds"
-                : "ordered_key_index, ordered_key_columns, ordered_key_kinds";
-        String keyValues = (primary ? "" : "'src_idx', ")
-                + "ARRAY[" + names + "]::name[], ARRAY[" + kinds + "]::text[]";
-        try (Statement statement = owner.createStatement()) {
-            statement.execute("INSERT INTO dml_utils_data.migration_run (label, sql_text, chunk_size,"
-                    + " chunk_by, threads, driving_table_schema_name, driving_table_name,"
-                    + " " + keyColumns + ")"
-                    + " VALUES ('" + label + "', 'SELECT 1', 1, '" + strategy + "', 1, 'public', 'src',"
-                    + " " + keyValues + ")");
+        DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
+        var insert = ownerDsl.insertInto(MIGRATION_RUN)
+                .set(MIGRATION_RUN.LABEL, label)
+                .set(MIGRATION_RUN.SQL_TEXT, "SELECT 1")
+                .set(MIGRATION_RUN.CHUNK_SIZE, 1)
+                .set(MIGRATION_RUN.CHUNK_BY, primary
+                        ? ChunkingStrategy.primary_key : ChunkingStrategy.ordered_key)
+                .set(MIGRATION_RUN.THREADS, 1)
+                .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "public")
+                .set(MIGRATION_RUN.DRIVING_TABLE_NAME, "src");
+        if (primary) {
+            insert.set(MIGRATION_RUN.PRIMARY_KEY_COLUMNS, names)
+                    .set(MIGRATION_RUN.PRIMARY_KEY_KINDS, kinds)
+                    .execute();
+        } else {
+            insert.set(MIGRATION_RUN.ORDERED_KEY_INDEX, "src_idx")
+                    .set(MIGRATION_RUN.ORDERED_KEY_COLUMNS, names)
+                    .set(MIGRATION_RUN.ORDERED_KEY_KINDS, kinds)
+                    .execute();
         }
     }
 
@@ -156,9 +168,9 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                             "the installed " + check + " allows three columns");
                 }
                 for (boolean primary : new boolean[]{false, true}) {
-                    SQLException refused = assertThrows(SQLException.class,
+                    DataAccessException refused = assertThrows(DataAccessException.class,
                             () -> insertRun(owner, 4, "installed-four-" + primary, primary));
-                    assertEquals("23514", refused.getSQLState(),
+                    assertEquals("23514", sqlState(refused),
                             "check_violation: " + refused.getMessage());
                 }
 
@@ -179,9 +191,9 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
 
                 for (boolean primary : new boolean[]{false, true}) {
                     insertRun(owner, 4, "upgraded-four-" + primary, primary);
-                    SQLException five = assertThrows(SQLException.class,
+                    DataAccessException five = assertThrows(DataAccessException.class,
                             () -> insertRun(owner, 5, "upgraded-five-" + primary, primary));
-                    assertEquals("23514", five.getSQLState(),
+                    assertEquals("23514", sqlState(five),
                             "five columns stay refused: " + five.getMessage());
                 }
             }
@@ -223,9 +235,9 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                             "the new " + check + " allows four columns");
                 }
                 for (boolean primary : new boolean[]{false, true}) {
-                    SQLException five = assertThrows(SQLException.class,
+                    DataAccessException five = assertThrows(DataAccessException.class,
                             () -> insertRun(owner, 5, "window-five-" + primary, primary));
-                    assertEquals("23514", five.getSQLState(),
+                    assertEquals("23514", sqlState(five),
                             "five columns are refused while the check is NOT VALID: " + five.getMessage());
                     insertRun(owner, 4, "window-four-" + primary, primary);
                 }
@@ -241,8 +253,8 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                                     + " WHERE conname = '" + check + "' AND convalidated"),
                             check + " validates with the four-column row in place");
                 }
-                assertEquals(2, count(owner, "SELECT count(*) FROM dml_utils_data.migration_run"
-                                + " WHERE label LIKE 'window-four-%'"),
+                assertEquals(2, DSL.using(owner, SQLDialect.POSTGRES).fetchCount(MIGRATION_RUN,
+                                MIGRATION_RUN.LABEL.like("window-four-%")),
                         "the four-column rows recorded in the window are kept");
             }
         } finally {

@@ -157,7 +157,9 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
         executeAsOwner("GRANT EXECUTE ON FUNCTION public.dml_test_hostile_run(text) TO "
                 + TEST_USER + ", dml_utils_caller");
         try {
-            dsl.fetchOne("SELECT public.dml_test_hostile_run(?)", label);
+            dsl.select(DSL.function(DSL.name("public", "dml_test_hostile_run"),
+                            Object.class, DSL.val(label)))
+                    .fetch();
         } finally {
             executeAsOwner("DROP FUNCTION IF EXISTS public.dml_test_hostile_run(text)");
         }
@@ -246,7 +248,8 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
      */
     private String renderChunk(long runId, long boundaryNo, boolean hostile) {
         String function = hostile ? HOSTILE_WRAPPER : WRAPPER;
-        return dsl.fetchOne("SELECT " + function + "(?, ?)", runId, boundaryNo)
-                .get(0, String.class);
+        return dsl.select(DSL.function(DSL.name(function.split("\\.")), String.class,
+                        DSL.val(runId), DSL.val(boundaryNo)))
+                .fetchOne(0, String.class);
     }
 }

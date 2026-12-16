@@ -14,6 +14,7 @@ import liquibase.resource.ClassLoaderResourceAccessor;
 import liquibase.resource.ResourceAccessor;
 import org.jooq.DSLContext;
 import org.jooq.JSON;
+import org.jooq.SQLDialect;
 import org.jooq.Table;
 import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
@@ -24,12 +25,15 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
@@ -426,8 +430,10 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * @return the plan's {@code Node Type}
      */
     protected String planNodeType(JSON plan) {
-        return dsl.fetchOne("SELECT (?::json -> 0 -> 'Plan' ->> 'Node Type')",
-                plan.data()).get(0, String.class);
+        return dsl.select(DSL.jsonGetAttributeAsText(
+                        DSL.jsonGetAttribute(DSL.jsonGetElement(plan, 0), "Plan"),
+                        "Node Type"))
+                .fetchOne(0, String.class);
     }
 
     /**
@@ -750,69 +756,48 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * @param runId the run id
      */
     protected void assertRunConsistent(long runId) {
-        var row = dsl.fetchOne("""
-                SELECT run.total_chunks,
-                       run.total_chunks_completed,
-                       run.total_rows_affected,
-                       run.completed_at,
-                       run.cancelled_at,
-                       run.paused_at,
-                       (SELECT count(*)
-                        FROM dml_utils_data.migration_boundary AS b
-                        WHERE b.run_id = run.run_id
-                          AND EXISTS (SELECT 1
-                                      FROM dml_utils_data.migration_boundary AS next
-                                      WHERE next.run_id = b.run_id
-                                        AND next.boundary_no = b.boundary_no + 1)
-                          AND b.completed_at IS NOT NULL) AS completed_chunk_starts,
-                       (SELECT coalesce(sum(b.rows_affected), 0)
-                        FROM dml_utils_data.migration_boundary AS b
-                        WHERE b.run_id = run.run_id
-                          AND EXISTS (SELECT 1
-                                      FROM dml_utils_data.migration_boundary AS next
-                                      WHERE next.run_id = b.run_id
-                                        AND next.boundary_no = b.boundary_no + 1)
-                          AND b.completed_at IS NOT NULL) AS completed_rows,
-                       (SELECT count(*)
-                        FROM dml_utils_data.migration_boundary AS b
-                        WHERE b.run_id = run.run_id
-                          AND EXISTS (SELECT 1
-                                      FROM dml_utils_data.migration_boundary AS next
-                                      WHERE next.run_id = b.run_id
-                                        AND next.boundary_no = b.boundary_no + 1)
-                          AND b.completed_at IS NULL
-                          AND b.cancelled_at IS NULL) AS pending_chunk_starts,
-                       (SELECT count(*)
-                        FROM dml_utils_data.migration_boundary AS b
-                        WHERE b.run_id = run.run_id
-                          AND EXISTS (SELECT 1
-                                      FROM dml_utils_data.migration_boundary AS next
-                                      WHERE next.run_id = b.run_id
-                                        AND next.boundary_no = b.boundary_no + 1)) AS chunk_starts
-                FROM dml_utils_data.migration_run AS run
-                WHERE run.run_id = ?
-                """, runId);
-        assertNotNull(row, () -> "no migration run " + runId);
-        long totalChunks = row.get("total_chunks", Long.class);
-        long completedChunkStarts = row.get("completed_chunk_starts", Long.class);
-        long completedRows = row.get("completed_rows", Long.class);
-        long pendingChunkStarts = row.get("pending_chunk_starts", Long.class);
-        long chunkStarts = row.get("chunk_starts", Long.class);
-        assertEquals(chunkStarts, totalChunks,
+        MigrationRunRecord run = migrationRun(runId);
+        List<MigrationBoundaryRecord> rows = boundaries(runId);
+        Set<Long> boundaryNumbers = new HashSet<>();
+        for (MigrationBoundaryRecord boundary : rows) {
+            boundaryNumbers.add(boundary.getBoundaryNo());
+        }
+
+        long chunkStarts = 0;
+        long completedChunkStarts = 0;
+        long completedRows = 0;
+        long pendingChunkStarts = 0;
+        for (MigrationBoundaryRecord boundary : rows) {
+            if (!boundaryNumbers.contains(boundary.getBoundaryNo() + 1)) {
+                continue;
+            }
+            chunkStarts++;
+            if (boundary.getCompletedAt() != null) {
+                completedChunkStarts++;
+                if (boundary.getRowsAffected() != null) {
+                    completedRows += boundary.getRowsAffected();
+                }
+            } else if (boundary.getCancelledAt() == null) {
+                pendingChunkStarts++;
+            }
+        }
+
+        long pending = pendingChunkStarts;
+        long completed = completedChunkStarts;
+        long rowsAffected = completedRows;
+        assertEquals(chunkStarts, run.getTotalChunks(),
                 () -> "total_chunks must match chunk starts for run " + runId);
-        assertEquals(completedChunkStarts, row.get("total_chunks_completed", Long.class),
+        assertEquals(completed, run.getTotalChunksCompleted(),
                 () -> "total_chunks_completed must match completed chunk starts for run " + runId);
-        assertEquals(completedRows, row.get("total_rows_affected", Long.class),
+        assertEquals(rowsAffected, run.getTotalRowsAffected(),
                 () -> "total_rows_affected must equal the sum of completed rows_affected for run "
                         + runId);
-        OffsetDateTime completedAt = row.get("completed_at", OffsetDateTime.class);
-        OffsetDateTime cancelledAt = row.get("cancelled_at", OffsetDateTime.class);
-        OffsetDateTime pausedAt = row.get("paused_at", OffsetDateTime.class);
+        OffsetDateTime completedAt = run.getCompletedAt();
         if (completedAt != null) {
-            assertEquals(0L, pendingChunkStarts,
+            assertEquals(0L, pending,
                     () -> "a completed run must have no pending chunk starts: " + runId);
         }
-        if (cancelledAt == null && pausedAt == null && pendingChunkStarts == 0L) {
+        if (run.getCancelledAt() == null && run.getPausedAt() == null && pending == 0L) {
             assertNotNull(completedAt,
                     () -> "a run with every chunk complete and no pause/cancel must complete: "
                             + runId);
@@ -1004,16 +989,26 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      */
     protected int coordinatorPid(String label) throws InterruptedException {
         for (int attempt = 0; attempt < 400; attempt++) {
-            org.jooq.Record row = dsl.fetchOne(
-                    "SELECT pid FROM pg_catalog.pg_stat_activity"
-                            + " WHERE datname = pg_catalog.current_database()"
-                            + " AND pid <> pg_catalog.pg_backend_pid()"
-                            + " AND query LIKE '%run_migration_chunks%'"
-                            + " AND query LIKE ?"
-                            + " ORDER BY pid LIMIT 1",
-                    "%" + label + "%");
-            if (row != null) {
-                return row.get(0, Integer.class);
+            Long runId = dsl.fetchValue(MIGRATION_RUN.RUN_ID,
+                    MIGRATION_RUN.LABEL.eq(label));
+            if (runId != null) {
+                Long key = Routines.migrationRunProcessingLockKey(dsl.configuration(), runId);
+                if (key != null) {
+                    org.jooq.Record row = dsl.fetchOne(
+                            "SELECT pid FROM pg_catalog.pg_locks"
+                                    + " WHERE locktype = 'advisory' AND granted"
+                                    + " AND objsubid = 1"
+                                    + " AND database = (SELECT oid FROM pg_catalog.pg_database"
+                                    + "                 WHERE datname = pg_catalog.current_database())"
+                                    + " AND classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)"
+                                    + " AND objid = ((?::bigint & 4294967295::bigint)::oid)"
+                                    + " AND pid <> pg_catalog.pg_backend_pid()"
+                                    + " LIMIT 1",
+                            key, key);
+                    if (row != null) {
+                        return row.get(0, Integer.class);
+                    }
+                }
             }
             Thread.sleep(25);
         }
@@ -1139,16 +1134,15 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
-     * Starts a top-level CALL on a fresh connection in a background thread.
+     * Starts a jOOQ call on a fresh connection in a background thread.
      *
-     * @param callSql the CALL statement
-     * @return a future that completes when the CALL returns
+     * @param call the top-level call, invoked with a context on the fresh connection
+     * @return a future that completes when the call returns
      */
-    protected CompletableFuture<Void> startCallAsync(String callSql) {
+    protected CompletableFuture<Void> startCallAsync(Consumer<DSLContext> call) {
         return CompletableFuture.runAsync(() -> {
-            try (Connection connection = openTestConnection();
-                 Statement statement = connection.createStatement()) {
-                statement.execute(callSql);
+            try (Connection connection = openTestConnection()) {
+                call.accept(DSL.using(connection, SQLDialect.POSTGRES));
             } catch (SQLException error) {
                 throw new CompletionException(error);
             }
@@ -1168,7 +1162,8 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         }
         if (!call.isDone() && label != null) {
             try {
-                dsl.execute("SELECT dml_utils.cancel_migration_run(?)", label);
+                io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.cancelMigrationRun(
+                        dsl.configuration(), label);
             } catch (RuntimeException ignored) {
                 // Best effort cleanup.
             }

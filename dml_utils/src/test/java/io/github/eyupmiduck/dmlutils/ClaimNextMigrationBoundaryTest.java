@@ -279,12 +279,13 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
             assertNotNull(claim.getOBoundaryNo());
 
             second.setAutoCommit(true);
-            try (Statement statement = second.createStatement()) {
-                statement.execute("SET lock_timeout = '100ms'");
-                statement.execute("INSERT INTO dml_utils_data.migration_error"
-                        + " (run_id, boundary_no, sqlstate, message) VALUES ("
-                        + runId + ", " + claim.getOBoundaryNo() + ", '55000', 'probe')");
-            }
+            DSLContext secondDsl = DSL.using(second, SQLDialect.POSTGRES);
+            secondDsl.execute("SET lock_timeout = '100ms'");
+            secondDsl.insertInto(MIGRATION_ERROR,
+                            MIGRATION_ERROR.RUN_ID, MIGRATION_ERROR.BOUNDARY_NO,
+                            MIGRATION_ERROR.SQLSTATE, MIGRATION_ERROR.MESSAGE)
+                    .values(runId, claim.getOBoundaryNo(), "55000", "probe")
+                    .execute();
             assertEquals(1, dsl.fetchCount(MIGRATION_ERROR,
                             MIGRATION_ERROR.RUN_ID.eq(runId)),
                     "the foreign-key check must not wait behind the claim");

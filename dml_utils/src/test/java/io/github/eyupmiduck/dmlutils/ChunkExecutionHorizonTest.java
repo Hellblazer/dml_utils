@@ -2,7 +2,6 @@ package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
 import org.jooq.Record;
-import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +11,6 @@ import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -79,21 +77,12 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
     @Test
     void workerSnapshotsAdvanceAndMidRunVacuumReclaimsDeadTuples() throws Exception {
         String label = uniqueLabel("horizon");
-        String call = "CALL dml_utils.run_migration_chunks("
-                + DSL.inline(TEMPLATE) + ", "
-                + DSL.inline(schema(TEST_BIGINT)) + ", "
-                + DSL.inline(name(TEST_BIGINT)) + ", "
-                + DSL.inline(label) + ", " + CHUNK_SIZE + ", " + THREADS
-                + ", 't', 'primary_key', 1, " + SLEEP_MS
-                + ", NULL, false, 3, 1000)";
-        CompletableFuture<Void> run = CompletableFuture.runAsync(() -> {
-            try (Connection connection = openTestConnection();
-                 Statement statement = connection.createStatement()) {
-                statement.execute(call);
-            } catch (SQLException error) {
-                throw new CompletionException(error);
-            }
-        });
+        CompletableFuture<Void> run = startCallAsync(context ->
+                io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
+                        context.configuration(), TEMPLATE, schema(TEST_BIGINT),
+                        name(TEST_BIGINT), label, CHUNK_SIZE, THREADS, "t",
+                        io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy
+                                .primary_key, 1, SLEEP_MS, null, false, 3, 1000));
 
         try {
             long runId = awaitRun(label);

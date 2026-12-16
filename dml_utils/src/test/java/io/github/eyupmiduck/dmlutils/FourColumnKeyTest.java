@@ -17,6 +17,7 @@ import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.Migration
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestChunksFour.TEST_CHUNKS_FOUR;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestChunksFourByteaFirst.TEST_CHUNKS_FOUR_BYTEA_FIRST;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestChunksPartitioned.TEST_CHUNKS_PARTITIONED;
+import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestChunksPartitionedM1.TEST_CHUNKS_PARTITIONED_M1;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -85,8 +86,8 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
         assertEquals(ROWS, dsl.fetchCount(TEST_CHUNKS_FOUR), "plain table rows");
         assertEquals(ROWS, dsl.fetchCount(TEST_CHUNKS_FOUR_BYTEA_FIRST), "bytea-first table rows");
         assertEquals(ROWS, dsl.fetchCount(TEST_CHUNKS_PARTITIONED), "partitioned table rows");
-        assertEquals(ROWS / 2, dsl.fetchOne("SELECT count(*) FROM " + SCHEMA
-                + ".test_chunks_partitioned_m1").get(0, Integer.class), "rows under model m1");
+        assertEquals(ROWS / 2, dsl.fetchCount(TEST_CHUNKS_PARTITIONED_M1),
+                "rows under model m1");
     }
 
     /**

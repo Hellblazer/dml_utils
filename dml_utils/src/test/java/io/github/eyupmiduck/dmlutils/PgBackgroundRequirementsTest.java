@@ -1,11 +1,15 @@
 package io.github.eyupmiduck.dmlutils;
 
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
-import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.UUID;
 
@@ -32,23 +36,21 @@ class PgBackgroundRequirementsTest extends PostgresTestBase {
     void rejectsThreadsOverPgBackgroundMaxWorkersBeforeCreatingARun() throws Exception {
         seedBigint(1);
         String label = uniqueLabel("pg-background-max-workers");
-        try (Connection connection = openTestConnection();
-             Statement statement = connection.createStatement()) {
+        try (Connection connection = openTestConnection()) {
+            DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
             // Call a pg_background function first so the extension library is loaded
             // and its max_workers GUC exists in this session.
-            statement.execute("SELECT count(*) FROM public.pg_background_stats()");
-            statement.execute("SET pg_background.max_workers = 2");
-            SQLException failure = assertThrows(SQLException.class, () -> statement.execute(
-                    "CALL dml_utils.run_migration_chunks("
-                            + "i_sql_text => " + DSL.inline(TEMPLATE) + ", "
-                            + "i_driving_table_schema_name => " + DSL.inline(schema(TEST_BIGINT)) + ", "
-                            + "i_driving_table_name => " + DSL.inline(name(TEST_BIGINT)) + ", "
-                            + "i_label => " + DSL.inline(label) + ", "
-                            + "i_chunk_size => 1, i_threads => 3)"));
-            assertEquals("22023", failure.getSQLState(),
+            context.fetchOne("SELECT count(*) FROM public.pg_background_stats()");
+            context.execute("SET pg_background.max_workers = 2");
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.runMigrationChunks(context.configuration(), TEMPLATE,
+                            schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 3, "t",
+                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+            assertEquals("22023", sqlState(failure),
                     () -> "unexpected failure: " + failure.getMessage());
-            assertTrue(failure.getMessage().contains("pg_background.max_workers"),
-                    () -> "the error should name pg_background.max_workers: " + failure.getMessage());
+            Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+            assertTrue(cause.getMessage().contains("pg_background.max_workers"),
+                    () -> "the error should name pg_background.max_workers: " + cause.getMessage());
         }
         assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
                 "a rejected thread count must not create a run");

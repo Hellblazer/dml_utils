@@ -3,8 +3,13 @@ package io.github.eyupmiduck.dmlutils;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationErrorRecord;
+import org.jooq.Field;
+import org.jooq.Table;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
@@ -60,10 +65,15 @@ class KeyMutationContractTest extends PostgresTestBase {
 
             long runId = runId(label);
             assertTrue(runCompleted(runId), "the re-keying run completes");
-            long sumN = dsl.fetchOne("SELECT sum(n)::bigint FROM " + SCHEMA + "."
-                    + REKEY_TABLE).get(0, Long.class);
-            long maxN = dsl.fetchOne("SELECT max(n)::bigint FROM " + SCHEMA + "."
-                    + REKEY_TABLE).get(0, Long.class);
+            Table<?> rekeyTable = DSL.table(DSL.name(SCHEMA, REKEY_TABLE));
+            Field<Integer> n = DSL.field(DSL.name("n"), Integer.class);
+            long sumN = dsl.select(DSL.sum(n))
+                    .from(rekeyTable)
+                    .fetchOne(0, BigDecimal.class)
+                    .longValue();
+            int maxN = dsl.select(DSL.max(n))
+                    .from(rekeyTable)
+                    .fetchOne(0, Integer.class);
             assertTrue(sumN > 100, "rows moved into later pending ranges are processed again");
             assertTrue(maxN > 1, "at least one row is processed more than once");
             assertEquals(migrationRun(runId).getTotalRowsAffected().longValue(), sumN,

@@ -3,8 +3,11 @@ package io.github.eyupmiduck.dmlutils;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
 import org.jooq.TableField;
 import org.jooq.exception.DataAccessException;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -12,8 +15,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.sql.Connection;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -149,17 +150,49 @@ class MigrationRunLeafGuardTest extends PostgresTestBase {
         long otherRunId = insertRun(true, ChunkingStrategy.primary_key);
         insertLeaf(runId, 1, null);
 
-        for (String assignment : List.of(
-                "leaf_ordinal = leaf_ordinal + 100",
-                "leaf_schema_name = leaf_schema_name || '_x'",
-                "leaf_name = leaf_name || '_x'",
-                "leaf_oid = 900002::oid",
-                "leaf_bound = 'FOR VALUES IN (99)'",
-                "created_at = created_at - interval '1 hour'",
-                "run_id = " + otherRunId)) {
-            assertRejected("22023", "identity is immutable", () -> dsl.execute(
-                    "UPDATE dml_utils_data.migration_run_leaf SET " + assignment
-                            + " WHERE run_id = ? AND leaf_ordinal = 1", runId));
+        List<Executable> updates = List.of(
+                () -> dsl.update(MIGRATION_RUN_LEAF)
+                        .set(MIGRATION_RUN_LEAF.LEAF_ORDINAL,
+                                MIGRATION_RUN_LEAF.LEAF_ORDINAL.add(100))
+                        .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
+                        .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
+                        .execute(),
+                () -> dsl.update(MIGRATION_RUN_LEAF)
+                        .set(MIGRATION_RUN_LEAF.LEAF_SCHEMA_NAME,
+                                MIGRATION_RUN_LEAF.LEAF_SCHEMA_NAME.concat("_x"))
+                        .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
+                        .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
+                        .execute(),
+                () -> dsl.update(MIGRATION_RUN_LEAF)
+                        .set(MIGRATION_RUN_LEAF.LEAF_NAME,
+                                MIGRATION_RUN_LEAF.LEAF_NAME.concat("_x"))
+                        .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
+                        .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
+                        .execute(),
+                () -> dsl.update(MIGRATION_RUN_LEAF)
+                        .set(MIGRATION_RUN_LEAF.LEAF_OID, 900002L)
+                        .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
+                        .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
+                        .execute(),
+                () -> dsl.update(MIGRATION_RUN_LEAF)
+                        .set(MIGRATION_RUN_LEAF.LEAF_BOUND, "FOR VALUES IN (99)")
+                        .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
+                        .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
+                        .execute(),
+                () -> dsl.update(MIGRATION_RUN_LEAF)
+                        .set(MIGRATION_RUN_LEAF.CREATED_AT,
+                                DSL.field("{0} - interval '1 hour'", OffsetDateTime.class,
+                                        MIGRATION_RUN_LEAF.CREATED_AT))
+                        .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
+                        .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
+                        .execute(),
+                () -> dsl.update(MIGRATION_RUN_LEAF)
+                        .set(MIGRATION_RUN_LEAF.RUN_ID, otherRunId)
+                        .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
+                        .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
+                        .execute());
+        for (Executable update : updates) {
+            assertRejected("22023", "identity is immutable", update);
         }
     }
 
@@ -244,22 +277,25 @@ class MigrationRunLeafGuardTest extends PostgresTestBase {
         try (Connection holder = openTestConnection();
              Connection closer = openTestConnection()) {
             holder.setAutoCommit(false);
-            try (Statement insert = holder.createStatement()) {
-                insert.execute("""
-                        INSERT INTO dml_utils_data.migration_run_leaf
-                            (run_id, leaf_ordinal, leaf_schema_name, leaf_name, leaf_oid,
-                             leaf_bound)
-                        VALUES (%d, 1, '%s', '%s_1', 100001::oid, 'FOR VALUES IN (1)')
-                        """.formatted(runId, FIXTURE_SCHEMA, FIXTURE_TABLE));
-            }
+            DSLContext holderDsl = DSL.using(holder, SQLDialect.POSTGRES);
+            holderDsl.insertInto(MIGRATION_RUN_LEAF,
+                            MIGRATION_RUN_LEAF.RUN_ID, MIGRATION_RUN_LEAF.LEAF_ORDINAL,
+                            MIGRATION_RUN_LEAF.LEAF_SCHEMA_NAME,
+                            MIGRATION_RUN_LEAF.LEAF_NAME,
+                            MIGRATION_RUN_LEAF.LEAF_OID, MIGRATION_RUN_LEAF.LEAF_BOUND)
+                    .values(runId, 1, FIXTURE_SCHEMA, FIXTURE_TABLE + "_1",
+                            100001L, "FOR VALUES IN (1)")
+                    .execute();
 
-            try (Statement close = closer.createStatement()) {
-                close.execute("SET lock_timeout = '1s'");
-                SQLException error = assertThrows(SQLException.class, () -> close.execute(
-                        "UPDATE dml_utils_data.migration_run"
-                                + " SET cancelled_at = pg_catalog.clock_timestamp()"
-                                + " WHERE run_id = " + runId));
-                assertEquals("55P03", error.getSQLState(),
+            DSLContext closerDsl = DSL.using(closer, SQLDialect.POSTGRES);
+            closerDsl.execute("SET lock_timeout = '1s'");
+            try {
+                DataAccessException error = assertThrows(DataAccessException.class,
+                        () -> closerDsl.update(MIGRATION_RUN)
+                                .set(MIGRATION_RUN.CANCELLED_AT, OffsetDateTime.now())
+                                .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                                .execute());
+                assertEquals("55P03", sqlState(error),
                         () -> "unexpected error: " + error.getMessage());
             } finally {
                 holder.rollback();

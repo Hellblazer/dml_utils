@@ -2,6 +2,8 @@ package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationBoundaryRecord;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.MigrationKeyPairValues;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
 import org.jooq.Table;
@@ -16,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunLeaf.MIGRATION_RUN_LEAF;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestByteaCompositePk.TEST_BYTEA_COMPOSITE_PK;
@@ -244,14 +247,18 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
             assertEquals(compositeRows(EDGE_KEYS), sorted(rows),
                     "every row lands in exactly one chunk under the hostile settings");
 
-            String[] hex = hostile.fetchOne(
-                    "SELECT o_start_values FROM dml_utils_lib.migration_key_pair_values("
-                            + "(SELECT boundary_id FROM dml_utils_data.migration_boundary"
-                            + " WHERE run_id = ? AND boundary_no = 1),"
-                            + " (SELECT boundary_id FROM dml_utils_data.migration_boundary"
-                            + " WHERE run_id = ? AND boundary_no = 2), ARRAY['text','text','bytea'])",
-                    hostileRun, hostileRun).get(0, String[].class);
-            assertArrayEquals(new String[]{"t0", "a", "01"}, hex,
+            MigrationBoundaryRecord start = hostile.selectFrom(MIGRATION_BOUNDARY)
+                    .where(MIGRATION_BOUNDARY.RUN_ID.eq(hostileRun))
+                    .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(1L))
+                    .fetchOne();
+            MigrationBoundaryRecord end = hostile.selectFrom(MIGRATION_BOUNDARY)
+                    .where(MIGRATION_BOUNDARY.RUN_ID.eq(hostileRun))
+                    .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(2L))
+                    .fetchOne();
+            MigrationKeyPairValues pair = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                    .migrationKeyPairValues(hostile.configuration(), start.getBoundaryId(),
+                            end.getBoundaryId(), TEXT_TEXT_BYTEA);
+            assertArrayEquals(new String[]{"t0", "a", "01"}, pair.getOStartValues(),
                     "the sixth key of the first prefix is the first boundary after the start, as bare hex");
         }
     }

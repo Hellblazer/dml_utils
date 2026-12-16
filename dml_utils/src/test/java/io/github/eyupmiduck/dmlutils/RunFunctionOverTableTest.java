@@ -290,12 +290,9 @@ class RunFunctionOverTableTest extends PostgresTestBase {
                 ChunkingStrategy.ordered_key, 1, 0,
                 "test_ordered_key_created_at_id_idx", false, 3, 1000);
 
-        String orderedLabel = "function:" + dsl.fetchOne("""
-                        SELECT pg_catalog.json_build_array(?, ?, ?, ?, CAST(? AS text), ?,
-                                                           CAST(? AS text), ?)::text
-                        """, schema(TEST_ORDERED_KEY), name(TEST_ORDERED_KEY), FN_SCHEMA,
-                "mark_ordered_key", null, "ordered_key",
-                "test_ordered_key_created_at_id_idx", false).get(0, String.class);
+        String orderedLabel = "function:[\"dml_utils_fixtures\", \"test_ordered_key\","
+                + " \"public\", \"mark_ordered_key\", null, \"ordered_key\","
+                + " \"test_ordered_key_created_at_id_idx\", false]";
         assertEquals(1, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(orderedLabel)),
                 "the ordered-key run uses the eight-component derived label");
 
@@ -313,12 +310,9 @@ class RunFunctionOverTableTest extends PostgresTestBase {
                 name(TEST_PARTITIONED_RANGE), FN_SCHEMA, "mark_partitioned", 1, 1, null, null,
                 ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000);
 
-        String partitionLabel = "function:" + dsl.fetchOne("""
-                                SELECT pg_catalog.json_build_array(?, ?, ?, ?, CAST(? AS text), ?,
-                                                                   CAST(? AS text), ?)::text
-                                """, schema(TEST_PARTITIONED_RANGE), name(TEST_PARTITIONED_RANGE),
-                        FN_SCHEMA, "mark_partitioned", null, "primary_key", null, true)
-                .get(0, String.class);
+        String partitionLabel = "function:[\"dml_utils_fixtures\","
+                + " \"test_partitioned_range\", \"public\", \"mark_partitioned\", null,"
+                + " \"primary_key\", null, true]";
         assertEquals(1, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(partitionLabel)),
                 "the partition-wise run appends the flag even without an index");
         assertEquals(3, payloadCount(TEST_PARTITIONED_RANGE, "done"),

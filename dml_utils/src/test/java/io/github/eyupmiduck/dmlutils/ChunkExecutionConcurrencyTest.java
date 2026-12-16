@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ThreadLocalRandom;
@@ -43,7 +42,7 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
     private static final String SLOW_TEXT_FUNCTION = "public.ce_concurrency_slow(text)";
 
     /**
-     * Builds a top-level CALL for a primary-key run.
+     * Starts a primary-key run asynchronously through the generated routine.
      *
      * @param template    the chunk template
      * @param tableSchema the driving schema
@@ -51,16 +50,14 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
      * @param label       the run label
      * @param chunkSize   the chunk size
      * @param threads     the thread count
-     * @return the CALL statement
+     * @return the asynchronous call
      */
-    private static String callSql(String template, String tableSchema, String tableName,
-                                  String label, int chunkSize, int threads) {
-        return "CALL dml_utils.run_migration_chunks("
-                + DSL.inline(template) + ", "
-                + DSL.inline(tableSchema) + ", "
-                + DSL.inline(tableName) + ", "
-                + DSL.inline(label) + ", " + chunkSize + ", " + threads
-                + ", 't', 'primary_key', 1, 0, NULL, false, 3, 1000)";
+    private CompletableFuture<Void> startRun(String template, String tableSchema,
+                                             String tableName, String label,
+                                             int chunkSize, int threads) {
+        return startCallAsync(context -> Routines.runMigrationChunks(context.configuration(),
+                template, tableSchema, tableName, label, chunkSize, threads, "t",
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
     }
 
     /**
@@ -119,12 +116,12 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                 + " RETURNING id)"
                 + " SELECT public.ce_concurrency_slow(i.id) FROM inserted AS i";
 
-        CompletableFuture<Void> runA = startCallAsync(callSql(templateA, schema(TEST_BIGINT),
-                name(TEST_BIGINT), labelA, 1, 2));
+        CompletableFuture<Void> runA = startRun(templateA, schema(TEST_BIGINT),
+                name(TEST_BIGINT), labelA, 1, 2);
         CompletableFuture<Void> runB = null;
         try {
-            runB = startCallAsync(callSql(templateB, schema(TEST_TEXT),
-                    name(TEST_TEXT), labelB, 1, 2));
+            runB = startRun(templateB, schema(TEST_TEXT),
+                    name(TEST_TEXT), labelB, 1, 2);
 
             long runAId = awaitRun(labelA);
             long runBId = awaitRun(labelB);
@@ -192,8 +189,8 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                 + " SELECT t.id FROM <driving_table> WHERE <chunking_clause>"
                 + " RETURNING id)"
                 + " SELECT public.ce_concurrency_slow(i.id) FROM inserted AS i";
-        CompletableFuture<Void> first = startCallAsync(callSql(template, schema(TEST_BIGINT),
-                name(TEST_BIGINT), label, 1, 2));
+        CompletableFuture<Void> first = startRun(template, schema(TEST_BIGINT),
+                name(TEST_BIGINT), label, 1, 2);
         try {
             long runId = awaitRun(label);
             awaitWorkerOfRun(runId);
@@ -225,8 +222,12 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
      */
     @Test
     void leafCalculationLockDoesNotBlockAnotherRunsProcessing() throws Exception {
-        dsl.execute("INSERT INTO dml_utils_fixtures.test_partitioned_range (id, payload)"
-                + " VALUES (0, 'p'), (100, 'p'), (200, 'p')");
+        dsl.insertInto(TEST_PARTITIONED_RANGE,
+                        TEST_PARTITIONED_RANGE.ID, TEST_PARTITIONED_RANGE.PAYLOAD)
+                .values(0L, "p")
+                .values(100L, "p")
+                .values(200L, "p")
+                .execute();
         dsl.execute("INSERT INTO dml_utils_fixtures.test_bigint (id)"
                 + " SELECT g FROM generate_series(1, 6) AS g");
         String calcLabel = uniqueLabel("calc-lock");
@@ -262,10 +263,11 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                     + " EXECUTE FUNCTION public.ce_calc_block()");
 
             calculation = CompletableFuture.runAsync(() -> {
-                try (Connection connection = openTestConnection();
-                     Statement statement = connection.createStatement()) {
-                    statement.execute("SELECT dml_utils_lib.calculate_migration_run_boundaries("
-                            + calcRunId + ")");
+                try (Connection connection = openTestConnection()) {
+                    DSLContext calculationDsl = DSL.using(connection, SQLDialect.POSTGRES);
+                    io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                            .calculateMigrationRunBoundaries(calculationDsl.configuration(),
+                                    calcRunId);
                 } catch (SQLException error) {
                     throw new CompletionException(error);
                 }

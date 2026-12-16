@@ -15,6 +15,7 @@ import java.time.OffsetDateTime;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
@@ -308,10 +309,15 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
                 }
                 Thread.sleep(50);
             }
-            String observed = probe.fetchOne("SELECT coalesce(string_agg(r.label || ':'"
-                            + " || r.total_chunks_completed || ':' || r.run_id, ','), 'no runs')"
-                            + " FROM dml_utils_data.migration_run AS r WHERE r.label = ?", label)
-                    .get(0, String.class);
+            java.util.List<MigrationRunRecord> observedRuns = probe
+                    .selectFrom(MIGRATION_RUN)
+                    .where(MIGRATION_RUN.LABEL.eq(label))
+                    .fetch();
+            String observed = observedRuns.isEmpty() ? "no runs"
+                    : observedRuns.stream()
+                            .map(run -> run.getLabel() + ":"
+                                    + run.getTotalChunksCompleted() + ":" + run.getRunId())
+                            .collect(Collectors.joining(","));
             return fail("the chunk worker for " + label
                     + " did not take the advisory lock; observed " + observed);
         } catch (SQLException error) {

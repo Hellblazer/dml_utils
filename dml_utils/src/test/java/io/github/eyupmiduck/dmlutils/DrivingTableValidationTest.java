@@ -47,13 +47,11 @@ class DrivingTableValidationTest extends PostgresTestBase {
             session.execute("INSERT INTO dml_temp_probe (id) VALUES (1)");
             String tempSchema = session.fetchOne(
                     "SELECT pg_my_temp_schema()::regnamespace::text").get(0, String.class);
-            String call = "CALL dml_utils.run_migration_chunks("
-                    + "i_sql_text => " + DSL.inline(TEMPLATE) + ", "
-                    + "i_driving_table_schema_name => " + DSL.inline(tempSchema) + ", "
-                    + "i_driving_table_name => 'dml_temp_probe', "
-                    + "i_label => " + DSL.inline(label) + ", i_chunk_size => 1, i_threads => 1)";
 
-            assertSqlState("0A000", () -> session.execute(call));
+            assertSqlState("0A000", () -> Routines.runMigrationChunks(
+                    session.configuration(), TEMPLATE, tempSchema, "dml_temp_probe",
+                    label, 1, 1, "t", ChunkingStrategy.primary_key, 1, 0, null,
+                    false, 3, 1000));
         }
         assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
                 "a rejected temporary table must not create a run");

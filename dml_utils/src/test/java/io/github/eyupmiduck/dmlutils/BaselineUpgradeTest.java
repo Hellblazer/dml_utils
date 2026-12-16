@@ -3,7 +3,12 @@ package io.github.eyupmiduck.dmlutils;
 import io.github.eyupmiduck.changelogvalidator.testing.ProjectProfile;
 import io.github.eyupmiduck.changelogvalidator.testing.PublishedRelease;
 import io.github.eyupmiduck.changelogvalidator.testing.UpgradeContract;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.net.URL;
@@ -16,6 +21,7 @@ import java.sql.Statement;
 import java.util.List;
 import java.util.UUID;
 
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -176,18 +182,18 @@ class BaselineUpgradeTest extends UpgradeContract {
                 seedFourColumnSource(owner);
 
                 String label = "upgrade-four-" + UUID.randomUUID();
-                try (Connection caller = openTestConnection(database);
-                     Statement statement = caller.createStatement()) {
-                    statement.execute("CALL dml_utils.run_migration_chunks("
-                            + quote("UPDATE <driving_table> SET payload = 'x'"
-                            + " WHERE <chunking_clause>")
-                            + ", 'public', 'upg_four', " + quote(label)
-                            + ", 2, 1, 't', 'primary_key', 1, 0, NULL, false, 3, 1000)");
+                try (Connection caller = openTestConnection(database)) {
+                    DSLContext callerDsl = DSL.using(caller, SQLDialect.POSTGRES);
+                    Routines.runMigrationChunks(callerDsl.configuration(),
+                            "UPDATE <driving_table> SET payload = 'x' WHERE <chunking_clause>",
+                            "public", "upg_four", label, 2, 1, "t",
+                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
                 }
                 assertEquals(6, scalar(owner, "SELECT count(*) FROM public.upg_four"
                         + " WHERE payload = 'x'"), "every row is processed exactly once");
-                assertEquals(1, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run"
-                                + " WHERE label = '" + label + "' AND completed_at IS NOT NULL"),
+                assertEquals(1, DSL.using(owner, SQLDialect.POSTGRES).fetchCount(MIGRATION_RUN,
+                                MIGRATION_RUN.LABEL.eq(label)
+                                        .and(MIGRATION_RUN.COMPLETED_AT.isNotNull())),
                         "the four-column run completes after the upgrade");
             }
         } finally {
@@ -332,20 +338,25 @@ class BaselineUpgradeTest extends UpgradeContract {
                                 + " FROM dml_utils_data.migration_run_leaf"
                                 + " WHERE run_id = " + runId + " AND leaf_ordinal = 2"),
                         "the second leaf terminal stored by the previous release is readable");
-                try (Connection caller = openTestConnection(database);
-                     Statement statement = caller.createStatement()) {
-                    statement.execute("SELECT dml_utils.set_migration_run_sql_text(" + quote(label) + ", "
-                            + quote("UPDATE <driving_table> SET payload = coalesce(payload, '') || 'x'"
-                            + " WHERE <chunking_clause>") + ")");
-                    statement.execute(runSql(label,
+                try (Connection caller = openTestConnection(database)) {
+                    DSLContext callerDsl = DSL.using(caller, SQLDialect.POSTGRES);
+                    Routines.setMigrationRunSqlText(callerDsl.configuration(), label,
                             "UPDATE <driving_table> SET payload = coalesce(payload, '') || 'x'"
-                                    + " WHERE <chunking_clause>"));
+                                    + " WHERE <chunking_clause>");
+                    Routines.runMigrationChunks(callerDsl.configuration(),
+                            "UPDATE <driving_table> SET payload = coalesce(payload, '') || 'x'"
+                                    + " WHERE <chunking_clause>",
+                            "public", "upg_src", label, 2, 1, "t",
+                            ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000);
                 }
                 assertEquals(6, scalar(owner, "SELECT count(*) FROM public.upg_src WHERE payload = 'x'"),
                         "every row is processed exactly once across the upgrade");
-                assertEquals(1, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run"
-                        + " WHERE run_id = " + runId + " AND completed_at IS NOT NULL"
-                        + " AND total_chunks_completed = total_chunks"), "the resumed run completes");
+                assertEquals(1, DSL.using(owner, SQLDialect.POSTGRES).fetchCount(MIGRATION_RUN,
+                                MIGRATION_RUN.RUN_ID.eq(runId)
+                                        .and(MIGRATION_RUN.COMPLETED_AT.isNotNull())
+                                        .and(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED
+                                                .eq(MIGRATION_RUN.TOTAL_CHUNKS))),
+                        "the resumed run completes");
             }
         } finally {
             dropDatabase(database);
