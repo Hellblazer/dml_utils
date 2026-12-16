@@ -10,30 +10,30 @@ partition-wise flag recorded in each row.
 
 ## Configuration
 
-| parameter | value |
-| --- | --- |
-| image | `dml-utils-postgres:17-alpine` |
-| source table | `benchmark.bench_source` |
-| target table | `benchmark.bench_target` |
-| ordered source table | `benchmark.bench_ordered_source` |
-| ordered target table | `benchmark.bench_ordered_target` |
-| ordered key index | `bench_ordered_created_at_id_idx` |
-| partitioned source table | `benchmark.bench_partitioned_source` |
-| partitioned target table | `benchmark.bench_partitioned_target` |
-| partitioned ordered source table | `benchmark.bench_partitioned_ordered_source` |
-| partitioned ordered target table | `benchmark.bench_partitioned_ordered_target` |
-| partitioned ordered key index | `bench_partitioned_ordered_created_at_id_idx` |
-| partitioned leaves | 4 |
-| rows | 100000 |
-| chunk_by (current config) | `primary_key` |
-| partition_wise (current config) | `0` |
-| chunk size | 1000 (rows for primary_key and ordered_key, blocks for blocks) |
-| threads | 1 .. 20 |
-| measured runs per thread | 5 |
-| warm-up runs per thread | 1 |
-| truncate target each run | 1 |
-| max_worker_processes | 30 |
-| shared_buffers | 512MB |
+| parameter                        | value                                                          |
+|----------------------------------|----------------------------------------------------------------|
+| image                            | `dml-utils-postgres:17-alpine`                                 |
+| source table                     | `benchmark.bench_source`                                       |
+| target table                     | `benchmark.bench_target`                                       |
+| ordered source table             | `benchmark.bench_ordered_source`                               |
+| ordered target table             | `benchmark.bench_ordered_target`                               |
+| ordered key index                | `bench_ordered_created_at_id_idx`                              |
+| partitioned source table         | `benchmark.bench_partitioned_source`                           |
+| partitioned target table         | `benchmark.bench_partitioned_target`                           |
+| partitioned ordered source table | `benchmark.bench_partitioned_ordered_source`                   |
+| partitioned ordered target table | `benchmark.bench_partitioned_ordered_target`                   |
+| partitioned ordered key index    | `bench_partitioned_ordered_created_at_id_idx`                  |
+| partitioned leaves               | 4                                                              |
+| rows                             | 100000                                                         |
+| chunk_by (current config)        | `primary_key`                                                  |
+| partition_wise (current config)  | `0`                                                            |
+| chunk size                       | 1000 (rows for primary_key and ordered_key, blocks for blocks) |
+| threads                          | 1 .. 20                                                        |
+| measured runs per thread         | 5                                                              |
+| warm-up runs per thread          | 1                                                              |
+| truncate target each run         | 1                                                              |
+| max_worker_processes             | 30                                                             |
+| shared_buffers                   | 512MB                                                          |
 
 Dataset (live):
 
@@ -161,120 +161,120 @@ docker client 29.8.1 / server 29.8.1
 ### strategy `blocks`, key k1, chunk_size 10000 blocks
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 1 | 100000 | 935 | 0.005 | 0.093 | 0.098 | 1.00x |
-| 4 | 5 | 1 | 100000 | 935 | 0.005 | 0.087 | 0.092 | 1.06x |
-| 16 | 5 | 1 | 100000 | 935 | 0.005 | 0.083 | 0.088 | 1.11x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |      1 |     100000 |          935 |               0.005 |              0.093 |          0.098 |            1.00x |
+|       4 |    5 |      1 |     100000 |          935 |               0.005 |              0.087 |          0.092 |            1.06x |
+|      16 |    5 |      1 |     100000 |          935 |               0.005 |              0.083 |          0.088 |            1.11x |
 
 ![run_migration_chunks (blocks, key k1, chunk_size 10000): mean total time vs threads](report-blocks-10000-k1.svg)
 
 ### strategy `blocks`, key k1, chunk_size 10000 blocks (workload `noop`)
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 1 | 100000 | 935 | 0.005 | 0.042 | 0.047 | 1.00x |
-| 4 | 5 | 1 | 100000 | 935 | 0.005 | 0.045 | 0.050 | 0.94x |
-| 16 | 5 | 1 | 100000 | 935 | 0.005 | 0.045 | 0.050 | 0.93x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |      1 |     100000 |          935 |               0.005 |              0.042 |          0.047 |            1.00x |
+|       4 |    5 |      1 |     100000 |          935 |               0.005 |              0.045 |          0.050 |            0.94x |
+|      16 |    5 |      1 |     100000 |          935 |               0.005 |              0.045 |          0.050 |            0.93x |
 
 ![run_migration_chunks (blocks, workload noop, key k1, chunk_size 10000): mean total time vs threads](report-blocks-10000-k1-workload-noop.svg)
 
 ### strategy `blocks`, key k1, chunk_size 1000 blocks
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 1 | 100000 | 935 | 0.005 | 0.094 | 0.099 | 1.00x |
-| 4 | 5 | 1 | 100000 | 935 | 0.005 | 0.096 | 0.101 | 0.99x |
-| 16 | 5 | 1 | 100000 | 935 | 0.005 | 0.088 | 0.094 | 1.06x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |      1 |     100000 |          935 |               0.005 |              0.094 |          0.099 |            1.00x |
+|       4 |    5 |      1 |     100000 |          935 |               0.005 |              0.096 |          0.101 |            0.99x |
+|      16 |    5 |      1 |     100000 |          935 |               0.005 |              0.088 |          0.094 |            1.06x |
 
 ![run_migration_chunks (blocks, key k1, chunk_size 1000): mean total time vs threads](report-blocks-1000-k1.svg)
 
 ### strategy `blocks`, key k1, chunk_size 1000 blocks (workload `noop`)
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 1 | 100000 | 935 | 0.005 | 0.050 | 0.055 | 1.00x |
-| 4 | 5 | 1 | 100000 | 935 | 0.005 | 0.040 | 0.046 | 1.20x |
-| 16 | 5 | 1 | 100000 | 935 | 0.005 | 0.052 | 0.057 | 0.96x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |      1 |     100000 |          935 |               0.005 |              0.050 |          0.055 |            1.00x |
+|       4 |    5 |      1 |     100000 |          935 |               0.005 |              0.040 |          0.046 |            1.20x |
+|      16 |    5 |      1 |     100000 |          935 |               0.005 |              0.052 |          0.057 |            0.96x |
 
 ![run_migration_chunks (blocks, workload noop, key k1, chunk_size 1000): mean total time vs threads](report-blocks-1000-k1-workload-noop.svg)
 
 ### strategy `blocks`, key k1, chunk_size 100 blocks
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 10 | 10000 | 94 | 0.006 | 0.120 | 0.126 | 1.00x |
-| 4 | 5 | 10 | 10000 | 94 | 0.006 | 0.072 | 0.078 | 1.62x |
-| 16 | 5 | 10 | 10000 | 94 | 0.006 | 0.074 | 0.080 | 1.58x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |     10 |      10000 |           94 |               0.006 |              0.120 |          0.126 |            1.00x |
+|       4 |    5 |     10 |      10000 |           94 |               0.006 |              0.072 |          0.078 |            1.62x |
+|      16 |    5 |     10 |      10000 |           94 |               0.006 |              0.074 |          0.080 |            1.58x |
 
 ![run_migration_chunks (blocks, key k1, chunk_size 100): mean total time vs threads](report-blocks-100-k1.svg)
 
 ### strategy `blocks`, key k1, chunk_size 100 blocks (workload `noop`)
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 10 | 10000 | 94 | 0.006 | 0.077 | 0.083 | 1.00x |
-| 4 | 5 | 10 | 10000 | 94 | 0.006 | 0.067 | 0.072 | 1.15x |
-| 16 | 5 | 10 | 10000 | 94 | 0.006 | 0.058 | 0.064 | 1.29x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |     10 |      10000 |           94 |               0.006 |              0.077 |          0.083 |            1.00x |
+|       4 |    5 |     10 |      10000 |           94 |               0.006 |              0.067 |          0.072 |            1.15x |
+|      16 |    5 |     10 |      10000 |           94 |               0.006 |              0.058 |          0.064 |            1.29x |
 
 ![run_migration_chunks (blocks, workload noop, key k1, chunk_size 100): mean total time vs threads](report-blocks-100-k1-workload-noop.svg)
 
 ### strategy `primary_key`, key k1, chunk_size 10000 rows
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 10 | 10000 | - | 0.024 | 0.129 | 0.153 | 1.00x |
-| 4 | 5 | 10 | 10000 | - | 0.024 | 0.090 | 0.115 | 1.34x |
-| 16 | 5 | 10 | 10000 | - | 0.025 | 0.086 | 0.111 | 1.38x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |     10 |      10000 |            - |               0.024 |              0.129 |          0.153 |            1.00x |
+|       4 |    5 |     10 |      10000 |            - |               0.024 |              0.090 |          0.115 |            1.34x |
+|      16 |    5 |     10 |      10000 |            - |               0.025 |              0.086 |          0.111 |            1.38x |
 
 ![run_migration_chunks (primary_key, key k1, chunk_size 10000): mean total time vs threads](report-primary_key-10000-k1.svg)
 
 ### strategy `primary_key`, key k1, chunk_size 10000 rows (workload `noop`)
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 10 | 10000 | - | 0.024 | 0.087 | 0.111 | 1.00x |
-| 4 | 5 | 10 | 10000 | - | 0.025 | 0.073 | 0.098 | 1.14x |
-| 16 | 5 | 10 | 10000 | - | 0.024 | 0.073 | 0.097 | 1.15x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |     10 |      10000 |            - |               0.024 |              0.087 |          0.111 |            1.00x |
+|       4 |    5 |     10 |      10000 |            - |               0.025 |              0.073 |          0.098 |            1.14x |
+|      16 |    5 |     10 |      10000 |            - |               0.024 |              0.073 |          0.097 |            1.15x |
 
 ![run_migration_chunks (primary_key, workload noop, key k1, chunk_size 10000): mean total time vs threads](report-primary_key-10000-k1-workload-noop.svg)
 
 ### strategy `primary_key`, key k1, chunk_size 1000 rows
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 100 | 1000 | - | 0.032 | 0.438 | 0.470 | 1.00x |
-| 4 | 5 | 100 | 1000 | - | 0.031 | 0.186 | 0.216 | 2.17x |
-| 16 | 5 | 100 | 1000 | - | 0.032 | 0.125 | 0.157 | 2.99x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |    100 |       1000 |            - |               0.032 |              0.438 |          0.470 |            1.00x |
+|       4 |    5 |    100 |       1000 |            - |               0.031 |              0.186 |          0.216 |            2.17x |
+|      16 |    5 |    100 |       1000 |            - |               0.032 |              0.125 |          0.157 |            2.99x |
 
 ![run_migration_chunks (primary_key, key k1, chunk_size 1000): mean total time vs threads](report-primary_key-1000-k1.svg)
 
 ### strategy `primary_key`, key k1, chunk_size 1000 rows (workload `noop`)
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 100 | 1000 | - | 0.031 | 0.398 | 0.429 | 1.00x |
-| 4 | 5 | 100 | 1000 | - | 0.031 | 0.170 | 0.202 | 2.13x |
-| 16 | 5 | 100 | 1000 | - | 0.031 | 0.117 | 0.149 | 2.88x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |    100 |       1000 |            - |               0.031 |              0.398 |          0.429 |            1.00x |
+|       4 |    5 |    100 |       1000 |            - |               0.031 |              0.170 |          0.202 |            2.13x |
+|      16 |    5 |    100 |       1000 |            - |               0.031 |              0.117 |          0.149 |            2.88x |
 
 ![run_migration_chunks (primary_key, workload noop, key k1, chunk_size 1000): mean total time vs threads](report-primary_key-1000-k1-workload-noop.svg)
 
 ### strategy `primary_key`, key k1, chunk_size 100 rows
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 1000 | 100 | - | 0.094 | 3.748 | 3.842 | 1.00x |
-| 4 | 5 | 1000 | 100 | - | 0.094 | 1.504 | 1.598 | 2.40x |
-| 16 | 5 | 1000 | 100 | - | 0.097 | 0.499 | 0.596 | 6.45x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |   1000 |        100 |            - |               0.094 |              3.748 |          3.842 |            1.00x |
+|       4 |    5 |   1000 |        100 |            - |               0.094 |              1.504 |          1.598 |            2.40x |
+|      16 |    5 |   1000 |        100 |            - |               0.097 |              0.499 |          0.596 |            6.45x |
 
 ![run_migration_chunks (primary_key, key k1, chunk_size 100): mean total time vs threads](report-primary_key-100-k1.svg)
 
 ### strategy `primary_key`, key k1, chunk_size 100 rows (workload `noop`)
 
 | threads | runs | chunks | rows/chunk | blocks/chunk | mean range calc (s) | mean chunk run (s) | mean total (s) | speedup vs first |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 5 | 1000 | 100 | - | 0.095 | 3.524 | 3.618 | 1.00x |
-| 4 | 5 | 1000 | 100 | - | 0.095 | 1.149 | 1.244 | 2.91x |
-| 16 | 5 | 1000 | 100 | - | 0.096 | 0.465 | 0.561 | 6.45x |
+|--------:|-----:|-------:|-----------:|-------------:|--------------------:|-------------------:|---------------:|-----------------:|
+|       1 |    5 |   1000 |        100 |            - |               0.095 |              3.524 |          3.618 |            1.00x |
+|       4 |    5 |   1000 |        100 |            - |               0.095 |              1.149 |          1.244 |            2.91x |
+|      16 |    5 |   1000 |        100 |            - |               0.096 |              0.465 |          0.561 |            6.45x |
 
 ![run_migration_chunks (primary_key, workload noop, key k1, chunk_size 100): mean total time vs threads](report-primary_key-100-k1-workload-noop.svg)
 
@@ -282,7 +282,7 @@ docker client 29.8.1 / server 29.8.1
 
 - **range calc** = `boundaries_calculated_at - started_at`: the
   chunk-boundary calculation (a primary-key index scan for `primary_key`,
-  the ordered-index scan for `ordered_key`, an O(1) block count for
+  the ordered-index scan for `ordered_key`, an O (1) block count for
   `blocks`). A partition-wise calculation runs inside the leaves and
   commits one transaction per leaf, so its range-calc time includes that
   per-leaf work.
