@@ -42,8 +42,8 @@ roughly 35–85 statements per chunk in total, while the rendered chunk statemen
 itself needed only about 0.08–0.27 ms/chunk of planning. The fixed cost, not
 chunk-SQL planning, is the target.
 
-After the implementation, the same sweep measured 18.48 -> 4.01 ms/chunk
-(-78%) for 1-thread, 1,000-row `noop` chunks and 1.878 -> 0.431 s total (4.36x),
+After the implementation, the same sweep measured 18.48 -> 4.01 ms/chunk (-78%) for 1-thread, 1,000-row `noop` chunks
+and 1.878 -> 0.431 s total (4.36x),
 and 18.32 -> 4.61 ms/chunk (-75%) with 1.862 -> 0.490 s total (3.80x) for
 `insert`. All planning/call counts fell similarly (40 -> 12 statements/chunk at
 1,000 rows, 1 thread). The 16-thread cells revealed a new miss on the vacuum

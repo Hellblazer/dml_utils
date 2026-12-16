@@ -218,8 +218,8 @@ and a run that is already complete is a no-op. To change the SQL of an existing 
 Every chunk pays a fixed per-chunk cost (claim, render, execute, completion
 update and commit). With the real routines on the benchmark fixture, long-lived
 workers measured about **4.0 ms per chunk** at one thread for a 1,000-row `noop`
-chunk and **4.6 ms** for a 1,000-row `insert` chunk, down from **18.5 ms** and
-**18.3 ms** with a fresh worker per chunk (about 4x lower total fixed overhead);
+chunk and **4.6 ms** for a 1,000-row `insert` chunk, down from **18.5 ms** and **18.3 ms** with a fresh worker per chunk
+(about 4x lower total fixed overhead);
 planning fell from about 40 statements/chunk to about 12. The stripped-down ADR
 0007 probe had shown the worker shape at about 2.4 ms/chunk versus about 10 ms
 for fresh workers, and about 0.5 ms with `synchronous_commit = off` (that
