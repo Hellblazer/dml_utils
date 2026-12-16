@@ -57,6 +57,11 @@ DECLARE
 BEGIN
     PERFORM dml_utils_lib.assert_read_committed();
 
+    -- Execute the validated chunk SQL with the same string literal semantics
+    -- the validators used. The worker's own session is fresh, so a session-level
+    -- set is safe and survives the per-chunk COMMITs.
+    PERFORM pg_catalog.set_config('standard_conforming_strings', 'on', false);
+
     -- ADR 0007: the worker's CALL is one top-level statement, so a role/database
     -- statement_timeout would cover the entire loop. The coordinator zeroes
     -- statement_timeout in its launching session (workers inherit it at launch);
@@ -83,6 +88,10 @@ BEGIN
         RAISE EXCEPTION 'migration run % does not exist', i_run_id
             USING ERRCODE = 'P0002';
     END IF;
+
+    -- Fail closed before preparing the render context if a key column's
+    -- collation no longer matches the snapshot the boundaries were built under.
+    PERFORM dml_utils_lib.assert_migration_run_key_collations(i_run_id => i_run_id);
 
     -- The worker prepares the render context once and reuses it for every chunk
     -- of its assigned leaves; this is the same run-invariant context the
@@ -258,6 +267,11 @@ BEGIN
                             i_run_id, l_leaf_ordinal
                             USING ERRCODE = '55000';
                     END IF;
+
+                    PERFORM dml_utils_lib.assert_migration_leaf_key_collations(
+                            i_run_id => i_run_id,
+                            i_schema_name => l_leaf_schema_name::dml_utils_data.non_null_text,
+                            i_table_name => l_leaf_name::dml_utils_data.non_null_text);
 
                     PERFORM dml_utils_lib.assert_live_leaf_matches_manifest(
                             i_chunk_by => l_chunk_by,

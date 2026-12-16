@@ -13,6 +13,8 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.build_chunk_boundary_literals(
     LANGUAGE plpgsql
     STABLE
     SECURITY INVOKER
+    SET datestyle = 'ISO, MDY'
+    SET timezone = 'UTC'
 AS
 $$
 DECLARE

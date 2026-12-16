@@ -13,8 +13,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
-import java.sql.SQLException;
 import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
@@ -107,6 +107,25 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
     }
 
     /**
+     * Starts a coordinator asynchronously through the generated procedure call.
+     *
+     * @param template  the chunk SQL template
+     * @param label     the run label
+     * @param chunkSize the chunk size
+     * @param threads   the requested thread count
+     * @param sleepMs   the inter-chunk sleep
+     * @return the asynchronous call
+     */
+    private CompletableFuture<Void> startRun(String template, String label, int chunkSize,
+                                             int threads, int sleepMs) {
+        return startCallAsync(context ->
+                io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
+                        context.configuration(), template, schema(TEST_BIGINT),
+                        name(TEST_BIGINT), label, chunkSize, threads, "t",
+                        ChunkingStrategy.primary_key, 1, sleepMs, null, false, 3, 1000));
+    }
+
+    /**
      * Clears the fixture table and migration metadata and drops the latch probe.
      */
     @BeforeEach
@@ -186,8 +205,8 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
     void secondCoordinatorIsRejectedWithoutDisturbingTheFirst() throws Exception {
         seedBigint(1, 2, 3, 4, 5);
         String label = uniqueLabel("pool-second");
-        CompletableFuture<Void> first = startCallAsync(
-                callSql(slowChunkTemplate(0.25), label, 2, 1, 0));
+        CompletableFuture<Void> first = startRun(
+                slowChunkTemplate(0.25), label, 2, 1, 0);
         try {
             long runId = awaitRun(label);
             awaitWorkerOfRun(runId);
@@ -219,8 +238,8 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
             throws Exception {
         seedBigint(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
         String label = uniqueLabel("pool-cancel-coordinator");
-        CompletableFuture<Void> run = startCallAsync(
-                callSql(longSleepTemplate(), label, 5, 2, 0));
+        CompletableFuture<Void> run = startRun(
+                longSleepTemplate(), label, 5, 2, 0);
         try {
             long runId = awaitRun(label);
             awaitSleepingWorker(runId);
@@ -270,8 +289,8 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
             DSLContext blockerDsl = DSL.using(blocker, SQLDialect.POSTGRES);
             blockerDsl.execute("SELECT pg_advisory_xact_lock(?, 4242)", lockKey);
 
-            CompletableFuture<Void> run = startCallAsync(
-                    callSql(blockingTemplate(lockKey), label, 1, 2, 0));
+            CompletableFuture<Void> run = startRun(
+                    blockingTemplate(lockKey), label, 1, 2, 0);
             try {
                 long runId = awaitRun(label);
                 awaitAdvisoryWaiters(lockKey, 2);
@@ -374,12 +393,15 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                 String zeroLabel = uniqueLabel("pool-zero-slots");
                 long zeroRunId = populateSingleRelation(zeroLabel, MARK_TEMPLATE, 1);
                 launchSlotHolderWhenAvailable(launcherDsl, holders, 10_000);
-                String zeroCall = callSql(MARK_TEMPLATE, zeroLabel, 1, 4, 0);
-                try (Connection caller = openTestConnection();
-                     Statement statement = caller.createStatement()) {
+                try (Connection caller = openTestConnection()) {
                     int callerPid = backendPid(caller);
-                    SQLException failure = assertThrows(SQLException.class,
-                            () -> statement.execute(zeroCall));
+                    DSLContext callerDsl = DSL.using(caller, SQLDialect.POSTGRES);
+                    DataAccessException failure = assertThrows(DataAccessException.class,
+                            () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines
+                                    .runMigrationChunks(callerDsl.configuration(), MARK_TEMPLATE,
+                                            schema(TEST_BIGINT), name(TEST_BIGINT), zeroLabel,
+                                            1, 4, "t", ChunkingStrategy.primary_key, 1, 0,
+                                            null, false, 3, 1000));
                     assertNotNull(sqlState(failure),
                             "the zero-slot CALL fails with the launch error: " + failure);
                     assertEquals(0L, dsl.fetchOne(
@@ -433,9 +455,9 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
         seedBigint(1, 2, 3, 4, 5, 6, 7, 8);
         installLatchProbe();
         String label = uniqueLabel("pool-failure-latch");
-        CompletableFuture<Void> run = startCallAsync(
-                callSql("SELECT public.pool_latch_probe(t.id) FROM <driving_table>"
-                        + " WHERE <chunking_clause>", label, 1, 4, 0));
+        CompletableFuture<Void> run = startRun(
+                "SELECT public.pool_latch_probe(t.id) FROM <driving_table>"
+                        + " WHERE <chunking_clause>", label, 1, 4, 0);
         try {
             long runId = awaitRun(label);
 
@@ -489,8 +511,8 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
     void terminatingAWorkerMidChunkRecordsAWorkerFailureAndFails() throws Exception {
         seedBigint(1, 2, 3);
         String label = uniqueLabel("pool-terminate-worker");
-        CompletableFuture<Void> run = startCallAsync(
-                callSql(longSleepTemplate(), label, 1, 1, 0));
+        CompletableFuture<Void> run = startRun(
+                longSleepTemplate(), label, 1, 1, 0);
         try {
             long runId = awaitRun(label);
             awaitSleepingWorker(runId);
@@ -544,8 +566,8 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
         try (Connection admin = openAdminConnection(currentDatabase());
              Statement statement = admin.createStatement()) {
             statement.execute("ALTER ROLE " + TEST_USER + " SET transaction_timeout = '1s'");
-            CompletableFuture<Void> run = startCallAsync(
-                    callSql(slowChunkTemplate(2.0), label, 1, 1, 0));
+            CompletableFuture<Void> run = startRun(
+                    slowChunkTemplate(2.0), label, 1, 1, 0);
             try {
                 ExecutionException failure = assertThrows(ExecutionException.class,
                         () -> run.get(30, TimeUnit.SECONDS));
@@ -579,7 +601,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
      */
     private PoolObservation observeRun(String label, String template, int chunkSize,
                                        int threads) throws Exception {
-        CompletableFuture<Void> run = startCallAsync(callSql(template, label, chunkSize, threads, 0));
+        CompletableFuture<Void> run = startRun(template, label, chunkSize, threads, 0);
         try {
             long runId = awaitRun(label);
             Set<String> names = new HashSet<>();
@@ -634,10 +656,11 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
      * @return the sum, or 0 when no boundary is completed
      */
     private long sumRowsAffected(long runId) {
-        Long sum = dsl.fetchOne("SELECT coalesce(sum(rows_affected), 0)"
-                        + " FROM dml_utils_data.migration_boundary WHERE run_id = ?", runId)
-                .get(0, Long.class);
-        return sum == null ? 0L : sum;
+        BigDecimal sum = dsl.select(DSL.sum(MIGRATION_BOUNDARY.ROWS_AFFECTED))
+                .from(MIGRATION_BOUNDARY)
+                .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
+                .fetchOne(0, BigDecimal.class);
+        return sum == null ? 0L : sum.longValue();
     }
 
     /**

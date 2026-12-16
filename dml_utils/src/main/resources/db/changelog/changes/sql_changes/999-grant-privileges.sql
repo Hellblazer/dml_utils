@@ -365,6 +365,18 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_chunking_template(dml_utils_data
 GRANT EXECUTE ON FUNCTION dml_utils_lib.assert_chunking_template(dml_utils_data.non_null_text) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_single_statement(dml_utils_data.non_null_text) FROM public;
 GRANT EXECUTE ON FUNCTION dml_utils_lib.assert_single_statement(dml_utils_data.non_null_text) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.mask_sql_non_code(dml_utils_data.non_null_text) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.mask_sql_non_code(dml_utils_data.non_null_text) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.replace_sql_code_tokens(
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text
+    ) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.replace_sql_code_tokens(
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text
+    ) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.resolve_migration_run(
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text,
@@ -463,6 +475,8 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_no_active_run_for_label(
 GRANT EXECUTE ON FUNCTION dml_utils_lib.assert_no_active_run_for_label(
     dml_utils_data.non_null_text
     ) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_pg_background_available() FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.assert_pg_background_available() TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_threads_within_max_worker_processes(
     dml_utils_data.positive_integer
     ) FROM public;
@@ -655,6 +669,22 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.migration_run_boundary_key(
     dml_utils_data.non_null_bigint
     ) FROM public;
 GRANT EXECUTE ON FUNCTION dml_utils_lib.migration_run_boundary_key(
+    dml_utils_data.non_null_bigint
+    ) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_migration_leaf_key_collations(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text
+    ) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.assert_migration_leaf_key_collations(
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text
+    ) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_migration_run_key_collations(
+    dml_utils_data.non_null_bigint
+    ) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.assert_migration_run_key_collations(
     dml_utils_data.non_null_bigint
     ) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_migration_leaf_unchanged(

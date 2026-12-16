@@ -337,10 +337,16 @@ class TransientRetryTest extends PostgresTestBase {
         assertNull(migrationRun(runId).getCompletedAt(), "the cancelled run is not complete");
         assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
                 "cancellation during backoff records no chunk error");
-        assertTrue(dsl.fetchCount(MIGRATION_BOUNDARY,
+        assertEquals(1L, dsl.fetchCount(MIGRATION_BOUNDARY,
                         MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNotNull())) > 0,
-                "the remaining boundaries are marked cancelled");
+                                .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
+                                .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNotNull())
+                                .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNull())),
+                "the specific in-flight boundary 0 is marked cancelled, not completed");
+        assertEquals(0L, dsl.fetchCount(MIGRATION_BOUNDARY,
+                        MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                                .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNotNull())),
+                "no boundary completes after cancellation");
     }
 
     /**

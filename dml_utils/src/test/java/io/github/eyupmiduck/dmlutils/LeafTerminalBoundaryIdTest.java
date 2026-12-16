@@ -145,8 +145,10 @@ class LeafTerminalBoundaryIdTest extends PartitionTestBase {
     }
 
     private boolean terminalIsNull(long runId, String leafName) {
-        return Boolean.TRUE.equals(dsl.fetchValue(Routines.leafTerminalBoundaryId(
-                runId, leafOrdinal(runId, leafName)).isNull()));
+        int ordinal = leafOrdinal(runId, leafName);
+        return Boolean.TRUE.equals(dsl.select(Routines.leafTerminalBoundaryId(
+                        runId, ordinal).isNull())
+                .fetchOne(0, Boolean.class));
     }
 
 

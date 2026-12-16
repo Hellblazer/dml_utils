@@ -13,6 +13,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
@@ -365,11 +366,14 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         assertEquals(20L, run.getTotalChunksCompleted());
         assertEquals(20L, run.getTotalRowsAffected());
         assertEquals(20, completedBoundaries(runId));
-        assertEquals(20L, dsl.fetchOne("SELECT sum(rows_affected)"
-                        + " FROM dml_utils_data.migration_boundary WHERE run_id = ?", runId)
-                .get(0, Long.class));
-        assertEquals(20L, dsl.fetchOne("SELECT count(*) FROM dml_utils_data.migration_boundary"
-                        + " WHERE run_id = ? AND rows_affected = 1", runId).get(0, Long.class),
+        assertEquals(20L, dsl.select(DSL.sum(MIGRATION_BOUNDARY.ROWS_AFFECTED))
+                .from(MIGRATION_BOUNDARY)
+                .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
+                .fetchOne(0, BigDecimal.class)
+                .longValue());
+        assertEquals(20, dsl.fetchCount(MIGRATION_BOUNDARY,
+                        MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                                .and(MIGRATION_BOUNDARY.ROWS_AFFECTED.eq(1L))),
                 "every claimed boundary completed exactly once with one row");
     }
 
@@ -630,8 +634,11 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                 try (Connection blocker = openTestConnection()) {
                     blocker.setAutoCommit(false);
                     DSLContext blockerDsl = DSL.using(blocker, SQLDialect.POSTGRES);
-                    blockerDsl.fetchOne("SELECT id FROM " + schema(TEST_BIGINT) + "."
-                            + name(TEST_BIGINT) + " WHERE id = 1 FOR UPDATE");
+                    blockerDsl.select(TEST_BIGINT.ID)
+                            .from(TEST_BIGINT)
+                            .where(TEST_BIGINT.ID.eq(1L))
+                            .forUpdate()
+                            .fetchOne();
                     WorkerResult result = runWorkerOnce(runId, dbNow());
                     blocker.rollback();
                     assertTrue(result.hasError(), "the locked chunk must fail with 55P03");

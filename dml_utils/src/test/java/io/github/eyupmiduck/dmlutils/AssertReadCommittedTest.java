@@ -1,12 +1,14 @@
 package io.github.eyupmiduck.dmlutils;
 
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
-import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.function.Consumer;
 
@@ -58,9 +60,11 @@ class AssertReadCommittedTest extends PostgresTestBase {
     @Test
     void runMigrationChunksRejectsANonReadCommittedSession() throws Exception {
         String label = uniqueLabel("read-committed-run");
-        assertEntryPointRejectedAtIsolation("repeatable read", label,
-                "CALL dml_utils.run_migration_chunks("
-                        + "'SELECT 1', 'public', 'no_such_table', '" + label + "')");
+        assertEntryPointRejectedAtIsolation("repeatable read", label, context ->
+                io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
+                        context.configuration(), "SELECT 1", "public", "no_such_table",
+                        label, 1, 1, "t", ChunkingStrategy.primary_key, 1, 0, null,
+                        false, 3, 1000));
     }
 
     /**
@@ -70,10 +74,11 @@ class AssertReadCommittedTest extends PostgresTestBase {
     @Test
     void runFunctionOverTableRejectsANonReadCommittedSession() throws Exception {
         String label = uniqueLabel("read-committed-function");
-        assertEntryPointRejectedAtIsolation("serializable", label,
-                "CALL dml_utils.run_function_over_table("
-                        + "'public', 'no_such_table', 'public', 'no_such_function',"
-                        + " i_label => '" + label + "')");
+        assertEntryPointRejectedAtIsolation("serializable", label, context ->
+                io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runFunctionOverTable(
+                        context.configuration(), "public", "no_such_table", "public",
+                        "no_such_function", 1, 1, label, null, ChunkingStrategy.primary_key,
+                        1, 0, null, false, 3, 1000));
     }
 
     /**
@@ -84,13 +89,13 @@ class AssertReadCommittedTest extends PostgresTestBase {
     void runMigrationChunksRejectsATransactionBlock() throws Exception {
         try (Connection connection = openTestConnection()) {
             connection.setAutoCommit(false);
-            SQLException failure = assertThrows(SQLException.class, () -> {
-                try (Statement statement = connection.createStatement()) {
-                    statement.execute("CALL dml_utils.run_migration_chunks("
-                            + "'SELECT 1', 'public', 'no_such_table', 'probe-in-tx')");
-                }
-            });
-            assertEquals("2D000", failure.getSQLState(),
+            DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines
+                            .runMigrationChunks(context.configuration(), "SELECT 1", "public",
+                                    "no_such_table", "probe-in-tx", 1, 1, "t",
+                                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+            assertEquals("2D000", sqlState(failure),
                     "invalid_transaction_termination is the transaction-block failure");
             connection.rollback();
         }
@@ -113,23 +118,12 @@ class AssertReadCommittedTest extends PostgresTestBase {
         try (Connection connection = openTestConnection()) {
             connection.setAutoCommit(false);
             int pid = backendPid(connection);
-            SQLException failure = assertThrows(SQLException.class, () -> {
-                try (Statement statement = connection.createStatement()) {
-                    statement.execute("CALL dml_utils_lib.coordinate_migration_chunks("
-                            + "i_sql_text => 'SELECT 1',"
-                            + " i_driving_table_schema_name => 'public',"
-                            + " i_driving_table_name => 'no_such_table',"
-                            + " i_label => '" + label + "',"
-                            + " i_chunk_size => 1, i_threads => 1,"
-                            + " i_driving_table_alias => 't',"
-                            + " i_chunk_by => 'primary_key',"
-                            + " i_poll_timeout_ms => 1, i_sleep_ms => 0,"
-                            + " i_boundary_key_index => NULL,"
-                            + " i_partition_wise => false,"
-                            + " i_max_retries => 3, i_retry_backoff_ms => 1000)");
-                }
-            });
-            assertEquals("2D000", failure.getSQLState(),
+            DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.coordinateMigrationChunks(context.configuration(),
+                            "SELECT 1", "public", "no_such_table", label, 1, 1, "t",
+                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+            assertEquals("2D000", sqlState(failure),
                     "invalid_transaction_termination is the transaction-block failure");
             connection.rollback();
             try (Statement statement = connection.createStatement();
@@ -152,12 +146,9 @@ class AssertReadCommittedTest extends PostgresTestBase {
     @Test
     void resolveMigrationRunRejectsANonReadCommittedTransaction() {
         assertSqlState("0A000", () -> inIsolation("repeatable read", tx ->
-                tx.execute("SELECT * FROM dml_utils_lib.resolve_migration_run("
-                        + "i_sql_text => 'SELECT 1',"
-                        + " i_driving_table_schema_name => 'public',"
-                        + " i_driving_table_name => 'no_such_table',"
-                        + " i_label => 'probe', i_chunk_size => 1, i_threads => 1,"
-                        + " i_driving_table_alias => 't')")));
+                Routines.resolveMigrationRun(tx.configuration(), "SELECT 1", "public",
+                        "no_such_table", "probe", 1, 1, "t",
+                        ChunkingStrategy.primary_key, 0, null, false, 3, 1000)));
     }
 
     /**
@@ -194,27 +185,25 @@ class AssertReadCommittedTest extends PostgresTestBase {
     }
 
     /**
-     * Runs a top-level CALL on a session whose default isolation is the given
-     * level, and asserts it fails with {@code 0A000} before creating a run.
+     * Runs a top-level entry point on a session whose default isolation is the
+     * given level, and asserts it fails with {@code 0A000} before creating a run.
      *
      * @param level the PostgreSQL isolation level name
      * @param label the run label the call would use
-     * @param call  the top-level CALL statement
-     * @throws SQLException if the setup or the assertion fails
+     * @param call  the top-level entry-point call
+     * @throws Exception if the setup or the assertion fails
      */
-    private void assertEntryPointRejectedAtIsolation(String level, String label, String call)
-            throws SQLException {
+    private void assertEntryPointRejectedAtIsolation(String level, String label,
+                                                     Consumer<DSLContext> call) throws Exception {
         try (Connection connection = openTestConnection()) {
             connection.setAutoCommit(true);
             try (Statement statement = connection.createStatement()) {
                 statement.execute("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL " + level);
             }
-            SQLException failure = assertThrows(SQLException.class, () -> {
-                try (Statement statement = connection.createStatement()) {
-                    statement.execute(call);
-                }
-            });
-            assertEquals("0A000", failure.getSQLState(),
+            DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> call.accept(context));
+            assertEquals("0A000", sqlState(failure),
                     "feature_not_supported is the READ COMMITTED guard's SQLSTATE");
         }
         assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),

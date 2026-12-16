@@ -14,8 +14,10 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
@@ -912,21 +914,37 @@ class RunMigrationChunksTest extends PostgresTestBase {
     void aFailedChunkLeavesOtherThreadsCommittedAndTheRunIncomplete() {
         createSource(1, 2, 3, 4);
         String label = label("threads-error");
+        // The failing chunk waits briefly so the three slow siblings claim their
+        // boundaries before the failure latch is recorded; the siblings then sleep
+        // long enough that the failure wins the race deterministically.
+        dsl.execute("CREATE OR REPLACE FUNCTION public.dml_test_slow_fail(p_id bigint)"
+                + " RETURNS text LANGUAGE plpgsql AS $$ BEGIN"
+                + " PERFORM pg_catalog.pg_sleep(0.25); RETURN (p_id / 0)::text; END $$");
+        dsl.execute("CREATE OR REPLACE FUNCTION public.dml_test_slow_done(p_id bigint)"
+                + " RETURNS text LANGUAGE plpgsql AS $$ BEGIN"
+                + " PERFORM pg_catalog.pg_sleep(0.5); RETURN 'done'; END $$");
         String template =
                 "UPDATE <driving_table> SET payload ="
-                        + " CASE WHEN id = 3 THEN (id / 0)::text ELSE 'done' END"
+                        + " CASE WHEN id = 3 THEN public.dml_test_slow_fail(id)"
+                        + " ELSE public.dml_test_slow_done(id) END"
                         + " WHERE <chunking_clause>";
-
-        assertSqlState("22012", () -> runWith(label, template, 1, 4, TEST_BIGINT));
+        try {
+            assertSqlState("22012", () -> runWith(label, template, 1, 4, TEST_BIGINT));
+        } finally {
+            dsl.execute("DROP FUNCTION IF EXISTS public.dml_test_slow_fail(bigint)");
+            dsl.execute("DROP FUNCTION IF EXISTS public.dml_test_slow_done(bigint)");
+        }
 
         long runId = runId(label);
         assertFalse(runCompleted(runId), "a failed run must not be marked complete");
-        // With one row per chunk, rows 1, 2 and 4 succeed and row 3 fails; the
-        // count of committed chunks is deterministic because the failure is
-        // observed before that worker's chunk commits. Assert on the failing
-        // chunk rather than an exact in-flight count.
-        assertTrue(doneCount(TEST_BIGINT) >= 1 && doneCount(TEST_BIGINT) <= 3,
-                "only the chunks that did not fail should have committed");
+        assertEquals(3, doneCount(TEST_BIGINT),
+                "exactly rows 1, 2 and 4 (boundaries 0, 1 and 3) commit");
+        assertTrue(boundaryCompleted(runId, 0), "boundary 0 commits");
+        assertTrue(boundaryCompleted(runId, 1), "boundary 1 commits");
+        assertFalse(boundaryCompleted(runId, 2), "the failing boundary 2 stays pending");
+        assertTrue(boundaryCompleted(runId, 3), "boundary 3 commits");
+        assertEquals(3, completedBoundaries(runId),
+                "exactly the three sibling boundaries completed");
         assertEquals(0L, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.ID.eq(3L)
                         .and(TEST_BIGINT.PAYLOAD.isNotNull())),
                 "the failing chunk's row (id 3) must not be updated");
@@ -937,6 +955,7 @@ class RunMigrationChunksTest extends PostgresTestBase {
         assertNotNull(error, "the failing chunk (boundary 2, row id 3) should be recorded");
         assertEquals("22012", error.getSqlstate());
         assertEquals(2L, error.getBoundaryNo(), "the failing boundary is the one for id 3");
+        assertRunConsistent(runId);
     }
 
     /**
@@ -948,11 +967,18 @@ class RunMigrationChunksTest extends PostgresTestBase {
     void chunkSqlNoDataFoundIsNotTreatedAsABenignClaim() {
         createSource(1, 2, 3);
         String label = label("chunk-p0002");
-        String template = "DO $$ DECLARE l_value integer; BEGIN"
-                + " SELECT 1 INTO STRICT l_value FROM <driving_table>"
-                + " WHERE <chunking_clause> AND false; END $$";
-
-        assertSqlState("P0002", () -> runWith(label, template, 2, 1, TEST_BIGINT));
+        String function = "public.dml_test_no_data_found";
+        dsl.execute("CREATE OR REPLACE FUNCTION " + function + "() RETURNS integer"
+                + " LANGUAGE plpgsql AS $$ DECLARE l_value integer; BEGIN"
+                + " SELECT 1 INTO STRICT l_value FROM (SELECT 1 WHERE false) AS q;"
+                + " RETURN l_value; END $$");
+        String template = "SELECT " + function + "() FROM <driving_table>"
+                + " WHERE <chunking_clause>";
+        try {
+            assertSqlState("P0002", () -> runWith(label, template, 2, 1, TEST_BIGINT));
+        } finally {
+            dsl.execute("DROP FUNCTION IF EXISTS " + function + "()");
+        }
 
         long runId = runId(label);
         assertFalse(runCompleted(runId), "the failed run must not be marked complete");
@@ -974,12 +1000,18 @@ class RunMigrationChunksTest extends PostgresTestBase {
     void chunkSqlClaimCodeWithPendingBoundaryIsNotBenign() {
         createSource(1, 2, 3);
         String label = label("chunk-p0c01");
-        String template = "DO $$ BEGIN"
-                + " PERFORM 1 FROM <driving_table> WHERE <chunking_clause>;"
+        String function = "public.dml_test_spoof_claim";
+        dsl.execute("CREATE OR REPLACE FUNCTION " + function + "() RETURNS integer"
+                + " LANGUAGE plpgsql AS $$ BEGIN"
                 + " RAISE EXCEPTION 'spoofed claim' USING ERRCODE = 'P0C01';"
-                + " END $$";
-
-        assertSqlState("P0C01", () -> runWith(label, template, 2, 1, TEST_BIGINT));
+                + " END $$");
+        String template = "SELECT " + function + "() FROM <driving_table>"
+                + " WHERE <chunking_clause>";
+        try {
+            assertSqlState("P0C01", () -> runWith(label, template, 2, 1, TEST_BIGINT));
+        } finally {
+            dsl.execute("DROP FUNCTION IF EXISTS " + function + "()");
+        }
 
         long runId = runId(label);
         assertFalse(runCompleted(runId), "the failed run must not be marked complete");
@@ -1176,21 +1208,31 @@ class RunMigrationChunksTest extends PostgresTestBase {
     }
 
     /**
-     * The throttle does not delay the run after its final chunk.
+     * The throttle does not delay the run after its final chunk: measured from
+     * the final chunk boundary's completion timestamp to the run's completion
+     * timestamp, the gap is much shorter than the configured sleep.
      */
     @Test
     void skipsSleepAfterTheFinalChunk() {
         createSource(1);
         String label = label("sleep-final");
 
-        long started = System.nanoTime();
-        runWithSleep(label, TEMPLATE, 1, 1, 2_000, TEST_BIGINT);
-        long elapsedMs = (System.nanoTime() - started) / 1_000_000;
-
-        assertTrue(elapsedMs < 1_500,
-                "a single-chunk run should not wait for the 2s final sleep; took "
-                        + elapsedMs);
-        assertTrue(runCompleted(runId(label)), "the run should complete");
+        runWithSleep(label, TEMPLATE, 1, 1, 5_000, TEST_BIGINT);
+        long runId = runId(label);
+        assertTrue(runCompleted(runId), "the run should complete");
+        OffsetDateTime lastCompleted = boundaries(runId).stream()
+                .map(MigrationBoundaryRecord::getCompletedAt)
+                .filter(Objects::nonNull)
+                .max(OffsetDateTime::compareTo)
+                .orElse(null);
+        OffsetDateTime completed = migrationRun(runId).getCompletedAt();
+        assertNotNull(lastCompleted, "the final chunk boundary records completed_at");
+        assertNotNull(completed, "the run records completed_at");
+        long gapMs = Duration.between(lastCompleted, completed).toMillis();
+        assertTrue(gapMs < 2_000,
+                "the run must not wait for the 5s final sleep; final boundary to completion was "
+                        + gapMs + "ms");
+        assertRunConsistent(runId);
     }
 
     /**
@@ -1228,11 +1270,11 @@ class RunMigrationChunksTest extends PostgresTestBase {
 
 
     /**
-     * A larger poll timeout (fewer coordinator wake-ups) still processes every
-     * chunk and completes the run.
+     * A larger poll timeout is accepted and the run still processes every chunk
+     * and completes.
      */
     @Test
-    void processesEveryChunkWithALargerPollTimeout() {
+    void acceptsALargerPollTimeout() {
         createSource(1, 2, 3, 4);
         String label = label("poll-timeout");
 
@@ -1241,7 +1283,9 @@ class RunMigrationChunksTest extends PostgresTestBase {
                 "t", ChunkingStrategy.primary_key, 50, 0, null, false, 3, 1000);
 
         assertEquals(4, doneCount(TEST_BIGINT), "every row should be processed");
-        assertTrue(runCompleted(runId(label)), "the run should be marked complete");
+        long runId = runId(label);
+        assertTrue(runCompleted(runId), "the run should be marked complete");
+        assertRunConsistent(runId);
     }
 
     /**
@@ -1405,6 +1449,7 @@ class RunMigrationChunksTest extends PostgresTestBase {
         Routines.runMigrationChunks(
                 dsl.configuration(), template, schema(table), name(table), label, chunkSize, threads,
                 "t", ChunkingStrategy.primary_key, 1, sleepMs, null, false, 3, 1000);
+        assertRunConsistent(runId(label));
     }
 
     private void runOrderedKey(String label, int chunkSize, int threads) {
@@ -1413,6 +1458,7 @@ class RunMigrationChunksTest extends PostgresTestBase {
                 TEST_ORDERED_KEY.getSchema().getName(), TEST_ORDERED_KEY.getName(),
                 label, chunkSize, threads, "t", ChunkingStrategy.ordered_key, 1, 0,
                 "test_ordered_key_created_at_id_idx", false, 3, 1000);
+        assertRunConsistent(runId(label));
     }
 
     /**

@@ -54,24 +54,38 @@ A run chunks the driving table one of three ways, recorded in the run's `chunk_b
 
 - **`primary_key`** (the default): fixed-row chunks from the primary-key order.
   The boundaries are primary-key values, so they are stable and a run is
-  resumable.
+  resumable. The key columns and kinds, and each key column's resolved
+  collation, are snapshotted at creation; resume and
+  `migration_run_boundary_key` fail closed (`55000`) if the key changes or a text
+  key's collation changes.
 - **`ordered_key`**: fixed-row chunks from the order of a caller-selected unique
   btree index (`i_boundary_key_index`). The index must cover one to four
   `NOT NULL` columns of type `bigint`, `text`, `uuid`, `timestamptz` or `bytea`, use the
   type's default btree opclass and the column's collation, and be ascending with
-  `NULLS LAST`. The resolved descriptor is stored with the run, so resume and
-  explain use the same key; a resumed run re-validates the stored index and
-  fails closed if it no longer matches. For a partition-wise run the index is on
-  the partitioned parent and every leaf's matching child index is validated (see below). The chunk SQL must not modify
-  the key
-  columns: this is a caller contract, not detected, because inspecting the
-  template for writes to the key is unreliable. A run whose key is mutated
-  should be archived and restarted after the data is corrected.
+  `NULLS LAST`. The resolved descriptor and key-column collations are stored with
+  the run, so resume and explain use the same key; a resumed run re-validates
+  the stored index and fails closed if it no longer matches or a collation
+  changed. For a partition-wise run the index is on the partitioned parent and
+  every leaf's matching child index and collation snapshot is validated (see
+  below).
 - **`blocks`**: fixed-block chunks from the physical heap order. The boundaries
   are heap block numbers and a chunk is the half-open ctid range
   `ctid >= '(start,0)' AND ctid < '(end,0)'`, which plans as a TID Range Scan (PostgreSQL 14+). Boundary computation is
   O (1) from `pg_relation_size`, with no
   table scan, and the chunks are physically sequential.
+
+For **every** key strategy (`primary_key`, `ordered_key`, and each partition-wise
+leaf) the chunk SQL must not modify the run's key columns. This is a caller
+contract, not detected, because inspecting the template for writes to the key is
+unreliable: boundaries are predicates against live key values and completed
+boundaries are never revisited, so a raised key can move into a later pending
+range and be processed again (or collide and raise a uniqueness error), while a
+lowered key can be skipped. Re-keying or ID-remapping migrations must use
+`INSERT ... SELECT` into a new table. A run whose key is mutated should be
+archived and restarted after the data is corrected. In a partition-wise run,
+changing the partition key is rejected by the leaf partition constraint with
+`23514` and recorded as a chunk error because each chunk targets its leaf
+directly.
 
 Prefer `primary_key` unless an ordered key or block chunking is specifically
 wanted. The block
@@ -127,12 +141,18 @@ NULL is rejected (`23514`).
   never an omission; an all-empty tree finalizes with `total_chunks = 0` and no
   terminal boundary. Read it through `dml_utils.migration_run_leaves(i_run_id)`
   rather than querying the internal table.
-- **Calculation:** one leaf per committed worker transaction, in ordinal order,
-  serialized by a run-keyed advisory lock (a concurrent calculation raises
-  `55000`). A failure records `state = 'failed'` with the SQLSTATE/message on the
-  leaf and keeps the earlier leaves; `boundaries_calculated_at` stays NULL.
-  Re-calling the same label resumes at the first `pending`/`failed` leaf and
-  never recalculates a `calculated` leaf.
+- **Calculation:** one leaf per committed coordinator pass, each leaf in its own
+  worker transaction, in ordinal order, serialized by a session advisory lock
+  keyed by the run (released on every exit; a concurrent calculation raises
+  `55000`). The coordinator `COMMIT`s between passes, renewing its `backend_xmin`
+  instead of pinning the horizon across the whole tree. A claim locks the leaf
+  manifest row `FOR NO KEY UPDATE`, not the run row, and re-checks the run state
+  and stored key collations before inserting boundaries, so pause, resume,
+  cancellation and the setters do not block behind a long leaf scan; pause stops
+  calculation after the current leaf. A failure records `state = 'failed'` with
+  the SQLSTATE/message on the leaf and keeps the earlier leaves;
+  `boundaries_calculated_at` stays NULL. Re-calling the same label resumes at the
+  first `pending`/`failed` leaf and never recalculates a `calculated` leaf.
 - **Changed tree:** before continuing calculation and before processing, the
   live leaf set is compared with the manifest (ordinal, schema, name, OID,
   partition bound, and per-leaf block filepath). Any difference raises `55000`;
@@ -717,9 +737,11 @@ milliseconds. A `started_at` of `NULL` means the chunk has not been claimed; a
 
 ### `dml_utils_lib.assert_plain_heap(i_schema_name, i_table_name)`
 
-`SECURITY INVOKER`. Raises unless the relation is a plain heap table, so the
-chunk runner does not silently operate on a partitioned, foreign or other
-non-heap relation.
+`SECURITY INVOKER`. Raises `42P01` for a missing relation, `0A000` for a
+temporary relation, and `42809` unless the relation is a persistent plain heap
+table (`relkind = 'r'`, heap table access method, not a traditional `INHERITS`
+parent), so the chunk runner does not silently operate on a partitioned,
+foreign, temporary, non-heap-AM or inheritance-parent relation.
 
 ###
 
@@ -763,7 +785,11 @@ refusing a second completion.
 
 ### `dml_utils_lib.complete_migration_run(i_run_id)`
 
-`SECURITY DEFINER`. Completes a run once every boundary is complete.
+`SECURITY DEFINER`. Completes a run only when `boundaries_calculated_at` is set,
+the counters cover `total_chunks`, and no chunk-start boundary (a pending
+boundary with a following boundary) remains incomplete; clears any pause in the
+same update. The terminal high-water boundary is not a chunk and does not veto
+completion.
 
 ### `dml_utils_lib.mark_migration_run_cancelled(i_run_id)`
 
@@ -790,8 +816,9 @@ RETURNS void
 ```
 
 `STABLE`, `SECURITY INVOKER`. Raises `undefined_table` (`42P01`) when the
-relation does not exist and `wrong_object_type` (`42809`) when it exists but is
-not a plain or partitioned table.
+relation does not exist, `feature_not_supported` (`0A000`) for a temporary
+relation, and `wrong_object_type` (`42809`) when it exists but is not a plain or
+declarative partitioned table, or is a traditional `INHERITS` parent.
 
 ### `dml_utils_lib.assert_partitioned_table(i_schema_name, i_table_name)`
 
@@ -802,7 +829,8 @@ RETURNS void
 ```
 
 `STABLE`, `SECURITY INVOKER`, with a pinned `search_path`. Raises
-`undefined_table` (`42P01`) when the relation does not exist, or
+`undefined_table` (`42P01`) when the relation does not exist,
+`feature_not_supported` (`0A000`) for a temporary relation, or
 `wrong_object_type` (`42809`) when it is not a declarative partitioned table (`relkind = 'p'`), so a non-partitioned
 driving table is rejected before any leaf
 is enumerated.
@@ -1200,10 +1228,12 @@ function exists and returns `void` with argument types equal to the primary-key
 column types in key order; raises `invalid_parameter_value` (`22023`) otherwise. A
 non-NULL `i_filter` is appended as ` AND (<i_filter>\n)`, so only the rows it
 matches are passed to the function; it references the driving table through the
-fixed alias `t`. A blank (any ASCII whitespace) or NULL-token filter is rejected
-with `22023`, as is a filter carrying a template token or a reserved substitution
-character; the newline before the closing paren keeps a trailing `--` comment
-from swallowing it.
+fixed alias `t`. A blank (any ASCII whitespace) filter is rejected with `22023`.
+In executable SQL the filter must contain no template token, no statement
+terminator, and balanced parentheses; tokens/parentheses/semicolons inside
+comments or literals are allowed. A reserved substitution character anywhere in
+the filter is rejected. The newline before the closing paren keeps a trailing
+`--` comment from swallowing it.
 
 ###
 
@@ -1280,9 +1310,75 @@ i_sql_text dml_utils_data.non_null_text
 RETURNS void
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. Raises `invalid_parameter_value` (`22023`)
-unless `i_sql_text` contains `<driving_table>` and `<chunking_clause>` exactly
-once each and no reserved substitution character (chr (1)/chr (2)).
+`IMMUTABLE`, `SECURITY INVOKER`, with `search_path` and
+`standard_conforming_strings = on` pinned. Raises `invalid_parameter_value`
+(`22023`) unless `i_sql_text` is one statement (delegating to
+`assert_single_statement`), contains no reserved substitution character (chr (1)/chr (2)), and contains
+`<driving_table>` and `<chunking_clause>` exactly once
+each in **executable SQL**. Tokens are counted on `mask_sql_non_code`'s text, so
+occurrences only inside comments, string literals, quoted identifiers or
+dollar-quoted bodies do not satisfy the contract; the renderers preserve them
+instead of substituting them.
+
+### `dml_utils_lib.mask_sql_non_code(i_sql_text)`
+
+```sql
+i_sql_text dml_utils_data.non_null_text
+RETURNS text
+```
+
+`IMMUTABLE`, `SECURITY INVOKER`, with `search_path` and
+`standard_conforming_strings = on` pinned. Replaces every character that is not
+executable SQL (comments, single-quoted literals including `E'...'`, quoted
+identifiers and dollar-quoted bodies) with a space while preserving the text's
+length and character positions. Rejects text ending inside an unterminated
+literal, quoted identifier, dollar-quoted body or block comment with `22023`.
+Used by `assert_chunking_template`, `replace_sql_code_tokens` and the filter
+validator.
+
+### `dml_utils_lib.replace_sql_code_tokens(i_sql_text, i_driving_table_replacement, i_chunking_clause_replacement)`
+
+```sql
+i_sql_text                     dml_utils_data.non_null_text
+i_driving_table_replacement    dml_utils_data.non_null_text
+i_chunking_clause_replacement  dml_utils_data.non_null_text
+RETURNS text
+```
+
+`STABLE`, `SECURITY INVOKER`, with `search_path` and
+`standard_conforming_strings = on` pinned. Replaces `<driving_table>` and
+`<chunking_clause>` only at code-state positions (using `mask_sql_non_code`);
+occurrences inside comments, string literals, quoted identifiers and
+dollar-quoted bodies are copied unchanged. Used by `prepare_chunk_sql_render` and
+`render_block_chunk_sql` so validation and rendering share one lexical definition
+of code.
+
+### `dml_utils_lib.assert_migration_leaf_key_collations(i_run_id, i_schema_name, i_table_name)`
+
+```sql
+i_run_id      dml_utils_data.non_null_bigint
+i_schema_name dml_utils_data.non_null_text
+i_table_name  dml_utils_data.non_null_text
+RETURNS void
+```
+
+`STABLE`, `SECURITY INVOKER`. Compares the live schema-qualified collations of a
+table's or partition leaf's key columns with the collation snapshot stored on
+`migration_run`, raising `object_not_in_prerequisite_state` (`55000`) on a
+difference. A NULL snapshot (legacy rows or `blocks`) is a no-op; an unknown run
+is `P0002`.
+
+### `dml_utils_lib.assert_migration_run_key_collations(i_run_id)`
+
+```sql
+i_run_id dml_utils_data.non_null_bigint
+RETURNS void
+```
+
+`STABLE`, `SECURITY INVOKER`. Checks the stored key-collation snapshot against
+the live parent table and, for a partition-wise run, every manifest leaf. Raises
+`55000` when any key column's collation differs; `blocks` runs and legacy rows
+with a NULL snapshot are no-ops.
 
 ### `dml_utils_lib.assert_single_statement(i_sql_text)`
 
@@ -1369,11 +1465,13 @@ RETURNS record
     (o_template text, o_column_names text[], o_key_collations text[])
 ```
 
-`STABLE`, `SECURITY INVOKER`. Validates the chunking template (see
+`STABLE`, `SECURITY INVOKER`, with `search_path` and
+`standard_conforming_strings = on` pinned. Validates the chunking template (see
 `assert_chunking_template`) and the key columns and kinds once, and
 returns the run-invariant render context for `render_prepared_chunk_sql`: the
 template with both `<driving_table>` and `<chunking_clause>` replaced by internal
-sentinels, the alias-qualified quoted column names, and each text column's
+sentinels at code-state positions only (tokens inside comments/literals are
+preserved), the alias-qualified quoted column names, and each text column's
 collation (the quoted collation name, `default`, or NULL when
 the column is not in the catalog, in which case the per-chunk render compares
 under the default operator). The caller must pass the kind resolved from the
@@ -1428,6 +1526,17 @@ RETURNS void
 `SECURITY INVOKER`. Raises `unique_violation` (`23505`) when a not-archived
 migration run already exists for the label.
 
+### `dml_utils_lib.assert_pg_background_available()`
+
+```sql
+RETURNS void
+```
+
+`VOLATILE`, `SECURITY INVOKER`, `SET search_path = pg_catalog, pg_temp`. Raises
+`feature_not_supported` (`0A000`) unless `pg_background` 2.0 or later is
+installed in schema `public`, and loads its GUC defaults so
+`pg_background.max_workers` is visible. Called before a run row is created.
+
 ### `dml_utils_lib.assert_threads_within_max_worker_processes(i_threads)`
 
 ```sql
@@ -1435,8 +1544,10 @@ i_threads dml_utils_data.positive_integer
 RETURNS void
 ```
 
-`STABLE`, `SECURITY INVOKER`. Raises `invalid_parameter_value` (`22023`) when the
-requested worker count exceeds `max_worker_processes`. It is shared by
+`VOLATILE`, `SECURITY INVOKER`. Raises `feature_not_supported` (`0A000`) when
+`pg_background` 2.0+ is not installed in schema `public`, and
+`invalid_parameter_value` (`22023`) when the requested worker count exceeds
+`max_worker_processes` or `pg_background.max_workers`. It is shared by
 `run_migration_chunks` (`resolve_migration_run`) and
 `set_migration_run_threads`, so the setter cannot accept a count the runner would
 reject.
@@ -1466,7 +1577,9 @@ RETURNS bigint
 `dml_utils_data.migration_run` row for the label, with the recorded SQL text,
 chunk size, strategy, threads, per-chunk sleep, driving table and driving table
 alias (storing the alias and sleep at creation so a resume uses the same values),
-records the run's `started_at` (the run start, when the calculation begins), and
+snapshots each key column's resolved collation (`primary_key_collations` or
+`ordered_key_collations`), records the run's `started_at` (the run start, when
+the calculation begins), and
 stores the transient-retry policy (`i_max_retries`, `i_retry_backoff_ms`) for the
 next coordinator call, then
 populates the boundaries for the strategy and records `boundaries_calculated_at`
@@ -1615,18 +1728,22 @@ i_run_id dml_utils_data.non_null_bigint
 RETURNS void
 ```
 
-`VOLATILE`, `SECURITY INVOKER`. Calculates a partition-wise run's boundaries one
-leaf per `pg_background` transaction until every leaf is calculated, then
-finalizes the run in its own worker transaction (terminal boundary and totals).
-The run-keyed transaction-scoped advisory lock makes a concurrent calculation
-fail closed with `55000`. The live tree is compared with the manifest before the
-loop and before finalization, and each claimed leaf is re-checked. A failing leaf
-is marked failed on the manifest with its SQLSTATE and message in a separate
-worker transaction before the original error is re-raised, so a later call
-resumes at that leaf. A cancelled run stops without finalizing and keeps its
-pending leaves. A single-relation run is rejected (`22023`). Requires `READ
-COMMITTED` (`assert_read_committed` raises `0A000` otherwise), because the loop
-re-reads the run row between leaves to notice pause and cancel.
+`VOLATILE`, `SECURITY INVOKER`. A convenience entry point that calculates a
+partition-wise run's boundaries one leaf per `pg_background` transaction until
+every leaf is calculated, then finalizes the run in its own worker transaction (terminal boundary and totals). It takes
+the run-keyed **session** advisory lock
+and releases it on every exit (including errors and query cancellation), so a
+concurrent calculation fails closed with `55000` and no lock leaks. (The
+committing coordinator calls the same leaf/finalize primitives one pass at a
+time so its transaction boundary is renewed between leaves.) The live tree is
+compared with the manifest before the loop and before finalization, and each
+claimed leaf is re-checked. A failing leaf is marked failed on the manifest with
+its SQLSTATE and message in a separate worker transaction before the original
+error is re-raised, so a later call resumes at that leaf. A cancelled run stops
+without finalizing and keeps its pending leaves. A single-relation run is
+rejected (`22023`). Requires `READ COMMITTED` (`assert_read_committed` raises
+`0A000` otherwise), because the loop re-reads the run row between leaves to
+notice pause and cancel.
 
 ### `dml_utils_lib.record_migration_leaf_error(i_run_id, i_leaf_ordinal, i_sqlstate, i_error_message)`
 
@@ -1855,7 +1972,9 @@ column type is `22023`, and a strategy other than these three is rejected with
 descriptor (`primary_key_columns`, `primary_key_kinds`) at creation, and
 `resume_migration_run` fails closed if the live key differs; this routine still
 re-reads the live catalog so rendered chunk SQL matches the table the scan runs
-against.
+against. Both key strategies also call `assert_migration_run_key_collations`, so
+a collation change fails closed with `55000` (legacy NULL snapshots are
+resumable).
 
 ### `dml_utils_lib.assert_migration_leaf_unchanged(i_run_id, i_leaf_ordinal)`
 
@@ -1868,8 +1987,8 @@ RETURNS void
 `VOLATILE`, `SECURITY INVOKER`. Fails closed with `invalid_transaction_initiation`
 (`55000`) when the manifest leaf no longer matches the live relation: missing,
 
-replaced (different OID), detached or rebound (different partition bound), not an
-ordinary table, or (for `blocks`) a rewritten heap (different
+replaced (different OID), detached or rebound (different partition bound), not a
+persistent heap table, or (for `blocks`) a rewritten heap (different
 `pg_relation_filepath`). Holds `ACCESS SHARE` on the leaf (hence `VOLATILE`) so
 the verified identity stays stable for the caller's transaction. Used before calculating a leaf and before finalizing,
 so
@@ -1888,7 +2007,8 @@ in the run's key order, or the one-past-end block number for `blocks`.
 `calculate_migration_leaf` stores it as
 `migration_run_leaf.terminal_boundary_id`; finalization reads that stored value (`terminal_leaf_for_run`/
 `append_terminal_boundary`), so a later delete cannot
-regress the leaf's last chunk.
+regress the leaf's last chunk. An empty leaf returns SQL NULL (not an all-NULL
+composite row).
 
 ### `dml_utils_lib.calculate_migration_leaf(i_run_id)`
 
@@ -1898,15 +2018,16 @@ RETURNS integer
 ```
 
 `VOLATILE`, `SECURITY DEFINER` (pinned `search_path`). Calculates one leaf in the
-caller's transaction: locks the run row, returns NULL when the run is finalized,
-cancelled or fully calculated, otherwise claims the first `pending`, `failed` or
-stale `calculating` leaf in manifest order, re-checks it with
-`assert_migration_leaf_unchanged`, checks the effective caller's `SELECT` on the
-leaf, appends its chunk starts and marks it `calculated` with its boundary count
-and a snapshot of the leaf's high-water key. Returns the ordinal. The run-row lock
-serializes calculation for the run. If the boundary population and the terminal
-snapshot disagree in either direction (for example a concurrent insert, delete or
-truncate on the leaf), it raises `55000` and the leaf can be retried.
+caller's transaction: re-checks the run is not cancelled before the population,
+returns NULL when the run is finalized, cancelled or fully calculated, otherwise
+claims the first `pending`, `failed` or stale `calculating` leaf in manifest
+order (locking the leaf row `FOR NO KEY UPDATE`), re-checks it with
+`assert_migration_leaf_unchanged` and `assert_migration_leaf_key_collations`,
+checks the effective caller's `SELECT` on the leaf, appends its chunk starts and
+marks it `calculated` with its boundary count and a snapshot of the leaf's
+high-water key. Returns the ordinal. If the boundary population and the terminal
+snapshot disagree in either direction, or the terminal is below the last start (for `blocks`, at or below it), it raises
+`55000` and the leaf can be retried.
 
 ### `dml_utils_lib.finalize_migration_boundaries(i_run_id)`
 
@@ -1935,12 +2056,15 @@ i_end_block    bigint
 RETURNS text
 ```
 
-`STABLE`, `SECURITY INVOKER`. Substitutes `<driving_table>` and a half-open ctid
-range for `<chunking_clause>`, for example
+`STABLE`, `SECURITY INVOKER`, with `search_path` and
+`standard_conforming_strings = on` pinned. Substitutes `<driving_table>` and a
+half-open ctid range for `<chunking_clause>` only at code-state positions (tokens inside comments/literals are
+preserved), for example
 `((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(1000,0)'::tid))`. Every chunk,
 including the terminal one, uses a half-open range; the terminal end is the
 one-past-end block count. Rejects a reversed or empty range, an end block above
-`4294967295` (tid's block space) and a bad template (`22023`).
+`4294967295` (tid's block space) and a reserved substitution character (`22023`);
+the caller validates the template with `assert_chunking_template`.
 
 ### `dml_utils_lib.relation_filepath(i_schema_name, i_table_name)`
 
@@ -2180,7 +2304,9 @@ RETURNS TABLE
 `STABLE`, `SECURITY INVOKER`. Resolves the key columns of an index already
 accepted by `assert_ordered_key_index_usable`: each column must collapse to a
 supported kind, be NOT NULL, use its default btree operator class and keep its
-column collation. Returns the key columns in index order.
+column collation. On PostgreSQL 18+ an unvalidated `NOT NULL ... NOT VALID`
+constraint does not satisfy the NOT NULL rule (`0A000`). Returns the key columns
+in index order.
 
 ### `dml_utils_lib.resolve_partitioned_ordered_key_index(i_schema_name, i_table_name, i_index_name)`
 
@@ -2221,8 +2347,9 @@ RETURNS void
 ```
 
 `VOLATILE`, `SECURITY INVOKER`. Raises `42809` when any storage leaf of the
-partitioned parent is not an ordinary table, so a foreign-table leaf is
-rejected before a run or manifest row exists. It is `VOLATILE` because
+partitioned parent is not a persistent ordinary table using the heap table
+access method, so foreign-table, temporary and non-heap-AM leaves are rejected
+before a run or manifest row exists. It is `VOLATILE` because
 `pg_partition_tree`, which enumerates the leaves, is itself `VOLATILE`.
 
 ### `dml_utils_lib.assert_partitioned_leaf_privileges(i_parent)`
@@ -2349,12 +2476,15 @@ RETURNS TABLE
     o_chunk_by dml_utils_data.chunking_strategy, o_chunk_size integer)
 ```
 
-`SECURITY DEFINER`. Locks the run and claims the first pending/failed/
-stale-calculating leaf in manifest order, verifies it still matches the manifest,
-checks the effective caller can SELECT it through the shared
-`assert_caller_can_select_relation` and marks it `calculating`. Returns the leaf
-identity plus the run's chunk strategy and size, or no row when the run is
-finalized, cancelled or fully calculated.
+`SECURITY DEFINER`. Reads the run without locking its row, locks the first
+pending/failed/stale-calculating manifest leaf `FOR NO KEY UPDATE` in manifest
+order, re-reads the run state after acquiring that lock, and returns no row when
+the run is finalized or cancelled. It verifies the leaf still matches the
+manifest and its stored key collations, checks the effective caller can SELECT it
+through the shared `assert_caller_can_select_relation`, and marks it
+`calculating`. Returns the leaf identity plus the run's chunk strategy and size,
+or no row when there is no claimable leaf. Pause, resume, cancellation and the
+setters update the run row without waiting behind a leaf scan.
 
 ###
 
@@ -2578,8 +2708,9 @@ RETURNS record
 
 `VOLATILE`, `SECURITY INVOKER`. Resolves a resumed run's effective inputs from
 its stored row, emits notices for differing call inputs, re-validates a stored
-ordered-key descriptor (failing closed with `55000`) and asserts the stored
-blocks relation filepath.
+ordered-key descriptor or primary-key snapshot, checks the stored key-collation
+snapshot against the live parent and every manifest leaf (all failing closed
+with `55000`), and asserts the stored blocks relation filepath.
 
 ###
 
@@ -2620,10 +2751,13 @@ i_label  dml_utils_data.non_null_text
 RETURNS boolean
 ```
 
-`VOLATILE`, `SECURITY INVOKER`. Prepares a partition-wise run for processing:
-finishes any pending one-leaf-per-transaction calculation, returns false after
-marking a run cancelled during calculation, and compares the live tree with the
-manifest. Returns true when the run is ready.
+`VOLATILE`, `SECURITY INVOKER`. A direct convenience wrapper that prepares a
+partition-wise run for processing: finishes any pending
+one-leaf-per-transaction calculation through `calculate_migration_run_boundaries`,
+returns false after marking a run cancelled during calculation, and compares the
+live tree with the manifest. Returns true when the run is ready. The committing
+coordinator itself runs the per-leaf `calculate` phase instead of calling this
+single-transaction wrapper.
 
 ### `dml_utils_lib.record_migration_worker_failure(i_run_id, i_boundary_no, i_sqlstate, i_error_message)`
 

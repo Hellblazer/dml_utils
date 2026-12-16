@@ -28,8 +28,9 @@ client that wraps the call in a transaction. PostgreSQL then fails the first
 exists and changes nothing. The coordinator's `READ COMMITTED` check runs in the
 transaction that `COMMIT` starts, so a session whose default isolation is
 `REPEATABLE READ` or `SERIALIZABLE` is rejected with `0A000`, also before the run
-exists. A partition-wise run's boundary calculation happens before the first pass,
-in the one transaction the entry `COMMIT` opened.
+exists. A partition-wise run's boundary calculation runs inside the coordinator
+loop as a `calculate` phase, one leaf per pass with the loop's `COMMIT` after
+each, so the coordinator's `backend_xmin` is renewed between leaves too.
 
 ```sql
 CALL dml_utils.run_migration_chunks(
@@ -86,7 +87,10 @@ literally, runs it, records the boundary completion and row count, and commits
 one transaction per chunk. A second worker takes the next boundary without
 waiting on the first. When no eligible boundary remains the worker exits.
 
-`i_threads` must not exceed `max_worker_processes` (`22023` otherwise). If the
+`pg_background` 2.0 or later must be installed in schema `public` (the public
+entry points check this before any run row, and the changelog halts on a server
+without it). `i_threads` must not exceed both `max_worker_processes` and
+`pg_background.max_workers` (default 16) (`22023` otherwise). If the
 launch of one of the requested workers fails because no background-worker slot is
 free, the coordinator continues with the workers that did start and raises a
 `WARNING` naming the shortfall; if none started, it releases the lock and raises
@@ -102,10 +106,13 @@ there is no arbitrary upper bound. It is stored on the run like `i_threads`; a
 resumed run uses the stored value, and `set_migration_run_sleep_ms` adjusts it
 between calls.
 
-`i_sql_text` is a template with `<driving_table>` and `<chunking_clause>` (see
-`render_chunk_sql`). Each worker prepares the render context once and renders the
-literal SQL per chunk; the box-disjunction predicate keeps the planner's
-per-chunk estimates. Reuses the current run for the label, or creates it by
+`i_sql_text` is a single SQL statement template with `<driving_table>` and
+`<chunking_clause>` appearing exactly once each in executable SQL (comments,
+literals, quoted identifiers and dollar-quoted bodies are masked when counting
+and their tokens are preserved; see `assert_chunking_template`). Each worker
+prepares the render context once and renders the literal SQL per chunk; the
+box-disjunction predicate keeps the planner's per-chunk estimates. Reuses the
+current run for the label, or creates it by
 running `dml_utils_lib.populate_migration_boundaries` in a worker so its
 boundaries commit before the chunks run (run resolution is delegated to
 `dml_utils_lib.resolve_migration_run`). A resumed run uses the recorded SQL text,
@@ -154,12 +161,15 @@ A run paused with `pause_migration_run` lets the in-flight workers finish their
 current chunk, stops further claims, leaves the remaining boundaries pending and
 returns; re-calling it while paused is a no-op with a notice until
 `resume_migration_run` clears the flag. Completion wins if every chunk already
-finished. With `i_partition_wise` the parent is declarative partitioned:
-`prepare_partition_wise_execution` first finishes one-leaf-per-transaction
-boundary calculation, finalizes, then workers process each chunk against its
-boundary's leaf. The live tree is compared with the manifest before calculation
-and processing, and any change fails closed with
-`object_not_in_prerequisite_state` (`55000`).
+finished. With `i_partition_wise` the parent is declarative partitioned: the
+coordinator's `calculate` phase first finishes one-leaf-per-committed-pass
+boundary calculation under a session calculation lock (released on every exit),
+finalizes, then workers process each chunk against its boundary's leaf. A leaf
+claim locks the manifest leaf row `FOR NO KEY UPDATE`, not the run row, so pause,
+resume, cancellation and the setters do not block behind a long leaf scan; pause
+stops before the next leaf after the current one finishes. The live tree is
+compared with the manifest before calculation and processing, and any change
+fails closed with `object_not_in_prerequisite_state` (`55000`).
 
 `i_poll_timeout_ms` controls how long the supervisor waits for a worker outcome
 before re-checking run state (`pg_background_wait_any`): the default `1` notices
@@ -219,11 +229,12 @@ differ only in those derive different runs. The strategy is rendered as its bare
 text label (not the enum value), so the derived label is identical from any
 session; `search_path` is not pinned here because the routine forwards the
 caller's session to `run_migration_chunks`, whose `pg_background` calls rely on
-their own unqualified type names. A non-NULL `i_filter` is ANDed onto every chunk's range predicate (referencing the
-driving table through the fixed
-alias `t`), so only the rows it
-matches are passed to the function; a filter that contains `<driving_table>` or
-`<chunking_clause>` is rejected when the template is validated. `i_chunk_by`
+their own unqualified type names. A non-NULL `i_filter` is ANDed onto every
+chunk's range predicate (referencing the driving table through the fixed alias
+`t`), so only the rows it matches are passed to the function. In executable SQL
+the filter must be one expression with balanced parentheses, no statement
+terminator and no `<driving_table>`/`<chunking_clause>` token; those characters
+and tokens inside comments or string literals are allowed. `i_chunk_by`
 selects the strategy; `blocks` requires a quiescent, read-only driving table and
 is unsafe when the function updates the driving table in place. Because a resumed
 run uses the recorded SQL text and strategy, use `set_migration_run_function` to
@@ -254,13 +265,16 @@ RETURNS void
 worker-pool execution model (ADR 0007). Reads the stored run settings (`sql_text`, driving schema/name/alias,
 `chunk_by`, `partition_wise`, key
 columns/kinds, `sleep_ms`, `max_retries`, `retry_backoff_ms`), requires
-`READ COMMITTED`, prepares key render context once (or validates a blocks
-template once), and sets `application_name = 'dml_utils run <id> worker <n>'`.
+`READ COMMITTED`, pins `standard_conforming_strings = on` for its session,
+checks the run's stored key-collation snapshot, prepares key render context once (or validates a blocks template once),
+and sets
+`application_name = 'dml_utils run <id> worker <n>'`.
 Each loop iteration checks cancel/pause/attempt-failed/coordinator-alive in one
 query, claims one boundary with `claim_next_migration_boundary`, re-verifies a
-partition-wise leaf through `assert_live_leaf_matches_manifest` when moving to a
-new leaf and on every partition-wise blocks chunk (a heap rewrite invalidates
-ctid boundaries), renders and executes the chunk with `ROW_COUNT`, reports
+partition-wise leaf through `assert_live_leaf_matches_manifest` and
+`assert_migration_leaf_key_collations` when moving to a new leaf and on every
+partition-wise blocks chunk (a heap rewrite invalidates ctid boundaries), renders
+and executes the chunk with `ROW_COUNT`, reports
 progress through `pg_background_report_progress`, and completes the boundary in the same
 transaction before `COMMIT`. It owns transient retries (`40001`, `40P01`,
 `55P03`): the persisted attempt-scoped per-boundary retry counter/backoff is
@@ -280,13 +294,17 @@ remains inherited.
 A `PROCEDURE`, `SECURITY INVOKER`. The one worker-pool supervisor behind
 `dml_utils.run_migration_chunks` and `dml_utils.run_function_over_table`. It runs
 the preamble (`assert_read_committed`, `assert_chunking_template`,
-`resolve_migration_run`, cancelled/paused/completed handling and, for a
-partition-wise run, `prepare_partition_wise_execution`), takes the per-run
+`resolve_migration_run`, cancelled/paused/completed handling), takes the per-run
 session processing lock, records the attempt timestamp with
 `clock_timestamp()`, and `COMMIT`s so workers can observe the committed state.
 
-Its loop has one pass per `COMMIT`, with phases `launch`, `supervise`, `finish`
-and `cancel`:
+Its loop has one pass per `COMMIT`, with phases `calculate` (partition-wise
+only), `launch`, `supervise`, `finish` and `cancel`:
+
+- **calculate** runs one leaf calculation (or finalization) per pass under a
+  session calculation lock, then `COMMIT`s, so the coordinator's snapshot is
+  renewed between leaves. It handles cancellation during calculation, pause (stops before the next leaf), and the
+  pre-processing tree check.
 
 - **launch** counts pending chunk-start boundaries and launches
   `min(i_threads, pending)` long-lived

@@ -457,8 +457,9 @@ class MigrationBoundaryValidationTest extends PostgresTestBase {
                 new MigrationKeyRecord(null, null, null, new OffsetDateTime[]{timestamp}, null),
                 new String[]{"timestamptz"});
 
-        assertEquals(timestamp.toInstant(), dsl.fetchOne("SELECT ?::timestamptz", values[0])
-                .get(0, OffsetDateTime.class).toInstant());
+        assertEquals(timestamp.toInstant(), dsl.select(
+                        DSL.inline(values[0]).cast(OffsetDateTime.class))
+                .fetchOne(0, OffsetDateTime.class).toInstant());
     }
 
     /**
@@ -496,6 +497,9 @@ class MigrationBoundaryValidationTest extends PostgresTestBase {
      */
     @Test
     void migrationKeyValuesFlattensAnEmptyByteaKeyToAnEmptyValue() {
+        // The empty bytea element is built database-side: jOOQ's generated UDT
+        // binding serializes an empty bytea array element as an empty array-literal
+        // element, which PostgreSQL rejects before the routine can flatten it.
         String[] values = dsl.fetchOne("SELECT dml_utils_lib.migration_key_values("
                         + "ROW(NULL, NULL, NULL, NULL, ARRAY[''::bytea])::dml_utils_data.migration_key,"
                         + " ARRAY['bytea'])")

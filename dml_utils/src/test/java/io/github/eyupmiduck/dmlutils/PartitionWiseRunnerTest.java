@@ -5,12 +5,19 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationBoundaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunLeafRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedRange.TEST_PARTITIONED_RANGE;
@@ -150,6 +157,82 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
             assertNotNull(boundary.getCancelledAt(),
                     "the leaf's committed starts should be cancelled");
         }
+    }
+
+    /**
+     * Pausing while a leaf calculation is in progress returns within lock_timeout
+     * (the leaf worker locks its manifest row, not the run row), and calculation
+     * stops after that in-flight leaf commits.
+     */
+    @Test
+    void pauseReturnsWhileALeafScanIsBlockedAndStopsAfterThatLeaf() throws Exception {
+        insertRangeRows(0L, 1L, 100L, 200L);
+        String label = uniqueLabel("partition-pause-leaf");
+        long runId = populate(PARTITIONED_RANGE, label, 1,
+                ChunkingStrategy.primary_key, null, true);
+        int blockKey = java.util.concurrent.ThreadLocalRandom.current()
+                .nextInt(1, Integer.MAX_VALUE);
+        executeAsOwner("CREATE OR REPLACE FUNCTION dml_utils_fixtures.dml_block_leaf_claim()"
+                + " RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+                + " PERFORM pg_catalog.pg_advisory_xact_lock(" + blockKey + ", 4242);"
+                + " RETURN NEW; END $$");
+        executeAsOwner("DROP TRIGGER IF EXISTS dml_block_leaf_claim"
+                + " ON dml_utils_data.migration_run_leaf");
+        executeAsOwner("CREATE TRIGGER dml_block_leaf_claim BEFORE UPDATE"
+                + " ON dml_utils_data.migration_run_leaf FOR EACH ROW"
+                + " WHEN (NEW.run_id = " + runId + " AND NEW.state = 'calculating')"
+                + " EXECUTE FUNCTION dml_utils_fixtures.dml_block_leaf_claim()");
+
+        CompletableFuture<Void> call = null;
+        try {
+            try (Connection blocker = openTestConnection();
+                 Statement blockerStatement = blocker.createStatement()) {
+                blocker.setAutoCommit(false);
+                blockerStatement.execute("SELECT pg_advisory_xact_lock(" + blockKey
+                        + ", 4242)");
+                call = CompletableFuture.runAsync(() -> {
+                    try (Connection owner = openOwnerConnection()) {
+                        DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
+                        io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
+                                ownerDsl.configuration(), TEMPLATE, PARTITION_SCHEMA,
+                                PARTITIONED_RANGE, label, 1, 1, "t",
+                                ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000);
+                    } catch (SQLException error) {
+                        throw new CompletionException(error);
+                    }
+                });
+                awaitLeafClaimBlocked(blockKey);
+
+                try (Connection caller = openTestConnection();
+                     Statement setting = caller.createStatement()) {
+                    setting.execute("SET lock_timeout = '1s'");
+                    DSLContext callerDsl = DSL.using(caller, SQLDialect.POSTGRES);
+                    Long paused = assertDoesNotThrow(
+                            () -> Routines.pauseMigrationRun(callerDsl.configuration(), label),
+                            "pause must not block on the leaf calculation's run row");
+                    assertEquals(runId, paused);
+                }
+
+                blocker.rollback();
+                call.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            cleanUpRunCall(label, call);
+            executeAsOwner("DROP TRIGGER IF EXISTS dml_block_leaf_claim"
+                    + " ON dml_utils_data.migration_run_leaf");
+            executeAsOwner("DROP FUNCTION IF EXISTS dml_utils_fixtures.dml_block_leaf_claim()");
+        }
+
+        MigrationRunRecord run = run(label);
+        assertNotNull(run.getPausedAt(), "the run is paused");
+        assertNull(run.getBoundariesCalculatedAt(), "calculation waits for resume");
+        assertEquals("calculated", leafState(runId, 1),
+                "the in-flight leaf finishes and commits");
+        assertEquals("pending", leafState(runId, 2),
+                "the next leaf is not calculated after the pause");
+        assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
+                        TEST_PARTITIONED_RANGE.PAYLOAD.eq("done")),
+                "processing does not start while paused");
     }
 
     /**
@@ -351,9 +434,10 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
 
         try (Connection other = openTestConnection()) {
             other.setAutoCommit(false);
+            long calculationKey = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                    .migrationRunCalculationLockKey(dsl.configuration(), runId);
             try (Statement statement = other.createStatement()) {
-                statement.execute("SELECT pg_advisory_xact_lock("
-                        + "dml_utils_lib.migration_run_calculation_lock_key(" + runId + "))");
+                statement.execute("SELECT pg_advisory_xact_lock(" + calculationKey + ")");
 
                 assertSqlState("55000",
                         () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId));
@@ -380,6 +464,32 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
                 "no run row should be created by a rejected partition-wise call");
     }
 
+    /**
+     * Waits until a backend is queued for the test's advisory lock in the leaf
+     * claim trigger.
+     *
+     * @param blockKey the advisory lock key held by the test
+     * @throws InterruptedException if the wait is interrupted
+     */
+    private void awaitLeafClaimBlocked(int blockKey) throws InterruptedException {
+        for (int attempt = 0; attempt < 400; attempt++) {
+            Boolean blocked = dsl.fetchOne("""
+                            SELECT EXISTS (SELECT 1
+                                           FROM pg_catalog.pg_locks AS l
+                                           WHERE l.locktype = 'advisory'
+                                             AND l.classid = ?
+                                             AND l.objid = 4242
+                                             AND NOT l.granted)
+                            """, blockKey)
+                    .get(0, Boolean.class);
+            if (Boolean.TRUE.equals(blocked)) {
+                return;
+            }
+            Thread.sleep(25);
+        }
+        fail("the leaf claim never blocked on advisory lock " + blockKey);
+    }
+
     private void run(String table, String label, int chunkSize, boolean partitionWise) {
         run(table, label, chunkSize, ChunkingStrategy.primary_key, null, partitionWise);
     }
@@ -388,6 +498,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
                      String boundaryKeyIndex, boolean partitionWise) {
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, PARTITION_SCHEMA, table, label,
                 chunkSize, 1, "t", chunkBy, 1, 0, boundaryKeyIndex, partitionWise, 3, 1000);
+        assertRunConsistent(runId(label));
     }
 
     private long populate(String table, String label, int chunkSize, ChunkingStrategy chunkBy,

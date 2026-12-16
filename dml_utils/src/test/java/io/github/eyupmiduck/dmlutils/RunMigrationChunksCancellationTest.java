@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -31,13 +32,12 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
             "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>";
 
     /**
-     * The chunk takes a transaction-level advisory lock before it sleeps. The test
-     * polls {@code pg_locks} for that lock, so it knows a worker has actually
-     * claimed a boundary before cancelling; a fixed sleep could cancel the run
-     * before any worker launched on a slow CI agent.
+     * The chunk blocks on a transaction-level advisory lock the test holds. The
+     * test waits until a worker is visibly waiting for that lock, then cancels;
+     * this removes the wall-clock race with a short chunk sleep.
      */
-    private static String slowTemplate(int lockKey) {
-        return "SELECT pg_advisory_xact_lock(" + lockKey + ", 4242), pg_sleep(1)"
+    private static String lockBlockingTemplate(int lockKey) {
+        return "SELECT pg_advisory_xact_lock(" + lockKey + ", 4242)"
                 + " FROM <driving_table> WHERE <chunking_clause>";
     }
 
@@ -61,36 +61,46 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
         String label = uniqueLabel("cancel-in-flight");
 
         int lockKey = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Integer.MAX_VALUE);
-        CompletableFuture<Void> run = CompletableFuture.runAsync(() -> {
-            try (Connection owner = openOwnerConnection()) {
-                DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
-                Routines.runMigrationChunks(ownerDsl.configuration(), slowTemplate(lockKey),
-                        schema(TEST_BIGINT), name(TEST_BIGINT), label, 5, 2, "t",
-                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
-            } catch (SQLException error) {
-                throw new CompletionException(error);
-            }
-        });
+        try (Connection blocker = openTestConnection();
+             Statement blockerStatement = blocker.createStatement()) {
+            blocker.setAutoCommit(false);
+            blockerStatement.execute("SELECT pg_advisory_xact_lock(" + lockKey + ", 4242)");
+            CompletableFuture<Void> run = CompletableFuture.runAsync(() -> {
+                try (Connection owner = openOwnerConnection()) {
+                    DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
+                    Routines.runMigrationChunks(ownerDsl.configuration(),
+                            lockBlockingTemplate(lockKey),
+                            schema(TEST_BIGINT), name(TEST_BIGINT), label, 5, 2, "t",
+                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                } catch (SQLException error) {
+                    throw new CompletionException(error);
+                }
+            });
 
-        long runId = awaitChunkInFlight(label, lockKey);
-        Long cancelled = Routines.cancelMigrationRun(dsl.configuration(), label);
-        assertEquals(runId, cancelled, "the active run is cancelled");
+            long runId = awaitRun(label);
+            awaitWorkerWaitingForAdvisoryLock(runId, lockKey, run);
+            Long cancelled = Routines.cancelMigrationRun(dsl.configuration(), label);
+            assertEquals(runId, cancelled, "the active run is cancelled");
 
-        run.get(30, TimeUnit.SECONDS);
+            // The coordinator cancels the blocked worker and returns while the
+            // blocker still holds the lock; the blocker is released afterwards.
+            run.get(30, TimeUnit.SECONDS);
 
-        MigrationRunRecord record = dsl.selectFrom(MIGRATION_RUN)
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .fetchOne();
-        assertNotNull(record.getCancelledAt(), "the run is cancelled");
-        assertNull(record.getCompletedAt(), "the cancelled run did not complete");
-        assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
-                        MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNotNull())),
-                "an in-flight chunk is cancelled, not completed");
-        assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
-                        MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
-                "the remaining boundaries are marked cancelled");
+            MigrationRunRecord record = dsl.selectFrom(MIGRATION_RUN)
+                    .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                    .fetchOne();
+            assertNotNull(record.getCancelledAt(), "the run is cancelled");
+            assertNull(record.getCompletedAt(), "the cancelled run did not complete");
+            assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
+                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                                    .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNotNull())),
+                    "an in-flight chunk is cancelled, not completed");
+            assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
+                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                                    .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
+                    "the remaining boundaries are marked cancelled");
+            blocker.rollback();
+        }
     }
 
     /**
@@ -104,35 +114,43 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
         String label = uniqueLabel("cancel-caller");
 
         int lockKey = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Integer.MAX_VALUE);
-        CompletableFuture<Void> run = CompletableFuture.runAsync(() -> {
+        try (Connection blocker = openTestConnection();
+             Statement blockerStatement = blocker.createStatement()) {
+            blocker.setAutoCommit(false);
+            blockerStatement.execute("SELECT pg_advisory_xact_lock(" + lockKey + ", 4242)");
+            CompletableFuture<Void> run = CompletableFuture.runAsync(() -> {
+                try (Connection connection = openTestConnection()) {
+                    setRole(connection, "dml_utils_caller");
+                    DSLContext caller = DSL.using(connection, SQLDialect.POSTGRES);
+                    Routines.runMigrationChunks(caller.configuration(),
+                            lockBlockingTemplate(lockKey),
+                            schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
+                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                } catch (Exception error) {
+                    throw new CompletionException(error);
+                }
+            });
+
+            long runId = awaitRun(label);
+            awaitWorkerWaitingForAdvisoryLock(runId, lockKey, run);
             try (Connection connection = openTestConnection()) {
                 setRole(connection, "dml_utils_caller");
                 DSLContext caller = DSL.using(connection, SQLDialect.POSTGRES);
-                Routines.runMigrationChunks(caller.configuration(), slowTemplate(lockKey),
-                        schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
-                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
-            } catch (Exception error) {
-                throw new CompletionException(error);
+                assertEquals(runId, Routines.cancelMigrationRun(caller.configuration(), label));
             }
-        });
 
-        long runId = awaitChunkInFlight(label, lockKey);
-        try (Connection connection = openTestConnection()) {
-            setRole(connection, "dml_utils_caller");
-            DSLContext caller = DSL.using(connection, SQLDialect.POSTGRES);
-            assertEquals(runId, Routines.cancelMigrationRun(caller.configuration(), label));
+            run.get(30, TimeUnit.SECONDS);
+
+            MigrationRunRecord record = dsl.selectFrom(MIGRATION_RUN)
+                    .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                    .fetchOne();
+            assertNotNull(record.getCancelledAt(), "the run is cancelled");
+            assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
+                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                                    .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
+                    "the remaining boundaries are marked cancelled");
+            blocker.rollback();
         }
-
-        run.get(30, TimeUnit.SECONDS);
-
-        MigrationRunRecord record = dsl.selectFrom(MIGRATION_RUN)
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .fetchOne();
-        assertNotNull(record.getCancelledAt(), "the run is cancelled");
-        assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
-                        MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
-                "the remaining boundaries are marked cancelled");
     }
 
     /**
@@ -149,7 +167,7 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
                 DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
                 Routines.runMigrationChunks(ownerDsl.configuration(), FAST_TEMPLATE,
                         schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                        ChunkingStrategy.primary_key, 1, 5_000, null, false, 3, 1000);
+                        ChunkingStrategy.primary_key, 1, 30_000, null, false, 3, 1000);
             } catch (SQLException error) {
                 throw new CompletionException(error);
             }
@@ -159,7 +177,9 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
         Long cancelled = Routines.cancelMigrationRun(dsl.configuration(), label);
         assertEquals(runId, cancelled, "the active run is cancelled");
 
-        run.get(2, TimeUnit.SECONDS);
+        // A cancelled run wakes from the 30s throttle at its next 100ms slice;
+        // 10s is a wide margin against a broken sleep that waits the full 30s.
+        run.get(10, TimeUnit.SECONDS);
 
         MigrationRunRecord record = dsl.selectFrom(MIGRATION_RUN)
                 .where(MIGRATION_RUN.RUN_ID.eq(runId))
@@ -186,35 +206,35 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
     }
 
     /**
-     * Waits until the background call has created the run and a worker is running
-     * a chunk, proved by the advisory lock the slow template takes.
+     * Waits until a worker of the run is waiting for the test's advisory lock,
+     * proving a chunk was claimed and is blocked before cancellation.
      *
-     * @param label the run label
-     * @return the run id
+     * @param runId   the run id
+     * @param lockKey the advisory lock key held by the test
      * @throws InterruptedException if the wait is interrupted
      */
-    private long awaitChunkInFlight(String label, int lockKey) throws InterruptedException {
-        // The slow template takes an advisory key unique to this invocation, so
-        // matching that key identifies this run's worker without relying on
-        // pg_stat_activity (another role's statement text is not visible).
-        for (int attempt = 0; attempt < 200; attempt++) {
-            Long runId = dsl.fetchValue(MIGRATION_RUN.RUN_ID,
-                    MIGRATION_RUN.LABEL.eq(label).and(DSL.exists(
-                            dsl.selectOne()
-                                    .from(MIGRATION_BOUNDARY)
-                                    .where(MIGRATION_BOUNDARY.RUN_ID
-                                            .eq(MIGRATION_RUN.RUN_ID)))));
-            if (runId != null
-                    && Boolean.TRUE.equals(dsl.fetchOne(
-                    "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks"
-                            + " WHERE locktype = 'advisory'"
-                            + " AND classid = ? AND objid = 4242"
-                            + " AND pid <> pg_backend_pid())",
-                    lockKey).get(0, Boolean.class))) {
-                return runId;
+    private void awaitWorkerWaitingForAdvisoryLock(long runId, int lockKey,
+                                                   CompletableFuture<Void> run)
+            throws Exception {
+        for (int attempt = 0; attempt < 400; attempt++) {
+            if (run.isDone()) {
+                run.get();
+                fail("the run finished before a chunk blocked on the advisory lock");
             }
-            Thread.sleep(50);
+            Boolean waiting = dsl.fetchOne("""
+                            SELECT EXISTS (SELECT 1
+                                           FROM pg_catalog.pg_locks AS l
+                                           WHERE l.locktype = 'advisory'
+                                             AND l.classid = ?
+                                             AND l.objid = 4242
+                                             AND l.granted = false)
+                            """, lockKey)
+                    .get(0, Boolean.class);
+            if (Boolean.TRUE.equals(waiting)) {
+                return;
+            }
+            Thread.sleep(25);
         }
-        return fail("no chunk worker took the advisory lock");
+        fail("no chunk worker waited for advisory lock " + lockKey + " of run " + runId);
     }
 }

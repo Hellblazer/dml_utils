@@ -29,8 +29,9 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.populate_migration_boundaries(
 AS
 $$
 DECLARE
-    l_key    record;
-    l_run_id bigint;
+    l_key            record;
+    l_key_collations text[];
+    l_run_id         bigint;
 BEGIN
     -- The index selects the ordered key, so it is required for that strategy and
     -- rejected for the others; the shared helper owns that rule.
@@ -74,6 +75,22 @@ BEGIN
             i_boundary_key_index => i_boundary_key_index,
             i_partition_wise => i_partition_wise);
 
+    -- Snapshot the resolved collation of each key column with the run. The
+    -- renderer orders text boundaries and predicates under the same live
+    -- collation, so a later ALTER COLUMN ... COLLATE would silently change how
+    -- the stored ranges tile the table. A NULL array is stored for blocks (no
+    -- key); legacy rows also have NULL and are treated as "not recorded".
+    IF i_chunk_by IN ('primary_key', 'ordered_key') THEN
+        SELECT columns.o_key_collations
+        INTO l_key_collations
+        FROM dml_utils_lib.build_key_render_columns(
+                     i_table_alias => 't',
+                     i_schema_name => i_schema_name,
+                     i_table_name => i_table_name,
+                     i_key_columns => l_key.o_key_columns,
+                     i_key_kinds => l_key.o_key_kinds) AS columns;
+    END IF;
+
     -- started_at is the run's start: the boundary calculation begins here. It is
     -- written in this worker's transaction, so it commits with the run and the
     -- boundaries and survives a later failed chunk-processing attempt.
@@ -88,6 +105,8 @@ BEGIN
                                               ordered_key_index, ordered_key_columns,
                                               ordered_key_kinds,
                                               primary_key_columns, primary_key_kinds,
+                                              primary_key_collations,
+                                              ordered_key_collations,
                                               started_at)
     VALUES (i_label, i_sql_text, i_chunk_size, i_chunk_by, i_partition_wise::boolean, i_threads,
             i_sleep_ms, i_max_retries, i_retry_backoff_ms,
@@ -99,6 +118,8 @@ BEGIN
             l_key.o_ordered_key_kinds,
             CASE WHEN i_chunk_by = 'primary_key' THEN l_key.o_key_columns END,
             CASE WHEN i_chunk_by = 'primary_key' THEN l_key.o_key_kinds END,
+            CASE WHEN i_chunk_by = 'primary_key' THEN l_key_collations END,
+            CASE WHEN i_chunk_by = 'ordered_key' THEN l_key_collations END,
             pg_catalog.clock_timestamp())
     RETURNING run_id
         INTO l_run_id;
@@ -132,7 +153,8 @@ COMMENT ON FUNCTION dml_utils_lib.populate_migration_boundaries IS
     'Creates a run and returns its id. resolve_migration_creation_key resolves '
         'the key and filepath, and for a single-relation run '
         'populate_single_relation_boundaries scans the driving table and inserts '
-        'the contiguous 0..N boundaries in one statement. For i_partition_wise it '
+        'the contiguous 0..N boundaries in one statement. It snapshots each key '
+        'column''s resolved collation on the run. For i_partition_wise it '
         'instead validates the partitioned parent and calls '
         'snapshot_partition_leaf_manifest, which stores the deterministic pending '
         'leaf manifest and returns without boundaries or a boundaries_calculated_at '

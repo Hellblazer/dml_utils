@@ -37,6 +37,10 @@ abstract class ChunkRenderingTestBase extends PartitionTestBase {
                                             String rowExpression, String[] kinds, DSLContext context) {
         String template = "SELECT " + rowExpression + " FROM <driving_table> WHERE <chunking_clause>";
         String[] columns = keyColumns.split(",\\s*");
+        // Set-wise call kept in SQL: migration_key_pair_values has OUT parameters
+        // (no generated table class), and jOOQ's UDT binding cannot round-trip an
+        // empty bytea key element through Java. Evaluating the stored boundary_id
+        // directly avoids that round-trip.
         return context.fetch(
                         "SELECT dml_utils_lib.render_chunk_sql("
                                 + " i_sql_text => ?, i_schema_name => ?, i_table_name => ?, i_table_alias => 't',"

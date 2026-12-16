@@ -4,14 +4,13 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.postgresql.util.PSQLException;
 
 import java.sql.Connection;
-import java.sql.SQLException;
-import java.sql.Statement;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
@@ -88,22 +87,21 @@ class MigrationRunProcessingLockTest extends PostgresTestBase {
             DSLContext firstDsl = DSL.using(first, SQLDialect.POSTGRES);
             Routines.acquireMigrationRunProcessingLock(firstDsl.configuration(), runId);
 
-            SQLException failure = assertThrows(SQLException.class, () -> {
-                try (Statement statement = second.createStatement()) {
-                    statement.execute(
-                            "SELECT dml_utils_lib.acquire_migration_run_processing_lock("
-                                    + runId + ")");
-                }
-            });
-            assertEquals("55006", failure.getSQLState(),
+            DSLContext secondDsl = DSL.using(second, SQLDialect.POSTGRES);
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.acquireMigrationRunProcessingLock(
+                            secondDsl.configuration(), runId));
+            assertEquals("55006", sqlState(failure),
                     "a second coordinator is rejected with object_in_use");
-            assertTrue(failure.getMessage().contains("run " + runId),
-                    () -> "the message names the run: " + failure.getMessage());
-            assertTrue(failure.getMessage().contains(label),
-                    () -> "the message names the label: " + failure.getMessage());
-            assertTrue(failure.getMessage().contains(String.valueOf(firstPid)),
-                    () -> "the message names the holder pid: " + failure.getMessage());
-            if (failure instanceof PSQLException pgError
+            Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+            String message = cause.getMessage();
+            assertTrue(message.contains("run " + runId),
+                    () -> "the message names the run: " + message);
+            assertTrue(message.contains(label),
+                    () -> "the message names the label: " + message);
+            assertTrue(message.contains(String.valueOf(firstPid)),
+                    () -> "the message names the holder pid: " + message);
+            if (cause instanceof PSQLException pgError
                     && pgError.getServerErrorMessage() != null) {
                 String hint = pgError.getServerErrorMessage().getHint();
                 assertNotNull(hint, "the failure carries a coordinator hint");
@@ -257,17 +255,14 @@ class MigrationRunProcessingLockTest extends PostgresTestBase {
                                 caller.configuration(), runId, ownerPid + 1),
                         "a different pid is still false for the caller");
 
-                SQLException failure = assertThrows(SQLException.class, () -> {
-                    try (Statement statement = callerConnection.createStatement()) {
-                        statement.execute(
-                                "SELECT dml_utils_lib.acquire_migration_run_processing_lock("
-                                        + runId + ")");
-                    }
-                });
-                assertEquals("55006", failure.getSQLState());
-                assertTrue(failure.getMessage().contains(String.valueOf(ownerPid)),
+                DataAccessException failure = assertThrows(DataAccessException.class,
+                        () -> Routines.acquireMigrationRunProcessingLock(
+                                caller.configuration(), runId));
+                assertEquals("55006", sqlState(failure));
+                Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                assertTrue(cause.getMessage().contains(String.valueOf(ownerPid)),
                         () -> "the caller should see the owner pid in the error: "
-                                + failure.getMessage());
+                                + cause.getMessage());
             }
 
             Routines.releaseMigrationRunProcessingLock(ownerDsl.configuration(), runId);

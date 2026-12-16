@@ -5,6 +5,8 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.assert_chunking_template(
     LANGUAGE plpgsql
     IMMUTABLE
     SECURITY INVOKER
+    SET search_path = pg_catalog, pg_temp
+    SET standard_conforming_strings = on
 AS
 $$
 DECLARE
@@ -12,6 +14,7 @@ DECLARE
     l_chunking_clause_token constant text := '<chunking_clause>';
     l_driving_table_count            integer;
     l_chunking_clause_count          integer;
+    l_code                           text;
     l_probe                          text;
 BEGIN
     -- The render path substitutes control-character sentinels for the tokens; a
@@ -25,37 +28,48 @@ BEGIN
             USING ERRCODE = '22023';
     END IF;
 
-    -- Count occurrences of each token by removing it and comparing lengths:
-    -- length difference / token length = number of occurrences. The tokens are
-    -- fixed literals, so this avoids regex escaping entirely.
-    l_probe := pg_catalog.replace(i_sql_text, l_driving_table_token, '');
+    -- The run path executes the template with dynamic SQL, which runs every
+    -- statement in a multi-statement string. Reject anything other than one
+    -- statement before the tokens or the run are considered.
+    PERFORM dml_utils_lib.assert_single_statement(i_sql_text => i_sql_text);
+
+    -- Count the tokens only in executable SQL. mask_sql_non_code preserves
+    -- character positions and replaces comments, literals, quoted identifiers
+    -- and dollar-quoted bodies with spaces, so a token mentioned in a comment
+    -- or data cannot satisfy the contract or be rewritten by the renderer.
+    l_code := dml_utils_lib.mask_sql_non_code(i_sql_text => i_sql_text);
+
+    l_probe := pg_catalog.replace(l_code, l_driving_table_token, '');
     l_driving_table_count :=
-            (pg_catalog.length(i_sql_text) - pg_catalog.length(l_probe))
+            (pg_catalog.length(l_code) - pg_catalog.length(l_probe))
                 / pg_catalog.length(l_driving_table_token);
 
-    l_probe := pg_catalog.replace(i_sql_text, l_chunking_clause_token, '');
+    l_probe := pg_catalog.replace(l_code, l_chunking_clause_token, '');
     l_chunking_clause_count :=
-            (pg_catalog.length(i_sql_text) - pg_catalog.length(l_probe))
+            (pg_catalog.length(l_code) - pg_catalog.length(l_probe))
                 / pg_catalog.length(l_chunking_clause_token);
 
     IF l_driving_table_count <> 1 THEN
         RAISE EXCEPTION 'i_sql_text must contain <driving_table> exactly once'
             USING ERRCODE = '22023',
                 HINT =
-                        'the tokens are counted as raw substrings; they must appear in executable SQL, not inside a string literal, comment or a longer token';
+                        'the token must appear exactly once in executable SQL, not only inside a comment, string literal, quoted identifier or dollar-quoted body';
     END IF;
 
     IF l_chunking_clause_count <> 1 THEN
         RAISE EXCEPTION 'i_sql_text must contain <chunking_clause> exactly once'
             USING ERRCODE = '22023',
                 HINT =
-                        'the tokens are counted as raw substrings; they must appear in executable SQL, not inside a string literal, comment or a longer token';
+                        'the token must appear exactly once in executable SQL, not only inside a comment, string literal, quoted identifier or dollar-quoted body';
     END IF;
 END;
 $$;
 
 COMMENT ON FUNCTION dml_utils_lib.assert_chunking_template IS
-    'Raises invalid_parameter_value (22023) unless the SQL template contains '
-        '<driving_table> and <chunking_clause> exactly once each. The count is a '
-        'raw substring count, so the tokens must appear in executable SQL, not '
-        'inside comments or string literals.';
+    'Raises invalid_parameter_value (22023) unless i_sql_text is one statement '
+        '(assert_single_statement) and contains <driving_table> and '
+        '<chunking_clause> exactly once each in executable SQL. Occurrences inside '
+        'comments, string literals, quoted identifiers or dollar-quoted bodies do '
+        'not count as tokens and are preserved by the renderers. Pins '
+        'standard_conforming_strings = on so the lexical scan and the executed SQL '
+        'agree.';

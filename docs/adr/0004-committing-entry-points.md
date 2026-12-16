@@ -57,8 +57,12 @@ a procedure.
 - The `READ COMMITTED` check runs in the transaction that first `COMMIT` starts,
   so a session whose default isolation is stricter fails with `0A000` before the
   run is created.
-- A partition-wise run's boundary calculation still happens in one transaction
-  before the first processing pass; the passes after it commit between chunks.
+- A partition-wise run's boundary calculation runs as the coordinator's
+  `calculate` phase: one leaf per committed pass, so the coordinator's snapshot
+  is renewed between leaves as well as between chunks. The phase holds a
+  session-level calculation lock released on every exit and claims leaves by
+  locking the manifest leaf row (`FOR NO KEY UPDATE`), leaving the run row free
+  for pause/resume/cancel/setters during a long leaf scan.
 - The previous function definitions are gone after the upgrade and are not
   recreated by the drop changeset's rollback. The routine-kind change is one-way.
 - `RunMigrationChunksBloatTest` is the regression test: it samples the

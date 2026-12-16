@@ -11,6 +11,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.render_block_chunk_sql(
     STABLE
     SECURITY INVOKER
     SET search_path = pg_catalog, pg_temp
+    SET standard_conforming_strings = on
 AS
 $$
 DECLARE
@@ -71,10 +72,13 @@ BEGIN
             USING ERRCODE = '22023';
     END IF;
 
-    -- Replace each token with its sentinel first, then expand the sentinels. The
+    -- Replace each token in executable SQL with its sentinel first, then expand
+    -- the sentinels. Tokens inside comments or literals stay data, and the
     -- substituted values are inserted last and are never re-scanned.
-    l_rendered := pg_catalog.replace(i_sql_text, '<driving_table>', l_driving_table_sentinel);
-    l_rendered := pg_catalog.replace(l_rendered, '<chunking_clause>', l_chunking_clause_sentinel);
+    l_rendered := dml_utils_lib.replace_sql_code_tokens(
+            i_sql_text => i_sql_text,
+            i_driving_table_replacement => l_driving_table_sentinel,
+            i_chunking_clause_replacement => l_chunking_clause_sentinel);
     l_rendered := pg_catalog.replace(l_rendered, l_driving_table_sentinel, l_driving_table);
     l_rendered := pg_catalog.replace(l_rendered, l_chunking_clause_sentinel, l_chunking_clause);
 

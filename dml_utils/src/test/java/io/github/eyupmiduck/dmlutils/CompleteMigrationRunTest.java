@@ -115,14 +115,35 @@ class CompleteMigrationRunTest extends PartitionTestBase {
                 () -> Routines.completeMigrationRun(dsl.configuration(), null));
     }
 
+    /**
+     * A fabricated counter covering total_chunks must not complete a run while a
+     * chunk-start boundary is still pending.
+     */
+    @Test
+    void doesNotCompleteWhileAChunkStartBoundaryIsPending() {
+        seedBigint(1, 2, 3);
+        long runId = populateSingleRelationWithLabelPrefix("complete-pending", 1);
+        dsl.update(MIGRATION_RUN)
+                .set(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED, MIGRATION_RUN.TOTAL_CHUNKS)
+                .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                .execute();
+
+        Routines.completeMigrationRun(dsl.configuration(), runId);
+
+        assertNull(migrationRun(runId).getCompletedAt(),
+                "pending chunk-start boundaries veto completion even when the counter covers total");
+    }
+
 
     private void completeEveryChunk(long runId) {
         assertTrue(totalChunks(runId) > 0, "the fixture should produce at least one chunk");
-        dsl.update(MIGRATION_RUN)
-                .set(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED, totalChunks(runId))
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .execute();
-        assertFalse(runCompleted(runId), "setting the counter alone must not complete the run");
+        int starts = (int) totalChunks(runId);
+        var rows = boundaries(runId);
+        for (int i = 0; i < starts; i++) {
+            Routines.completeMigrationBoundary(dsl.configuration(), runId,
+                    rows.get(i).getBoundaryNo(), OffsetDateTime.now(), 0L);
+        }
+        assertFalse(runCompleted(runId), "completing the boundaries alone must not complete the run");
     }
 
 }

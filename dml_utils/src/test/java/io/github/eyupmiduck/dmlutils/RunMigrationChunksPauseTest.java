@@ -15,6 +15,7 @@ import java.time.OffsetDateTime;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
@@ -154,12 +155,10 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
     void aPausedRunWithEveryChunkCompleteCompletesInsteadOfStayingPaused() {
         seedBigint(1, 2);
         String label = uniqueLabel("pause-complete-race");
-        Long runId = populateSingleRelation(label, FAST_TEMPLATE, 2);
-        dsl.update(MIGRATION_RUN)
-                .set(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED, MIGRATION_RUN.TOTAL_CHUNKS)
-                .set(MIGRATION_RUN.PAUSED_AT, OffsetDateTime.now())
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .execute();
+        long runId = populateSingleRelation(label, FAST_TEMPLATE, 2);
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.completeMigrationBoundary(
+                dsl.configuration(), runId, 0L, OffsetDateTime.now(), 2L);
+        assertNotNull(Routines.pauseMigrationRun(dsl.configuration(), label));
 
         Routines.runMigrationChunks(dsl.configuration(), FAST_TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
@@ -168,6 +167,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
         MigrationRunRecord record = migrationRun(runId);
         assertNotNull(record.getCompletedAt(), "completion wins over pause");
         assertNull(record.getPausedAt(), "completion clears the pause");
+        assertRunConsistent(runId);
     }
 
     /**
@@ -309,10 +309,15 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
                 }
                 Thread.sleep(50);
             }
-            String observed = probe.fetchOne("SELECT coalesce(string_agg(r.label || ':'"
-                            + " || r.total_chunks_completed || ':' || r.run_id, ','), 'no runs')"
-                            + " FROM dml_utils_data.migration_run AS r WHERE r.label = ?", label)
-                    .get(0, String.class);
+            java.util.List<MigrationRunRecord> observedRuns = probe
+                    .selectFrom(MIGRATION_RUN)
+                    .where(MIGRATION_RUN.LABEL.eq(label))
+                    .fetch();
+            String observed = observedRuns.isEmpty() ? "no runs"
+                    : observedRuns.stream()
+                    .map(run -> run.getLabel() + ":"
+                            + run.getTotalChunksCompleted() + ":" + run.getRunId())
+                    .collect(Collectors.joining(","));
             return fail("the chunk worker for " + label
                     + " did not take the advisory lock; observed " + observed);
         } catch (SQLException error) {

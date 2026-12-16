@@ -77,8 +77,9 @@ The chunks can be processed in parallel: `i_threads` (default `1`) sets how many
 long-lived workers run at once (capped at the number of pending chunks), so a run
 can use several CPU cores and finish sooner on a fast storage system. It is not
 free — parallel chunks contend for the same table's locks and pages, and it must
-not exceed `max_worker_processes` — so tune it to the workload (see
-[How it works](#how-it-works)).
+not exceed both `max_worker_processes` and `pg_background.max_workers` (default
+
+16) — so tune it to the workload (see [How it works](#how-it-works)).
 
 ### Why pg_background
 
@@ -140,7 +141,7 @@ The design record is [`docs/adr/0004-committing-entry-points.md`](docs/adr/0004-
 ### How it works
 
 You supply a SQL **template** with two placeholders that must each appear
-exactly once:
+exactly once in executable SQL, in a single statement:
 
 - `<driving_table>` — replaced by `"<schema>"."<table>" "<alias>"`.
 - `<chunking_clause>` — replaced by the chunk's key range over the order chosen
@@ -164,6 +165,18 @@ exactly once:
   bound is `<` for every chunk except the last, which uses `<=` so the captured
   maximum row is included. The box count grows with the number of key columns
   where the bounds differ (at most about `2(n + 1)` shapes for an `n`-column key).
+
+The template is validated before any run exists: it must be one statement, both
+tokens must occur exactly once in executable SQL (they are counted with comments,
+string literals, quoted identifiers and dollar-quoted bodies masked out), and
+only code-state occurrences are substituted. Tokens inside comments or literals
+are preserved as data. A semicolon or token inside a literal is therefore fine,
+while a token only inside a comment/literal or a multi-statement template is
+rejected with `22023`. The same lexical rules are used when validating and
+executing the SQL (`standard_conforming_strings = on` is pinned). For
+`run_function_over_table`, `i_filter` must be one executable expression with
+balanced parentheses and no statement terminator in code state; parentheses,
+semicolons and tokens inside a comment or literal are allowed.
 
 For the default `primary_key` strategy, the driving table must have a **primary
 key of up to four columns**, each of type `smallint`, `integer`, `bigint`, `text`,
@@ -325,6 +338,31 @@ declarative partitioned parent by adding `i_partition_wise => true`: `i_chunk_by
 then selects the strategy used *inside each leaf*, and every chunk is rendered
 against its leaf. See [Partition-wise chunking](#partition-wise-chunking).
 
+#### Key-column mutation contract
+
+For **every** key strategy — `primary_key`, `ordered_key`, and each leaf of a
+partition-wise run — the chunk SQL and concurrent sessions must not change the
+run's key columns. Boundaries are predicates evaluated against live key values at
+chunk time, and completed boundaries are never revisited:
+
+- raising a row's key can move it into a later pending range, where that chunk
+  processes it again (the same row can be processed repeatedly; if a moved key
+  collides with an existing key, the chunk fails with a uniqueness error);
+- lowering or moving it behind an already-processed range can skip it;
+- in a partition-wise run, changing the partition key is rejected loudly by the
+  leaf's partition constraint with `23514` (new row violates partition
+  constraint), recorded as a chunk error, rather than moving the row to another
+  leaf.
+
+This is a caller contract (inspecting the template for key writes is
+unreliable), not detected. For re-keying or ID-remapping migrations, use
+`INSERT ... SELECT` into a new table rather than `UPDATE` of key columns. A run
+whose key was mutated should be archived after correcting the data and restarted.
+Both key strategies snapshot each key column's resolved collation with the run;
+resume and boundary-key resolution fail closed with `55000` if a text key's
+collation changed, while legacy rows without a collation snapshot remain
+resumable. Ordered-key indexes are also re-validated on resume.
+
 #### Ordered-key chunks
 
 An ordered key is a **unique btree index on the driving table**. Naming the
@@ -350,12 +388,10 @@ tiebreaker for duplicate leading values. A non-unique index plus a separate
 tiebreaker is not supported; use a composite unique index such as
 `(created_at, id)`.
 
-The key columns must not be modified by the chunk SQL: the boundaries are values
-of that key, so mutating it can move a row into a chunk that was already
-processed, or out of one that was not. This is a caller contract, not detected;
-archive and restart the run if the key is mutated. A resumed ordered run
-re-validates the stored index and descriptor and fails with `55000` if the index
-was dropped, redefined or is no longer usable.
+The key columns must not be modified by the chunk SQL; see the key-column
+mutation contract above. A resumed ordered run re-validates the stored index and
+descriptor and fails with `55000` if the index was dropped, redefined or is no
+longer usable, or if the key columns' collations no longer match the snapshot.
 
 Non-goals: chunking by hash value, non-unique keys without a composite unique
 index, expression/partial/exclusion indexes, non-default operator classes,
@@ -447,13 +483,19 @@ boundaries rather than omitted. If every leaf is empty, the run has
 **Manifest and resume.** Creating a partition-wise run first commits the run and
 one `dml_utils_data.migration_run_leaf` row per leaf (ordinal, schema/name/OID,
 partition bound, per-leaf block filepath, state). Boundaries are then calculated
-one leaf per worker transaction, in ordinal order; each leaf's starts are appended
-after the previous leaf's, and its high-water key is snapshotted. A failure
-leaves the earlier leaves committed and the failed leaf marked `failed` with its
-SQLSTATE and message; `boundaries_calculated_at` stays NULL. Re-running the same
-label resumes at the first `pending` or `failed` leaf instead of processing; a
-`calculated` leaf is never recalculated. Inspect calculation progress with the
-public helper rather than querying the internal table:
+one leaf per worker transaction, in ordinal order; each leaf is its own
+coordinator pass with a `COMMIT` after it (so the coordinator's `backend_xmin`
+is renewed between leaves instead of pinning the vacuum horizon for the whole
+tree), and each leaf's starts are appended after the previous leaf's with its
+high-water key snapshotted. A failure leaves the earlier leaves committed and
+the failed leaf marked `failed` with its SQLSTATE and message;
+`boundaries_calculated_at` stays NULL. Re-running the same label resumes at the
+first `pending` or `failed` leaf instead of processing; a `calculated` leaf is
+never recalculated. The leaf claim locks only the manifest leaf row (`FOR NO KEY
+UPDATE`), not the run row, so `pause_migration_run`, `resume_migration_run`,
+cancellation and the setters do not block behind a long leaf scan. A pause stops
+before the next leaf and lets the current leaf finish. Inspect calculation
+progress with the public helper rather than querying the internal table:
 
 ```sql
 SELECT leaf_ordinal,
@@ -527,7 +569,8 @@ defaults to `1` and launches that many long-lived workers (capped at the pending
 chunk count) to process chunks in parallel; if one chunk fails, no worker claims
 a new boundary after the failure latch, the in-flight chunks commit, the
 coordinator drains the pool and raises the error, leaving the run to be resumed.
-It must not exceed `max_worker_processes`; if fewer background-worker slots are
+It must not exceed both `max_worker_processes` and
+`pg_background.max_workers` (default 16); if fewer background-worker slots are
 free than requested, the call runs with the workers that started and raises a
 warning, or fails if none started. Parallel chunks still contend for the same
 table's locks and pages, so it is not always faster. The thread count is recorded
@@ -631,9 +674,14 @@ function with `dml_utils.set_migration_run_function`. See
 
 ### Requirements and behavior
 
-- `pg_background` must be installed and the caller must hold
+- **`pg_background` 2.0 or later installed in schema `public`** is required; the
+  routines call `public.pg_background_*` directly. It is generally not available
+  on managed services (for example RDS/Aurora, Cloud SQL and Azure Database)
+  unless the extension can be installed there. The caller must also hold
   `pgbackground_role` (the custom image's init script grants it to
-  `dml_utils_caller`).
+  `dml_utils_caller`). The worker count must not exceed both
+  `max_worker_processes` and `pg_background.max_workers` (default 16); both the
+  runner and `set_migration_run_threads` reject a larger value with `22023`.
 - `run_migration_chunks` and `run_function_over_table` are procedures that
   `COMMIT` after every supervisor pass (and workers commit once per chunk), so
   `CALL` them at top level. Calling either inside an explicit transaction block

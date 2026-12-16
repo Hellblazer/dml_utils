@@ -2,12 +2,17 @@ package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
@@ -44,18 +49,40 @@ class RunMigrationChunksEdgeCasesTest extends PostgresTestBase {
     @Test
     void failureRecordingFailureDoesNotReplaceTheChunkError() throws Exception {
         seedBigint(1, 2, 3);
+        List<String> warnings = new ArrayList<>();
         try {
             installFailingErrorTrigger();
             String label = uniqueLabel("error-record-failure");
-            assertSqlState("22012", () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
-                    dsl.configuration(), FAILING_TEMPLATE, schema(), name(),
-                    label, 2, 1, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+            String call = "CALL dml_utils.run_migration_chunks("
+                    + "i_sql_text => " + DSL.inline(FAILING_TEMPLATE) + ", "
+                    + "i_driving_table_schema_name => " + DSL.inline(schema()) + ", "
+                    + "i_driving_table_name => " + DSL.inline(name()) + ", "
+                    + "i_label => " + DSL.inline(label) + ", i_chunk_size => 2, i_threads => 1)";
+            try (Connection connection = openTestConnection();
+                 Statement statement = connection.createStatement()) {
+                SQLException failure = assertThrows(SQLException.class,
+                        () -> statement.execute(call));
+                assertEquals("22012", failure.getSQLState(),
+                        "the original chunk SQLSTATE must survive the recording failure");
+                for (SQLWarning warning = statement.getWarnings(); warning != null;
+                     warning = warning.getNextWarning()) {
+                    warnings.add(warning.getMessage());
+                }
+                for (SQLWarning warning = connection.getWarnings(); warning != null;
+                     warning = warning.getNextWarning()) {
+                    warnings.add(warning.getMessage());
+                }
+                connection.clearWarnings();
+            }
 
             long failedRunId = runId(label);
             assertEquals(0, dsl.fetchCount(MIGRATION_ERROR,
                             MIGRATION_ERROR.RUN_ID.eq(failedRunId)),
                     "the failed recording attempt must not leave an error row for this run");
+            assertTrue(warnings.stream().anyMatch(message ->
+                            message.contains("recording the failure of run " + failedRunId)
+                                    || message.contains("failure-recording")),
+                    "the failed best-effort recording must be reported as a WARNING: " + warnings);
         } finally {
             dropFailingErrorTrigger();
         }

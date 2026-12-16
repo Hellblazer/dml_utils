@@ -1,5 +1,10 @@
 package io.github.eyupmiduck.dmlutils;
 
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,6 +22,7 @@ import java.util.regex.Pattern;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
+import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedRange.TEST_PARTITIONED_RANGE;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -116,6 +122,80 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
     }
 
     /**
+     * A partition-wise run commits between leaf calculations: the coordinator's
+     * backend_xmin changes across the three delayed leaves instead of staying
+     * pinned from the first leaf through finalization.
+     */
+    @Test
+    void partitionWiseCalculationRenewsTheCoordinatorTransactionBoundary() throws Exception {
+        dsl.deleteFrom(MIGRATION_RUN).execute();
+        dsl.truncate(TEST_PARTITIONED_RANGE).execute();
+        dsl.insertInto(TEST_PARTITIONED_RANGE,
+                        TEST_PARTITIONED_RANGE.ID, TEST_PARTITIONED_RANGE.PAYLOAD)
+                .values(0L, "x")
+                .values(100L, "x")
+                .values(200L, "x")
+                .execute();
+        String label = uniqueLabel("bloat-partition-wise");
+        executeAsOwner("CREATE OR REPLACE FUNCTION dml_utils_fixtures.bloat_calc_delay()"
+                + " RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+                + " PERFORM pg_catalog.pg_sleep(0.5); RETURN NEW; END $$");
+        executeAsOwner("DROP TRIGGER IF EXISTS bloat_calc_delay"
+                + " ON dml_utils_data.migration_run_leaf");
+        executeAsOwner("CREATE TRIGGER bloat_calc_delay BEFORE UPDATE"
+                + " ON dml_utils_data.migration_run_leaf FOR EACH ROW"
+                + " WHEN (NEW.state = 'calculated')"
+                + " EXECUTE FUNCTION dml_utils_fixtures.bloat_calc_delay()");
+        CompletableFuture<Void> run = null;
+        try (Connection coordinator = openTestConnection()) {
+            int pid = backendPid(coordinator);
+            List<String> xmins = new ArrayList<>();
+            int nulls = 0;
+            DSLContext coordinatorDsl = DSL.using(coordinator, SQLDialect.POSTGRES);
+            run = CompletableFuture.runAsync(() -> Routines.runMigrationChunks(
+                    coordinatorDsl.configuration(),
+                    "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>",
+                    "dml_utils_fixtures", "test_partitioned_range", label, 2, 1, "t",
+                    ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!run.isDone() && !boundariesCalculated(label)) {
+                failIfPastDeadline(run, pid, deadline);
+                nulls += sample(pid, xmins);
+                Thread.sleep(25);
+            }
+            while (!run.isDone()) {
+                failIfPastDeadline(run, pid, deadline);
+                Thread.sleep(25);
+            }
+            run.get(30, TimeUnit.SECONDS);
+            System.out.printf("partition-wise calculation: non-null xmin samples=%s null=%s%n",
+                    xmins, nulls);
+            assertTrue(xmins.stream().distinct().count() > 1,
+                    "the coordinator xmin must advance between leaf calculations: " + xmins);
+        } finally {
+            cleanUpRunCall(label, run);
+            executeAsOwner("DROP TRIGGER IF EXISTS bloat_calc_delay"
+                    + " ON dml_utils_data.migration_run_leaf");
+            executeAsOwner("DROP FUNCTION IF EXISTS dml_utils_fixtures.bloat_calc_delay()");
+        }
+        assertTrue(runCompleted(label), "the partition-wise run completes");
+        assertEquals(3, dsl.fetchCount(TEST_PARTITIONED_RANGE,
+                        TEST_PARTITIONED_RANGE.PAYLOAD.eq("done")),
+                "every leaf row is processed");
+    }
+
+    /**
+     * Whether the run's boundary calculation milestone is committed.
+     *
+     * @param label the run label
+     * @return true once boundaries_calculated_at is set
+     */
+    private boolean boundariesCalculated(String label) {
+        return dsl.fetchValue(MIGRATION_RUN.BOUNDARIES_CALCULATED_AT,
+                MIGRATION_RUN.LABEL.eq(label)) != null;
+    }
+
+    /**
      * Runs a slow migration, VACUUMs the driving table once
      * {@value #CHUNKS_BEFORE_VACUUM} chunks have committed, and samples the
      * coordinator's backend_xmin throughout.
@@ -134,13 +214,9 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
         try (Connection coordinator = openTestConnection()) {
             int pid = backendPid(coordinator);
             long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(2);
-            CompletableFuture<Void> run = CompletableFuture.runAsync(() -> {
-                try (Statement statement = coordinator.createStatement()) {
-                    statement.execute(entryPoint.call(label));
-                } catch (SQLException error) {
-                    throw new IllegalStateException(error);
-                }
-            });
+            DSLContext coordinatorDsl = DSL.using(coordinator, SQLDialect.POSTGRES);
+            CompletableFuture<Void> run = CompletableFuture.runAsync(
+                    () -> entryPoint.call(coordinatorDsl, label));
 
             // Sample until the chunks have committed, then VACUUM once. A call that
             // fails early surfaces its error here instead of leaving this loop waiting.
@@ -255,12 +331,10 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
          */
         TEMPLATE {
             @Override
-            String call(String label) {
-                return "CALL dml_utils.run_migration_chunks("
-                        + "'" + TEMPLATE_SQL.replace("'", "''") + "',"
-                        + " 'dml_utils_fixtures', 'test_bigint', '" + label + "',"
-                        + " " + CHUNK_SIZE + ", 1, 't', 'primary_key', 1, " + SLEEP_MS + ","
-                        + " NULL, false, 3, 1000)";
+            void call(DSLContext context, String label) {
+                Routines.runMigrationChunks(context.configuration(), TEMPLATE_SQL,
+                        "dml_utils_fixtures", "test_bigint", label, CHUNK_SIZE, 1, "t",
+                        ChunkingStrategy.primary_key, 1, SLEEP_MS, null, false, 3, 1000);
             }
         },
 
@@ -269,24 +343,23 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
          */
         FUNCTION_OVER_TABLE {
             @Override
-            String call(String label) {
-                return "CALL dml_utils.run_function_over_table("
-                        + "'dml_utils_fixtures', 'test_bigint', 'public', '" + MARK_FUNCTION + "',"
-                        + " " + CHUNK_SIZE + ", 1, '" + label + "', NULL, 'primary_key', 1, "
-                        + SLEEP_MS + ","
-                        + " NULL, false, 3, 1000)";
+            void call(DSLContext context, String label) {
+                Routines.runFunctionOverTable(context.configuration(),
+                        "dml_utils_fixtures", "test_bigint", "public", MARK_FUNCTION,
+                        CHUNK_SIZE, 1, label, null, ChunkingStrategy.primary_key, 1,
+                        SLEEP_MS, null, false, 3, 1000);
             }
         };
 
         private static final String TEMPLATE_SQL = RunMigrationChunksBloatTest.TEMPLATE;
 
         /**
-         * Builds the top-level CALL for the run.
+         * Runs the entry point on the given context.
          *
-         * @param label the run label
-         * @return the CALL statement
+         * @param context the coordinator context
+         * @param label   the run label
          */
-        abstract String call(String label);
+        abstract void call(DSLContext context, String label);
     }
 
     /**

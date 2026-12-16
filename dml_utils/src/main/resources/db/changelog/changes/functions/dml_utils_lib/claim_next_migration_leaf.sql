@@ -15,12 +15,16 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.claim_next_migration_leaf(
 AS
 $$
 DECLARE
-    l_run  record;
-    l_leaf record;
+    l_run          record;
+    l_leaf         record;
+    l_finalized_at timestamptz;
+    l_cancelled_at timestamptz;
 BEGIN
-    -- The run row lock serializes leaf calculation for this run: a second worker
-    -- waits here, then sees the committed leaf state instead of appending the
-    -- same leaf twice. The coordinator also holds the run-level advisory lock.
+    -- Read the run without locking its row: pause, resume, thread/sleep setters
+    -- and cancellation all update this row, and the leaf scan can be long. The
+    -- leaf row below is the claim lock; the run row is re-read after that lock
+    -- is acquired so a concurrent finalize or cancellation is noticed before any
+    -- boundary is inserted.
     SELECT run.partition_wise,
            run.boundaries_calculated_at,
            run.cancelled_at,
@@ -28,8 +32,7 @@ BEGIN
            run.chunk_size
     INTO l_run
     FROM dml_utils_data.migration_run AS run
-    WHERE run.run_id = i_run_id
-        FOR UPDATE;
+    WHERE run.run_id = i_run_id;
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'migration run % does not exist', i_run_id
@@ -47,9 +50,9 @@ BEGIN
         RETURN;
     END IF;
 
-    -- The first leaf that is not calculated, in manifest order. pending,
-    -- calculating (a crashed claim) and failed are all retryable; calculated is
-    -- never recomputed.
+    -- The first leaf that is not calculated, in manifest order, locked FOR NO KEY
+    -- UPDATE. This is the claim serialization: the lock is held for the leaf's
+    -- transaction, while the run row stays free for pause/resume/setters/cancel.
     SELECT leaf.leaf_ordinal,
            leaf.leaf_schema_name,
            leaf.leaf_name
@@ -58,9 +61,25 @@ BEGIN
     WHERE leaf.run_id = i_run_id
       AND leaf.state <> 'calculated'
     ORDER BY leaf.leaf_ordinal
-        FOR UPDATE;
+        FOR NO KEY UPDATE;
 
     IF NOT FOUND THEN
+        RETURN;
+    END IF;
+
+    -- Re-read the run state under a fresh READ COMMITTED snapshot after waiting
+    -- for the leaf lock; a finalize or cancel that committed while we waited
+    -- must not be followed by a new claim or boundary insert.
+    SELECT run.boundaries_calculated_at, run.cancelled_at
+    INTO l_finalized_at, l_cancelled_at
+    FROM dml_utils_data.migration_run AS run
+    WHERE run.run_id = i_run_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'migration run % does not exist', i_run_id
+            USING ERRCODE = 'P0002';
+    END IF;
+    IF l_finalized_at IS NOT NULL OR l_cancelled_at IS NOT NULL THEN
         RETURN;
     END IF;
 
@@ -69,6 +88,11 @@ BEGIN
     PERFORM dml_utils_lib.assert_migration_leaf_unchanged(
             i_run_id => i_run_id,
             i_leaf_ordinal => l_leaf.leaf_ordinal);
+
+    PERFORM dml_utils_lib.assert_migration_leaf_key_collations(
+            i_run_id => i_run_id,
+            i_schema_name => l_leaf.leaf_schema_name::dml_utils_data.non_null_text,
+            i_table_name => l_leaf.leaf_name::dml_utils_data.non_null_text);
 
     -- This function is SECURITY DEFINER so the metadata writes and the leaf scan
     -- run as the owner. The scan must still be authorized by the caller; the
@@ -100,9 +124,11 @@ END;
 $$;
 
 COMMENT ON FUNCTION dml_utils_lib.claim_next_migration_leaf IS
-    'Locks the run and claims the first pending/failed/stale-calculating leaf in '
-        'manifest order, verifies it still matches the manifest, checks the '
-        'effective caller can SELECT it (assert_caller_can_select_relation) and '
-        'marks it calculating. Returns the leaf '
-        'identity plus the run''s chunk strategy and size, or no row when the run '
-        'is finalized, cancelled or fully calculated.';
+    'Claims the first pending/failed/stale-calculating leaf in manifest order by '
+        'locking its manifest row FOR NO KEY UPDATE (not the run row, so pause, '
+        'resume, cancellation and setters do not block on a leaf scan), re-reads '
+        'the run state after acquiring the lock, verifies the leaf still matches '
+        'the manifest and its stored key-collation snapshot, checks the effective '
+        'caller can SELECT it (assert_caller_can_select_relation) and marks it '
+        'calculating. Returns the leaf identity plus the run''s chunk strategy and '
+        'size, or no row when the run is finalized, cancelled or fully calculated.';

@@ -63,19 +63,16 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
     }
 
     /**
-     * Builds the top-level CALL for a 12-row, 3-row-chunk, one-thread run.
+     * Starts the standard 12-row, 3-row-chunk, one-thread run asynchronously.
      *
      * @param template the chunk SQL template
      * @param label    the run label
-     * @return the CALL statement
+     * @return the asynchronous call
      */
-    private static String callSql(String template, String label) {
-        return "CALL dml_utils.run_migration_chunks("
-                + DSL.inline(template) + ", "
-                + DSL.inline(schema(TEST_BIGINT)) + ", "
-                + DSL.inline(name(TEST_BIGINT)) + ", "
-                + DSL.inline(label) + ", "
-                + CHUNK_SIZE + ", 1, 't', 'primary_key', 1, 0, NULL, false, 3, 1000)";
+    private CompletableFuture<Void> startRun(String template, String label) {
+        return startCallAsync(context -> Routines.runMigrationChunks(context.configuration(),
+                template, schema(TEST_BIGINT), name(TEST_BIGINT), label, CHUNK_SIZE, 1, "t",
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
     }
 
     /**
@@ -172,7 +169,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             DSLContext blockerDsl = DSL.using(blocker, SQLDialect.POSTGRES);
             blockerDsl.execute("SELECT pg_advisory_xact_lock(?, 4242)", lockKey);
 
-            first = startCallAsync(callSql(template, label));
+            first = startRun(template, label);
             long runId = awaitRun(label);
             awaitAdvisoryWaiters(lockKey, 1);
             assertEquals(1L, migrationRun(runId).getTotalChunksCompleted(),
@@ -231,7 +228,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             DSLContext blockerDsl = DSL.using(blocker, SQLDialect.POSTGRES);
             blockerDsl.execute("SELECT pg_advisory_xact_lock(?, 4242)", lockKey);
 
-            first = startCallAsync(callSql(template, label));
+            first = startRun(template, label);
             final CompletableFuture<Void> call = first;
             long runId = awaitRun(label);
             awaitAdvisoryWaiters(lockKey, 1);
@@ -293,7 +290,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             DSLContext blockerDsl = DSL.using(blocker, SQLDialect.POSTGRES);
             blockerDsl.execute("SELECT pg_advisory_xact_lock(?, 4242)", lockKey);
 
-            first = startCallAsync(callSql(template, label));
+            first = startRun(template, label);
             final CompletableFuture<Void> call = first;
             long runId = awaitRun(label);
             awaitAdvisoryWaiters(lockKey, 1);
@@ -359,7 +356,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             DSLContext blockerDsl = DSL.using(blocker, SQLDialect.POSTGRES);
             blockerDsl.execute("SELECT pg_advisory_xact_lock(?, 4242)", lockKey);
 
-            first = startCallAsync(callSql(template, label));
+            first = startRun(template, label);
             final CompletableFuture<Void> call = first;
             long runId = awaitRun(label);
             awaitAdvisoryWaiters(lockKey, 1);

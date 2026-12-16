@@ -5,7 +5,6 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationBoundaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationErrorRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
-import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,7 +39,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
             "SELECT " + PROBE + "(t.id) FROM <driving_table> WHERE <chunking_clause>";
 
     /**
-     * Builds the top-level CALL statement for the standard template.
+     * Starts the standard run asynchronously through the generated routine.
      *
      * @param template   the chunk template
      * @param label      the run label
@@ -48,17 +47,13 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
      * @param threads    the thread count
      * @param maxRetries the retry budget
      * @param backoffMs  the retry backoff
-     * @return the CALL statement
+     * @return the asynchronous call
      */
-    private static String callSql(String template, String label, int chunkSize, int threads,
-                                  int maxRetries, int backoffMs) {
-        return "CALL dml_utils.run_migration_chunks("
-                + DSL.inline(template) + ", "
-                + DSL.inline(schema(TEST_BIGINT)) + ", "
-                + DSL.inline(name(TEST_BIGINT)) + ", "
-                + DSL.inline(label) + ", " + chunkSize + ", " + threads
-                + ", 't', 'primary_key', 1, 0, NULL, false, "
-                + maxRetries + ", " + backoffMs + ")";
+    private CompletableFuture<Void> startRun(String template, String label, int chunkSize,
+                                             int threads, int maxRetries, int backoffMs) {
+        return startCallAsync(context -> Routines.runMigrationChunks(context.configuration(),
+                template, schema(TEST_BIGINT), name(TEST_BIGINT), label, chunkSize, threads,
+                "t", ChunkingStrategy.primary_key, 1, 0, null, false, maxRetries, backoffMs));
     }
 
     /**
@@ -152,7 +147,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
         seedOne();
         createSingleProbe(1);
         String label = uniqueLabel("retry-pause");
-        CompletableFuture<Void> run = startCallAsync(callSql(TEMPLATE, label, 1, 1, 3, 30_000));
+        CompletableFuture<Void> run = startRun(TEMPLATE, label, 1, 1, 3, 30_000);
         try {
             long runId = awaitRun(label);
             OffsetDateTime retryAfter = awaitRetryAfter(runId);
@@ -204,7 +199,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
         seedOne();
         createSingleProbe(1);
         String label = uniqueLabel("retry-cancel");
-        CompletableFuture<Void> run = startCallAsync(callSql(TEMPLATE, label, 1, 1, 3, 30_000));
+        CompletableFuture<Void> run = startRun(TEMPLATE, label, 1, 1, 3, 30_000);
         try {
             long runId = awaitRun(label);
             OffsetDateTime retryAfter = awaitRetryAfter(runId);

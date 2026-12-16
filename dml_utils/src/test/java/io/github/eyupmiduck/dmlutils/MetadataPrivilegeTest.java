@@ -129,9 +129,12 @@ class MetadataPrivilegeTest extends PostgresTestBase {
     void chunkTemplateCannotWriteMetadataDirectly() throws Exception {
         seedBigint(1, 2, 3);
         String label = uniqueLabel("caller-metadata");
-        String malicious = "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>;"
+        String malicious = "WITH touched AS ("
+                + "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>"
+                + " RETURNING 1)"
                 + " UPDATE dml_utils_data.migration_run SET label = 'tampered'"
-                + " WHERE label = '" + label + "'";
+                + " WHERE label = '" + label + "'"
+                + " AND (SELECT count(*) FROM touched) >= 0";
 
         try (Connection connection = openTestConnection()) {
             connection.setAutoCommit(true);

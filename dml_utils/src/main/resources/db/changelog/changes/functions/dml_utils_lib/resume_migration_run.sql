@@ -189,6 +189,11 @@ BEGIN
             i_run.label, i_run.driving_table_schema_name, i_run.driving_table_name;
     END IF;
 
+    -- The key columns' resolved collations must be the same ones the stored
+    -- boundaries were computed under (parent and, for a partition-wise run,
+    -- every leaf). A NULL snapshot on a legacy row is treated as not recorded.
+    PERFORM dml_utils_lib.assert_migration_run_key_collations(i_run_id => i_run.run_id);
+
     -- A block run records the physical filepath its boundaries were computed
     -- against; if the heap was rewritten since, the stored block boundaries are
     -- stale, so fail closed rather than resume against unrelated data. A
@@ -204,6 +209,7 @@ COMMENT ON FUNCTION dml_utils_lib.resume_migration_run IS
     'Resolves the effective inputs of a resumed run from its stored row, emits '
         'notices for differing call inputs, re-validates a stored ordered-key '
         'descriptor or primary-key snapshot (failing closed with 55000 when the '
-        'live key changed) and asserts the stored blocks relation filepath. Returns '
+        'live key changed), checks the stored key-collation snapshot against the '
+        'live parent and leaves, and asserts the stored blocks relation filepath. Returns '
         'the effective SQL/schema/table/alias/threads/sleep/retry-policy/strategy/'
         'partition-wise values.';
