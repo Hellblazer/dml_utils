@@ -15,7 +15,7 @@ BEGIN
     SELECT run.chunk_by,
            run.partition_wise,
            run.driving_table_schema_name::text AS schema_name,
-           run.driving_table_name::text AS table_name
+           run.driving_table_name::text        AS table_name
     INTO l_run
     FROM dml_utils_data.migration_run AS run
     WHERE run.run_id = i_run_id;
@@ -37,7 +37,7 @@ BEGIN
     IF l_run.partition_wise THEN
         FOR l_leaf IN
             SELECT leaf.leaf_schema_name::text AS schema_name,
-                   leaf.leaf_name::text AS table_name
+                   leaf.leaf_name::text        AS table_name
             FROM dml_utils_data.migration_run_leaf AS leaf
             WHERE leaf.run_id = i_run_id
             ORDER BY leaf.leaf_ordinal

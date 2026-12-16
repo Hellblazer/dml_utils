@@ -19,7 +19,9 @@ BEGIN
     -- heap, and a non-heap table access method has no heap ctid/block layout;
     -- neither can be chunked or addressed like an ordinary heap leaf.
     SELECT oid INTO l_heap_am FROM pg_catalog.pg_am WHERE amname = 'heap';
-    SELECT n.nspname::text, c.relname::text, c.relkind::text,
+    SELECT n.nspname::text,
+           c.relname::text,
+           c.relkind::text,
            c.relpersistence
     INTO l_leaf_schema, l_leaf_name, l_leaf_relkind, l_leaf_persist
     FROM pg_catalog.pg_partition_tree(i_parent) AS tree

@@ -175,7 +175,7 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
         }
         assertTrue(runCompleted(label), "the partition-wise run completes");
         assertEquals(3L, dsl.fetchCount(io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedRange.TEST_PARTITIONED_RANGE,
-                io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedRange.TEST_PARTITIONED_RANGE.PAYLOAD.eq("done")),
+                        io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedRange.TEST_PARTITIONED_RANGE.PAYLOAD.eq("done")),
                 "every leaf row is processed");
     }
 

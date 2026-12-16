@@ -1220,15 +1220,15 @@ class RunMigrationChunksTest extends PostgresTestBase {
         long runId = runId(label);
         assertTrue(runCompleted(runId), "the run should complete");
         OffsetDateTime lastCompleted = dsl.fetchOne("""
-                        SELECT max(b.completed_at)
-                        FROM dml_utils_data.migration_boundary AS b
-                        WHERE b.run_id = ?
-                          AND b.completed_at IS NOT NULL
-                          AND EXISTS (SELECT 1
-                                      FROM dml_utils_data.migration_boundary AS next
-                                      WHERE next.run_id = b.run_id
-                                        AND next.boundary_no = b.boundary_no + 1)
-                        """, runId).get(0, OffsetDateTime.class);
+                SELECT max(b.completed_at)
+                FROM dml_utils_data.migration_boundary AS b
+                WHERE b.run_id = ?
+                  AND b.completed_at IS NOT NULL
+                  AND EXISTS (SELECT 1
+                              FROM dml_utils_data.migration_boundary AS next
+                              WHERE next.run_id = b.run_id
+                                AND next.boundary_no = b.boundary_no + 1)
+                """, runId).get(0, OffsetDateTime.class);
         OffsetDateTime completed = migrationRun(runId).getCompletedAt();
         assertNotNull(lastCompleted, "the final chunk boundary records completed_at");
         assertNotNull(completed, "the run records completed_at");

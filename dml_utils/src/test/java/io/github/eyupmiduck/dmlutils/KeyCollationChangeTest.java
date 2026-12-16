@@ -1,7 +1,7 @@
 package io.github.eyupmiduck.dmlutils;
 
-import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -147,8 +147,8 @@ class KeyCollationChangeTest extends PostgresTestBase {
                     TEMPLATE, SCHEMA, PARTITIONED_TABLE, label, 2, 1, "t",
                     ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000));
             assertEquals(0L, dsl.fetchOne("SELECT count(*) FROM " + SCHEMA + "."
-                            + PARTITIONED_TABLE + " WHERE payload = 'done'")
-                    .get(0, Long.class),
+                                    + PARTITIONED_TABLE + " WHERE payload = 'done'")
+                            .get(0, Long.class),
                     "the rejected run must not process any chunk");
         } finally {
             executeAsOwner("DROP TABLE IF EXISTS " + SCHEMA + "."

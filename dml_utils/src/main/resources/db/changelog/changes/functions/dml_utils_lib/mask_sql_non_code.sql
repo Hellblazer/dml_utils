@@ -160,7 +160,7 @@ BEGIN
                                      pg_catalog.length(l_dollar_tag)) = l_dollar_tag
                 THEN
                     FOR l_mask_position IN l_position..l_position
-                        + pg_catalog.length(l_dollar_tag) - 1
+                                                           + pg_catalog.length(l_dollar_tag) - 1
                         LOOP
                             l_masked[l_mask_position] := ' ';
                         END LOOP;

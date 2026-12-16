@@ -15,10 +15,10 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.claim_next_migration_leaf(
 AS
 $$
 DECLARE
-    l_run              record;
-    l_leaf             record;
-    l_finalized_at     timestamptz;
-    l_cancelled_at     timestamptz;
+    l_run          record;
+    l_leaf         record;
+    l_finalized_at timestamptz;
+    l_cancelled_at timestamptz;
 BEGIN
     -- Read the run without locking its row: pause, resume, thread/sleep setters
     -- and cancellation all update this row, and the leaf scan can be long. The

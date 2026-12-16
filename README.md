@@ -78,6 +78,7 @@ long-lived workers run at once (capped at the number of pending chunks), so a ru
 can use several CPU cores and finish sooner on a fast storage system. It is not
 free — parallel chunks contend for the same table's locks and pages, and it must
 not exceed both `max_worker_processes` and `pg_background.max_workers` (default
+
 16) — so tune it to the workload (see [How it works](#how-it-works)).
 
 ### Why pg_background

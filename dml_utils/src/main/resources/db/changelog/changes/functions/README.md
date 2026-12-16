@@ -831,8 +831,8 @@ RETURNS void
 `STABLE`, `SECURITY INVOKER`, with a pinned `search_path`. Raises
 `undefined_table` (`42P01`) when the relation does not exist,
 `feature_not_supported` (`0A000`) for a temporary relation, or
-`wrong_object_type` (`42809`) when it is not a declarative partitioned table
-(`relkind = 'p'`), so a non-partitioned driving table is rejected before any leaf
+`wrong_object_type` (`42809`) when it is not a declarative partitioned table (`relkind = 'p'`), so a non-partitioned
+driving table is rejected before any leaf
 is enumerated.
 
 ### `dml_utils_lib.assert_read_committed()`
@@ -1313,8 +1313,8 @@ RETURNS void
 `IMMUTABLE`, `SECURITY INVOKER`, with `search_path` and
 `standard_conforming_strings = on` pinned. Raises `invalid_parameter_value`
 (`22023`) unless `i_sql_text` is one statement (delegating to
-`assert_single_statement`), contains no reserved substitution character (chr
-(1)/chr (2)), and contains `<driving_table>` and `<chunking_clause>` exactly once
+`assert_single_statement`), contains no reserved substitution character (chr (1)/chr (2)), and contains
+`<driving_table>` and `<chunking_clause>` exactly once
 each in **executable SQL**. Tokens are counted on `mask_sql_non_code`'s text, so
 occurrences only inside comments, string literals, quoted identifiers or
 dollar-quoted bodies do not satisfy the contract; the renderers preserve them
@@ -1730,8 +1730,8 @@ RETURNS void
 
 `VOLATILE`, `SECURITY INVOKER`. A convenience entry point that calculates a
 partition-wise run's boundaries one leaf per `pg_background` transaction until
-every leaf is calculated, then finalizes the run in its own worker transaction
-(terminal boundary and totals). It takes the run-keyed **session** advisory lock
+every leaf is calculated, then finalizes the run in its own worker transaction (terminal boundary and totals). It takes
+the run-keyed **session** advisory lock
 and releases it on every exit (including errors and query cancellation), so a
 concurrent calculation fails closed with `55000` and no lock leaks. (The
 committing coordinator calls the same leaf/finalize primitives one pass at a
@@ -2026,8 +2026,8 @@ order (locking the leaf row `FOR NO KEY UPDATE`), re-checks it with
 checks the effective caller's `SELECT` on the leaf, appends its chunk starts and
 marks it `calculated` with its boundary count and a snapshot of the leaf's
 high-water key. Returns the ordinal. If the boundary population and the terminal
-snapshot disagree in either direction, or the terminal is below the last start
-(for `blocks`, at or below it), it raises `55000` and the leaf can be retried.
+snapshot disagree in either direction, or the terminal is below the last start (for `blocks`, at or below it), it raises
+`55000` and the leaf can be retried.
 
 ### `dml_utils_lib.finalize_migration_boundaries(i_run_id)`
 
@@ -2058,8 +2058,8 @@ RETURNS text
 
 `STABLE`, `SECURITY INVOKER`, with `search_path` and
 `standard_conforming_strings = on` pinned. Substitutes `<driving_table>` and a
-half-open ctid range for `<chunking_clause>` only at code-state positions
-(tokens inside comments/literals are preserved), for example
+half-open ctid range for `<chunking_clause>` only at code-state positions (tokens inside comments/literals are
+preserved), for example
 `((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(1000,0)'::tid))`. Every chunk,
 including the terminal one, uses a half-open range; the terminal end is the
 one-past-end block count. Rejects a reversed or empty range, an end block above

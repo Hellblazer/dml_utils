@@ -163,10 +163,9 @@ BEGIN
     LOOP
         BEGIN
             CASE l_phase
-                WHEN 'calculate' THEN
-                    -- One leaf per pass: the COMMIT after this block renews the
-                    -- coordinator's transaction boundary between leaves, while
-                    -- each leaf still commits in its own worker transaction.
+                WHEN 'calculate' THEN -- One leaf per pass: the COMMIT after this block renews the
+                -- coordinator's transaction boundary between leaves, while
+                -- each leaf still commits in its own worker transaction.
                     SELECT r.cancelled_at, r.paused_at, r.boundaries_calculated_at
                     INTO l_cancelled_at, l_paused_at, l_calculated_at
                     FROM dml_utils_data.migration_run AS r
@@ -226,8 +225,7 @@ BEGIN
                         IF NOT l_calculation_started THEN
                             -- Serialize calculation with any direct caller and
                             -- hold the session lock across the committed passes.
-                            IF pg_catalog.pg_try_advisory_lock(l_calculation_lock_key)
-                                IS NOT TRUE
+                            IF pg_catalog.pg_try_advisory_lock(l_calculation_lock_key) IS NOT TRUE
                             THEN
                                 RAISE EXCEPTION
                                     'boundary calculation for run % is already in progress',

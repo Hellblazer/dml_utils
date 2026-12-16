@@ -43,21 +43,21 @@ BEGIN
     -- indnkeyatts deliberately ignores INCLUDE columns, which do not take part
     -- in the key order.
     FOR l_key IN
-        SELECT k.key_position::integer        AS key_ordinality,
-               a.attname                      AS key_column_name,
-               a.atttypid                     AS key_column_oid,
-               a.atttypid::pg_catalog.regtype AS key_column_type,
+        SELECT k.key_position::integer                 AS key_ordinality,
+               a.attname                               AS key_column_name,
+               a.atttypid                              AS key_column_oid,
+               a.atttypid::pg_catalog.regtype          AS key_column_type,
                a.attnotnull
                    AND (pg_catalog.current_setting('server_version_num')::integer < 180000
-                       OR EXISTS (SELECT 1
-                                  FROM pg_catalog.pg_constraint AS con
-                                  WHERE con.conrelid = a.attrelid
-                                    AND con.contype = 'n'
-                                    AND con.conkey = ARRAY [a.attnum]
-                                    AND con.convalidated)) AS key_column_not_null,
-               a.attcollation                 AS key_column_collation,
-               oc.opclass_oid                 AS key_opclass_oid,
-               co.collation_oid               AS key_index_collation
+                   OR EXISTS (SELECT 1
+                              FROM pg_catalog.pg_constraint AS con
+                              WHERE con.conrelid = a.attrelid
+                                AND con.contype = 'n'
+                                AND con.conkey = ARRAY [a.attnum]
+                                AND con.convalidated)) AS key_column_not_null,
+               a.attcollation                          AS key_column_collation,
+               oc.opclass_oid                          AS key_opclass_oid,
+               co.collation_oid                        AS key_index_collation
         FROM pg_catalog.unnest(l_index.indkey) WITH ORDINALITY
                  AS k(attnum, key_position)
                  JOIN pg_catalog.pg_attribute AS a

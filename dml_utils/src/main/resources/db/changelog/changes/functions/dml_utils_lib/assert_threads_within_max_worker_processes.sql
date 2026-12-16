@@ -8,8 +8,8 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.assert_threads_within_max_worker_proces
 AS
 $$
 DECLARE
-    l_max       integer;
-    l_pg_max    integer;
+    l_max        integer;
+    l_pg_max     integer;
     l_pg_setting text;
 BEGIN
     -- max_worker_processes is the cluster-wide ceiling for background workers,

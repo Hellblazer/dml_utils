@@ -266,8 +266,8 @@ worker-pool execution model (ADR 0007). Reads the stored run settings (`sql_text
 `chunk_by`, `partition_wise`, key
 columns/kinds, `sleep_ms`, `max_retries`, `retry_backoff_ms`), requires
 `READ COMMITTED`, pins `standard_conforming_strings = on` for its session,
-checks the run's stored key-collation snapshot, prepares key render context once
-(or validates a blocks template once), and sets
+checks the run's stored key-collation snapshot, prepares key render context once (or validates a blocks template once),
+and sets
 `application_name = 'dml_utils run <id> worker <n>'`.
 Each loop iteration checks cancel/pause/attempt-failed/coordinator-alive in one
 query, claims one boundary with `claim_next_migration_boundary`, re-verifies a
@@ -303,8 +303,8 @@ only), `launch`, `supervise`, `finish` and `cancel`:
 
 - **calculate** runs one leaf calculation (or finalization) per pass under a
   session calculation lock, then `COMMIT`s, so the coordinator's snapshot is
-  renewed between leaves. It handles cancellation during calculation, pause
-  (stops before the next leaf), and the pre-processing tree check.
+  renewed between leaves. It handles cancellation during calculation, pause (stops before the next leaf), and the
+  pre-processing tree check.
 
 - **launch** counts pending chunk-start boundaries and launches
   `min(i_threads, pending)` long-lived

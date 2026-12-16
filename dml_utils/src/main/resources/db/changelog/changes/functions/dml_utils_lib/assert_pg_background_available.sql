@@ -23,7 +23,8 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'pg_background 2.0 or later in schema public is required'
             USING ERRCODE = '0A000',
-                HINT = 'install the pg_background extension in schema public; the routines call public.pg_background_* directly';
+                HINT =
+                        'install the pg_background extension in schema public; the routines call public.pg_background_* directly';
     END IF;
 
     IF pg_catalog.split_part(l_version, '.', 1) !~ '^[0-9]+$'

@@ -223,8 +223,8 @@ collation. On resume:
 - do not recompute boundaries: `boundaries_calculated_at` means the existing
   boundaries are authoritative.
 
-The key columns must not be modified by the DML template, for **every** strategy
-(`primary_key`, `ordered_key`, and each partition-wise leaf). This is a caller
+The key columns must not be modified by the DML template, for **every** strategy (`primary_key`, `ordered_key`, and each
+partition-wise leaf). This is a caller
 contract, documented but not detected because inspecting the template for writes
 to the key is unreliable. Boundaries are predicates over live key values and
 completed boundaries are never revisited, so raising a key can move a row into a

@@ -8,19 +8,19 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.calculate_migration_leaf(
 AS
 $$
 DECLARE
-    l_leaf              record;
-    l_boundary_count    bigint;
-    l_terminal_key      dml_utils_data.migration_key;
-    l_last_start_key    dml_utils_data.migration_key;
-    l_key_columns       name[];
-    l_key_kinds         text[];
-    l_key_collations    text[];
-    l_start_values      text[];
-    l_end_values        text[];
-    l_first_difference  integer;
-    l_block_terminal    bigint;
-    l_block_last_start  bigint;
-    l_cancelled_at      timestamptz;
+    l_leaf             record;
+    l_boundary_count   bigint;
+    l_terminal_key     dml_utils_data.migration_key;
+    l_last_start_key   dml_utils_data.migration_key;
+    l_key_columns      name[];
+    l_key_kinds        text[];
+    l_key_collations   text[];
+    l_start_values     text[];
+    l_end_values       text[];
+    l_first_difference integer;
+    l_block_terminal   bigint;
+    l_block_last_start bigint;
+    l_cancelled_at     timestamptz;
 BEGIN
     SELECT o_leaf_ordinal,
            o_leaf_schema_name,

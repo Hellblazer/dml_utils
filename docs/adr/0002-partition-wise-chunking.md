@@ -196,8 +196,8 @@ Calculation is serialized with a run-level advisory lock keyed by `run_id`
 (session-level, released on every exit including errors and query cancellation).
 A second caller that cannot acquire the lock raises `55000` ("boundary
 calculation already in progress") rather than appending duplicate boundaries or
-waiting indefinitely. A leaf claim locks the manifest leaf row
-(`FOR NO KEY UPDATE`), not the run row, so pause/resume/cancel/setters do not
+waiting indefinitely. A leaf claim locks the manifest leaf row (`FOR NO KEY UPDATE`), not the run row, so
+pause/resume/cancel/setters do not
 block behind a long leaf scan; the coordinator commits after each leaf pass so
 its snapshot advances between leaves.
 

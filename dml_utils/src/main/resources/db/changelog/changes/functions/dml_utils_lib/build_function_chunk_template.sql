@@ -19,10 +19,10 @@ DECLARE
     -- Keep these coupled to the renderer: the filter may not carry either token in
     -- executable SQL or either substitution sentinel anywhere (the same values
     -- prepare_chunk_sql_render and render_block_chunk_sql use).
-    l_driving_table_token      constant text := '<driving_table>';
-    l_chunking_clause_token    constant text := '<chunking_clause>';
-    l_driving_table_sentinel   constant text := pg_catalog.chr(1);
-    l_chunking_clause_sentinel constant text := pg_catalog.chr(2);
+    l_driving_table_token      constant text    := '<driving_table>';
+    l_chunking_clause_token    constant text    := '<chunking_clause>';
+    l_driving_table_sentinel   constant text    := pg_catalog.chr(1);
+    l_chunking_clause_sentinel constant text    := pg_catalog.chr(2);
     l_filter_code                       text;
     l_filter_depth                      integer := 0;
     l_filter_character                  text;

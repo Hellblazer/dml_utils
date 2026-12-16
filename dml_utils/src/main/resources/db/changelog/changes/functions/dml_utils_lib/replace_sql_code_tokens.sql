@@ -12,15 +12,15 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.replace_sql_code_tokens(
 AS
 $$
 DECLARE
-    l_driving_table_token   constant text := '<driving_table>';
-    l_chunking_clause_token constant text := '<chunking_clause>';
-    l_mask                  text;
-    l_characters            text[];
-    l_length                integer;
-    l_position              integer := 1;
-    l_table_length          integer;
-    l_clause_length         integer;
-    l_output                text[] := ARRAY []::text[];
+    l_driving_table_token   constant text    := '<driving_table>';
+    l_chunking_clause_token constant text    := '<chunking_clause>';
+    l_mask                           text;
+    l_characters                     text[];
+    l_length                         integer;
+    l_position                       integer := 1;
+    l_table_length                   integer;
+    l_clause_length                  integer;
+    l_output                         text[]  := ARRAY []::text[];
 BEGIN
     -- Replace the template tokens only where they occur in executable SQL.
     -- A token inside a comment or literal is data and must stay untouched;
@@ -36,17 +36,17 @@ BEGIN
         LOOP
             IF l_position + l_table_length - 1 <= l_length
                 AND pg_catalog.substr(l_mask, l_position, l_table_length)
-                    = l_driving_table_token
+                   = l_driving_table_token
             THEN
                 l_output := pg_catalog.array_append(l_output,
-                        i_driving_table_replacement);
+                                                    i_driving_table_replacement);
                 l_position := l_position + l_table_length;
             ELSIF l_position + l_clause_length - 1 <= l_length
                 AND pg_catalog.substr(l_mask, l_position, l_clause_length)
-                    = l_chunking_clause_token
+                      = l_chunking_clause_token
             THEN
                 l_output := pg_catalog.array_append(l_output,
-                        i_chunking_clause_replacement);
+                                                    i_chunking_clause_replacement);
                 l_position := l_position + l_clause_length;
             ELSE
                 l_output := pg_catalog.array_append(l_output, l_characters[l_position]);
