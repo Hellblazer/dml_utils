@@ -126,10 +126,11 @@ noop_csv="$results_dir/smoke-noop-primary_key.csv"
 head -n 1 "$noop_csv" | grep -q ',workload$'
 awk -F, 'NR > 1 { if (NF != 12 || $12 != "noop") { print "bad noop CSV row: " $0 > "/dev/stderr"; exit 1 } }' "$noop_csv"
 [ -s "$results_dir/benchmark-stats.csv" ]
-head -n 1 "$results_dir/benchmark-stats.csv" | grep -q ',max_xmin_age$'
+head -n 1 "$results_dir/benchmark-stats.csv" \
+    | grep -q ',max_xmin_age,max_worker_snapshot_ms,max_worker_lock_waiters,migration_run_lock_wait_samples,max_migration_run_lock_waiters$'
 awk -F, 'NR > 1 {
-    if (NF != 18) { print "bad stats CSV row: " $0 > "/dev/stderr"; exit 1 }
-    for (i = 9; i <= 18; i++)
+    if (NF != 22) { print "bad stats CSV row: " $0 > "/dev/stderr"; exit 1 }
+    for (i = 9; i <= 22; i++)
         if ($i !~ /^[0-9]+(\.[0-9]+)?$/) {
             print "non-numeric stats field " i ": " $0 > "/dev/stderr"; exit 1
         }
