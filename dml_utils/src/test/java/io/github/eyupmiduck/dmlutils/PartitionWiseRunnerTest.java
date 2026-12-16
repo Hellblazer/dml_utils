@@ -54,7 +54,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
 
         run(PARTITIONED_RANGE, label, 2, true);
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertTrue(run.getPartitionWise());
         assertNotNull(run.getBoundariesCalculatedAt(),
                 "boundary calculation should be finalized before processing");
@@ -105,7 +105,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
 
         run(PARTITIONED_RANGE, label, 2, true);
 
-        assertNotNull(run(label).getCompletedAt());
+        assertNotNull(migrationRun(label).getCompletedAt());
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
                 TEST_PARTITIONED_RANGE.PAYLOAD.ne("done")));
         assertEquals(5, dsl.fetchCount(TEST_PARTITIONED_RANGE));
@@ -145,7 +145,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
             executeAsOwner("DROP FUNCTION IF EXISTS " + PARTITION_SCHEMA + ".cancel_run_after_leaf()");
         }
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertNotNull(run.getCancelledAt());
         assertNull(run.getBoundariesCalculatedAt(),
                 "a cancelled calculation must not finalize");
@@ -223,7 +223,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
             executeAsOwner("DROP FUNCTION IF EXISTS dml_utils_fixtures.dml_block_leaf_claim()");
         }
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertNotNull(run.getPausedAt(), "the run is paused");
         assertNull(run.getBoundariesCalculatedAt(), "calculation waits for resume");
         assertEquals("calculated", leafState(runId, 1),
@@ -246,7 +246,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
 
         run(PARTITIONED_RANGE, label, 1, ChunkingStrategy.blocks, null, true);
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertTrue(run.getPartitionWise());
         assertNull(run.getDrivingTableRelationFilepath(),
                 "a partition-wise blocks run records filepaths per leaf, not per run");
@@ -272,9 +272,9 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
 
         run(PARTITIONED_RANGE, label, 2, false);
 
-        assertTrue(run(label).getPartitionWise(), "the stored flag wins");
-        assertNotNull(run(label).getBoundariesCalculatedAt());
-        assertEquals(3L, run(label).getTotalChunks());
+        assertTrue(migrationRun(label).getPartitionWise(), "the stored flag wins");
+        assertNotNull(migrationRun(label).getBoundariesCalculatedAt());
+        assertEquals(3L, migrationRun(label).getTotalChunks());
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
                 TEST_PARTITIONED_RANGE.PAYLOAD.ne("done")));
         assertEquals(3, leaves(runId).size());
@@ -321,11 +321,11 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
         assertEquals(1, io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.calculateMigrationLeaf(dsl.configuration(), runId));
         long firstLeafBoundaries = leaves(runId).getFirst().getBoundaryCount();
         assertEquals(2L, firstLeafBoundaries);
-        assertNull(run(label).getBoundariesCalculatedAt());
+        assertNull(migrationRun(label).getBoundariesCalculatedAt());
 
         run(PARTITIONED_RANGE, label, 2, true);
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertNotNull(run.getBoundariesCalculatedAt());
         assertNotNull(run.getCompletedAt());
         assertEquals(5L, run.getTotalChunks());
@@ -386,7 +386,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
             restoreMidPartition();
         }
 
-        assertNull(run(label).getBoundariesCalculatedAt());
+        assertNull(migrationRun(label).getBoundariesCalculatedAt());
         assertTrue(boundaries(runId).isEmpty());
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
                 TEST_PARTITIONED_RANGE.PAYLOAD.eq("done")));
@@ -409,7 +409,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
 
         assertSqlState("55000", () -> run(PARTITIONED_RANGE, label, 2, true));
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertNotNull(run.getCancelledAt());
         assertNull(run.getBoundariesCalculatedAt(), "a cancelled calculation is not finalized");
         assertTrue(boundaries(runId).isEmpty());
@@ -447,8 +447,8 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
         }
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId);
-        assertNotNull(run(label).getBoundariesCalculatedAt());
-        assertEquals(3L, run(label).getTotalChunks());
+        assertNotNull(migrationRun(label).getBoundariesCalculatedAt());
+        assertEquals(3L, migrationRun(label).getTotalChunks());
     }
 
     /**
@@ -508,11 +508,6 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
                         chunkSize, 1, chunkBy, "t", 0, boundaryKeyIndex, partitionWise, 3, 1000);
     }
 
-    private MigrationRunRecord run(String label) {
-        return dsl.selectFrom(MIGRATION_RUN)
-                .where(MIGRATION_RUN.LABEL.eq(label))
-                .fetchOne();
-    }
 
 
 }

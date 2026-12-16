@@ -190,7 +190,7 @@ class OrderedKeyIntegrationTest extends PostgresTestBase {
         assertEquals(0, dsl.fetchCount(TEST_ORDERED_KEY_UUID,
                         TEST_ORDERED_KEY_UUID.PAYLOAD.eq("x")),
                 "a cancelled run must not process a chunk");
-        assertNotNull(run(label).getCancelledAt(), "the run stays cancelled");
+        assertNotNull(migrationRun(label).getCancelledAt(), "the run stays cancelled");
     }
 
     private void run(String label, Table<?> table, String index, int chunkSize, int threads,
@@ -219,16 +219,11 @@ class OrderedKeyIntegrationTest extends PostgresTestBase {
     }
 
     private void assertRunCounts(String label, long expectedChunks) {
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertEquals(expectedChunks, run.getTotalChunks().longValue(), "chunk count");
         assertEquals(expectedChunks, run.getTotalChunksCompleted().longValue(),
                 "completed chunk count");
         assertTrue(runCompleted(run.getRunId()), "the run should complete");
     }
 
-    private MigrationRunRecord run(String label) {
-        return dsl.selectFrom(MIGRATION_RUN)
-                .where(MIGRATION_RUN.LABEL.eq(label))
-                .fetchOne();
-    }
 }

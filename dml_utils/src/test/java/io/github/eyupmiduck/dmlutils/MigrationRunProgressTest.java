@@ -48,7 +48,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         String label = uniqueLabel("progress-calculating");
         long runId = populatePartitionWise(label, 2);
 
-        MigrationRunProgressRecord progress = progress(runId);
+        MigrationRunProgressRecord progress = runProgress(runId);
 
         assertEquals("calculating", progress.getStatus());
         assertTrue(progress.getPartitionWise());
@@ -86,7 +86,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         Thread.sleep(1200);
         completeBoundary(runId, 0L, 10L);
 
-        MigrationRunProgressRecord progress = progress(runId);
+        MigrationRunProgressRecord progress = runProgress(runId);
 
         assertEquals("active", progress.getStatus());
         assertFalse(progress.getPartitionWise());
@@ -126,7 +126,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         String label = uniqueLabel("progress-no-completions");
         long runId = populateSingle(label, 2, 1L, 2L, 3L, 4L, 5L);
 
-        MigrationRunProgressRecord progress = progress(runId);
+        MigrationRunProgressRecord progress = runProgress(runId);
 
         assertEquals("active", progress.getStatus());
         assertEquals(3L, progress.getTotalChunks());
@@ -177,7 +177,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
                 .execute();
         assertNotNull(migrationRun(runId).getCompletedAt());
 
-        MigrationRunProgressRecord progress = progress(runId);
+        MigrationRunProgressRecord progress = runProgress(runId);
 
         assertEquals("completed", progress.getStatus());
         assertEquals(0L, progress.getElapsedMs());
@@ -201,7 +201,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         completeBoundary(runId, 0L, 5L);
         assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
 
-        MigrationRunProgressRecord progress = progress(runId);
+        MigrationRunProgressRecord progress = runProgress(runId);
 
         assertEquals("paused", progress.getStatus());
         assertNotNull(progress.getPausedAt());
@@ -233,7 +233,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         MigrationRunRecord run = migrationRun(runId);
         assertNotNull(run.getCompletedAt());
 
-        MigrationRunProgressRecord progress = progress(runId);
+        MigrationRunProgressRecord progress = runProgress(runId);
 
         assertEquals("completed", progress.getStatus());
         assertEquals(3L, progress.getTotalChunks());
@@ -267,7 +267,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         MigrationRunRecord run = migrationRun(runId);
         assertNotNull(run.getCompletedAt());
 
-        MigrationRunProgressRecord progress = progress(runId);
+        MigrationRunProgressRecord progress = runProgress(runId);
 
         assertEquals("completed", progress.getStatus());
         assertEquals(1L, progress.getTotalChunks());
@@ -291,7 +291,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         String label = uniqueLabel("progress-zero-chunks");
         long runId = populateSingle(label, 2);
 
-        MigrationRunProgressRecord active = progress(runId);
+        MigrationRunProgressRecord active = runProgress(runId);
         assertEquals("active", active.getStatus());
         assertEquals(0L, active.getTotalChunks());
         assertEquals(0L, active.getCompletedChunks());
@@ -305,7 +305,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         assertNotNull(active.getEstimatedCompletionAt());
 
         completeRun(runId);
-        MigrationRunProgressRecord completed = progress(runId);
+        MigrationRunProgressRecord completed = runProgress(runId);
         assertEquals("completed", completed.getStatus());
         assertEquals(100.0, completed.getPercentComplete(), 0.001);
         assertEquals(migrationRun(runId).getCompletedAt(), completed.getEstimatedCompletionAt());
@@ -322,7 +322,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         completeBoundary(runId, 0L, 4L);
         assertEquals(runId, Routines.cancelMigrationRun(dsl.configuration(), label));
 
-        MigrationRunProgressRecord progress = progress(runId);
+        MigrationRunProgressRecord progress = runProgress(runId);
 
         assertEquals("cancelled", progress.getStatus());
         assertNotNull(progress.getCancelledAt());
@@ -359,7 +359,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         MigrationRunRecord run = migrationRun(runId);
         assertEquals(runId, Routines.archiveMigrationRun(dsl.configuration(), label));
 
-        MigrationRunProgressRecord progress = progress(runId);
+        MigrationRunProgressRecord progress = runProgress(runId);
 
         assertEquals("archived", progress.getStatus());
         assertNotNull(progress.getArchivedAt());
@@ -381,7 +381,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, SCHEMA, TABLE, label,
                 2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000);
 
-        MigrationRunProgressRecord progress = progress(runId);
+        MigrationRunProgressRecord progress = runProgress(runId);
         assertEquals("completed", progress.getStatus());
         assertTrue(progress.getPartitionWise());
         assertEquals(5L, progress.getTotalChunks());
@@ -512,15 +512,4 @@ class MigrationRunProgressTest extends PartitionTestBase {
                         """, runId)
                 .get(0, Long.class);
     }
-
-    /**
-     * Reads the single progress row for a run.
-     *
-     * @param runId the run id
-     * @return the progress row
-     */
-    private MigrationRunProgressRecord progress(long runId) {
-        return Routines.migrationRunProgress(dsl.configuration(), runId).getFirst();
-    }
-
 }

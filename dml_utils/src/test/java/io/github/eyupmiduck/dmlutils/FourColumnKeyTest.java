@@ -50,12 +50,6 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
     private static final String[] MIDDLE_KINDS = {"text", "bytea", "text", "text"};
     private static final String MIDDLE_COLUMNS = "embedding_model, chash, tenant_id, collection";
 
-    private static List<String> sorted(List<String> values) {
-        List<String> copy = new ArrayList<>(values);
-        Collections.sort(copy);
-        return copy;
-    }
-
     /**
      * Seeds both fixtures, so a test works on a table with a known population.
      */

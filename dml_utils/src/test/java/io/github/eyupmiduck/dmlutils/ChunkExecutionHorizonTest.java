@@ -5,15 +5,10 @@ import org.jooq.Record;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.SQLWarning;
-import java.sql.Statement;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
@@ -36,8 +31,6 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
     private static final int SLEEP_MS = 300;
     private static final String TEMPLATE =
             "DELETE FROM <driving_table> WHERE <chunking_clause>";
-    private static final Pattern VACUUM_TUPLES = Pattern.compile(
-            "tuples: (\\d+) removed, (\\d+) remain, (\\d+) are dead but not yet removable");
 
     /**
      * Seeds the driving table with {@value #ROWS} rows, turns autovacuum off so
@@ -116,7 +109,7 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
                 }
                 spans.keySet().retainAll(activePids);
 
-                long completed = completedChunks(runId);
+                long completed = completedChunkStarts(runId);
                 long now = System.nanoTime();
                 for (Record row : active) {
                     int pid = row.get("pid", Integer.class);
@@ -143,8 +136,8 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
                 if (!vacuumed && completed >= 3) {
                     vacuumed = true;
                     chunksBefore = completed;
-                    vacuum = vacuum();
-                    chunksAfter = completedChunks(runId);
+                    vacuum = vacuumTable(TEST_BIGINT);
+                    chunksAfter = completedChunkStarts(runId);
                 }
                 Thread.sleep(50);
             }
@@ -184,53 +177,11 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
     }
 
     /**
-     * Returns the run's completed chunk count, or 0 before the run row exists.
-     *
-     * @param runId the run id
-     * @return the completed chunk count
-     */
-    private long completedChunks(long runId) {
-        return completedChunkStarts(runId);
-    }
-
-    /**
-     * VACUUMs the driving table as its owner and reads the tuple counts from the
-     * verbose output.
-     *
-     * @return the tuple counts
-     * @throws SQLException if the VACUUM fails
-     */
-    private VacuumReading vacuum() throws SQLException {
-        try (Connection owner = openOwnerConnection();
-             Statement statement = owner.createStatement()) {
-            statement.execute("VACUUM (VERBOSE) dml_utils_fixtures.test_bigint");
-            for (SQLWarning warning = statement.getWarnings(); warning != null;
-                 warning = warning.getNextWarning()) {
-                Matcher matcher = VACUUM_TUPLES.matcher(warning.getMessage());
-                if (warning.getMessage().contains("test_bigint\"") && matcher.find()) {
-                    return new VacuumReading(Long.parseLong(matcher.group(1)),
-                            Long.parseLong(matcher.group(3)));
-                }
-            }
-        }
-        return fail("VACUUM (VERBOSE) printed no tuple counts for the driving table");
-    }
-
-    /**
      * One non-null backend_xmin observation window for a worker.
      *
      * @param xmin         the snapshot xmin text
      * @param startedNanos when this xmin was first sampled
      */
     private record XminSpan(String xmin, long startedNanos) {
-    }
-
-    /**
-     * The tuple counts printed by one VACUUM.
-     *
-     * @param removed         dead rows removed
-     * @param notYetRemovable dead rows the VACUUM could not remove
-     */
-    private record VacuumReading(long removed, long notYetRemovable) {
     }
 }

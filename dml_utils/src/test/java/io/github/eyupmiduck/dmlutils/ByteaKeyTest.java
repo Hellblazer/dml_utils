@@ -99,12 +99,6 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
         return text.toString();
     }
 
-    private static List<String> sorted(List<String> values) {
-        List<String> copy = new ArrayList<>(values);
-        Collections.sort(copy);
-        return copy;
-    }
-
     /**
      * Clears the fixtures and drops the helper function between tests.
      */

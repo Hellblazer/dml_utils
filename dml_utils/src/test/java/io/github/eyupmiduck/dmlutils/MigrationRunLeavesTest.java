@@ -135,7 +135,7 @@ class MigrationRunLeavesTest extends PartitionTestBase {
         assertTrue(Routines.migrationRunLeaves(dsl.configuration(), runId).isEmpty(),
                 "a non-partition-wise run returns no manifest rows");
 
-        MigrationRunSummaryRecord summary = summary(label);
+        MigrationRunSummaryRecord summary = runSummary(label);
         assertFalse(summary.getPartitionWise(), "the summary exposes the partition flag");
         assertEquals(0L, summary.getLeafCount());
         assertEquals(0L, summary.getLeavesCalculated());
@@ -156,7 +156,7 @@ class MigrationRunLeavesTest extends PartitionTestBase {
         String label = uniqueLabel("leaves-progress");
         long runId = populate(label, 2);
 
-        MigrationRunSummaryRecord pending = summary(label);
+        MigrationRunSummaryRecord pending = runSummary(label);
         assertTrue(pending.getPartitionWise());
         assertEquals(3L, pending.getLeafCount());
         assertEquals(3L, pending.getLeavesPending(), "every leaf starts pending");
@@ -166,7 +166,7 @@ class MigrationRunLeavesTest extends PartitionTestBase {
         assertEquals(0L, pending.getTotalChunksCompleted());
 
         calculateRun(runId);
-        MigrationRunSummaryRecord calculated = summary(label);
+        MigrationRunSummaryRecord calculated = runSummary(label);
         assertEquals(3L, calculated.getLeavesCalculated());
         assertEquals(0L, calculated.getLeavesPending());
         assertEquals(0L, calculated.getLeavesFailed());
@@ -174,7 +174,7 @@ class MigrationRunLeavesTest extends PartitionTestBase {
         assertEquals(0L, calculated.getTotalChunksCompleted());
 
         completeBoundaries(runId, 0L, 1L);
-        assertEquals(2L, summary(label).getTotalChunksCompleted(),
+        assertEquals(2L, runSummary(label).getTotalChunksCompleted(),
                 "the summary exposes the stored completion counter");
     }
 
@@ -195,7 +195,7 @@ class MigrationRunLeavesTest extends PartitionTestBase {
                 .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
                 .execute();
 
-        MigrationRunSummaryRecord summary = summary(label);
+        MigrationRunSummaryRecord summary = runSummary(label);
         assertEquals(3L, summary.getLeafCount());
         assertEquals(0L, summary.getLeavesCalculated());
         assertEquals(1L, summary.getLeavesFailed());
@@ -225,7 +225,7 @@ class MigrationRunLeavesTest extends PartitionTestBase {
                 .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
                 .execute();
 
-        MigrationRunSummaryRecord summary = summary(label);
+        MigrationRunSummaryRecord summary = runSummary(label);
         assertEquals(3L, summary.getLeafCount());
         assertEquals(3L, summary.getLeavesPending(),
                 "a stale calculating claim is still work to do");
@@ -260,18 +260,5 @@ class MigrationRunLeavesTest extends PartitionTestBase {
                     .completeMigrationBoundary(dsl.configuration(), runId, boundaryNo,
                             OffsetDateTime.now(), 0L);
         }
-    }
-
-    /**
-     * Reads the single summary row for a label.
-     *
-     * @param label the run label
-     * @return the summary row
-     */
-    private MigrationRunSummaryRecord summary(String label) {
-        List<MigrationRunSummaryRecord> summaries = Routines.migrationRunSummary(
-                dsl.configuration(), label);
-        assertEquals(1, summaries.size(), "the label has exactly one run");
-        return summaries.getFirst();
     }
 }
