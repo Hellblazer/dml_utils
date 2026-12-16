@@ -212,19 +212,28 @@ the first deployment, routine changes are new changesets (with an explicit
 
 ### 9. Resume and the key contract
 
-The run stores the index, columns and kinds. On resume:
+The run stores the index, columns, kinds and each key column's resolved
+collation. On resume:
 
 - re-resolve the index and compare it to the stored descriptor;
 - reject a dropped, invalid, partial, reordered or differently-typed index
   with `55000` rather than silently rebuilding boundaries;
+- reject a changed key-column collation with `55000` (legacy rows whose
+  collation snapshot is NULL remain resumable);
 - do not recompute boundaries: `boundaries_calculated_at` means the existing
   boundaries are authoritative.
 
-The key columns must not be modified by the DML template. This is a caller
-contract, exactly as it is for `primary_key`; it is documented, not detected (runtime detection would require inspecting
-the template, which is not reliable).
-A run whose key is mutated should be archived and restarted after the data is
-corrected.
+The key columns must not be modified by the DML template, for **every** strategy
+(`primary_key`, `ordered_key`, and each partition-wise leaf). This is a caller
+contract, documented but not detected because inspecting the template for writes
+to the key is unreliable. Boundaries are predicates over live key values and
+completed boundaries are never revisited, so raising a key can move a row into a
+later pending range where it is processed again (or collide and fail with a
+uniqueness error), and lowering it can skip a row. On a partition-wise run a
+partition-key update is rejected loudly by the leaf partition constraint with
+`23514` and recorded as a chunk error. Re-keying or ID-remapping migrations must
+use `INSERT ... SELECT` into a new table. A run whose key is mutated should be
+archived and restarted after the data is corrected.
 
 ## Examples
 

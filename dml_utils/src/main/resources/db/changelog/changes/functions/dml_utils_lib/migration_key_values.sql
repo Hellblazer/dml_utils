@@ -7,6 +7,8 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.migration_key_values(
     STABLE
     SECURITY INVOKER
     SET search_path = pg_catalog, pg_temp
+    SET datestyle = 'ISO, MDY'
+    SET timezone = 'UTC'
 AS
 $$
 DECLARE

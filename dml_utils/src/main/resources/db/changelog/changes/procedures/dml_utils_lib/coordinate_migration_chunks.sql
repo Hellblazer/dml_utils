@@ -46,6 +46,10 @@ DECLARE
     l_first_pending_boundary bigint;
     l_worker_error_sqlstate  text;
     l_worker_error_message   text;
+    l_calculation_lock_key   bigint;
+    l_calculation_lock_held  boolean                       := false;
+    l_calculation_started    boolean                       := false;
+    l_calculated_at          timestamptz;
     l_phase                  text                          := 'launch';
 BEGIN
     -- Commit before doing any work, like the public entry points. This rejects a
@@ -132,36 +136,23 @@ BEGIN
         RETURN;
     END IF;
 
-    -- A partition-wise run must finish calculating every leaf before any chunk is
-    -- processed. A resumed partial calculation continues at its first pending or
-    -- failed leaf; the loop commits each leaf in its own worker transaction, so a
-    -- failure keeps the earlier leaves. The live tree is compared with the
-    -- manifest before calculating and again before processing.
-    IF l_partition_wise THEN
-        IF NOT dml_utils_lib.prepare_partition_wise_execution(
-                i_run_id => l_run_id,
-                i_label => i_label) THEN
-            -- A pause that raced with preparation still lets completion win when
-            -- every chunk is already done.
-            IF EXISTS (SELECT 1
-                       FROM dml_utils_data.migration_run AS r
-                       WHERE r.run_id = l_run_id
-                         AND r.paused_at IS NOT NULL
-                         AND r.boundaries_calculated_at IS NOT NULL)
-            THEN
-                PERFORM dml_utils_lib.complete_migration_run(i_run_id => l_run_id);
-            END IF;
-            RETURN;
-        END IF;
-    END IF;
-
     -- One coordinator per run: reject a concurrent coordinator with 55006 before
     -- any worker starts. The lock is session-level and survives the internal
     -- COMMITs below. l_attempt_started_at identifies the committed error rows
     -- that belong to this processing attempt; the workers are launched only after
-    -- this transaction commits.
+    -- this transaction commits. A partition-wise run enters the calculate phase
+    -- first: one leaf is calculated per loop pass, each followed by the loop's
+    -- COMMIT, so the coordinator's xmin horizon is renewed between leaves instead
+    -- of being held across the whole tree.
     PERFORM dml_utils_lib.acquire_migration_run_processing_lock(i_run_id => l_run_id);
     l_attempt_started_at := pg_catalog.clock_timestamp();
+    IF l_partition_wise THEN
+        l_calculation_lock_key := dml_utils_lib.migration_run_calculation_lock_key(
+                i_run_id => l_run_id);
+        l_phase := 'calculate';
+    ELSE
+        l_phase := 'launch';
+    END IF;
     COMMIT;
 
     -- One pass per loop iteration; the COMMIT after the block renews the
@@ -172,6 +163,97 @@ BEGIN
     LOOP
         BEGIN
             CASE l_phase
+                WHEN 'calculate' THEN
+                    -- One leaf per pass: the COMMIT after this block renews the
+                    -- coordinator's transaction boundary between leaves, while
+                    -- each leaf still commits in its own worker transaction.
+                    SELECT r.cancelled_at, r.paused_at, r.boundaries_calculated_at
+                    INTO l_cancelled_at, l_paused_at, l_calculated_at
+                    FROM dml_utils_data.migration_run AS r
+                    WHERE r.run_id = l_run_id;
+
+                    IF NOT FOUND THEN
+                        RAISE EXCEPTION 'migration run % does not exist', l_run_id
+                            USING ERRCODE = 'P0002';
+                    END IF;
+
+                    IF l_cancelled_at IS NOT NULL THEN
+                        IF l_calculation_lock_held THEN
+                            PERFORM pg_catalog.pg_advisory_unlock(l_calculation_lock_key);
+                            l_calculation_lock_held := false;
+                        END IF;
+                        l_phase := 'cancel';
+                    ELSIF l_calculated_at IS NOT NULL THEN
+                        -- Calculation is finalized; release the calculation lock
+                        -- and either honor a pause that raced with finalization or
+                        -- verify the tree before processing.
+                        IF l_calculation_lock_held THEN
+                            PERFORM pg_catalog.pg_advisory_unlock(l_calculation_lock_key);
+                            l_calculation_lock_held := false;
+                        END IF;
+                        IF l_paused_at IS NOT NULL THEN
+                            PERFORM dml_utils_lib.complete_migration_run(i_run_id => l_run_id);
+                            IF NOT EXISTS (SELECT 1
+                                           FROM dml_utils_data.migration_run AS r
+                                           WHERE r.run_id = l_run_id
+                                             AND r.completed_at IS NOT NULL)
+                            THEN
+                                RAISE NOTICE
+                                    'run for label % is paused; resume it with dml_utils.resume_migration_run',
+                                    i_label;
+                            END IF;
+                            l_phase := 'done';
+                        ELSE
+                            PERFORM dml_utils_lib.assert_migration_tree_unchanged(
+                                    i_run_id => l_run_id);
+                            l_phase := 'launch';
+                        END IF;
+                    ELSIF l_paused_at IS NOT NULL
+                        AND EXISTS (SELECT 1
+                                    FROM dml_utils_data.migration_run_leaf AS leaf
+                                    WHERE leaf.run_id = l_run_id
+                                      AND leaf.state <> 'calculated')
+                    THEN
+                        IF l_calculation_lock_held THEN
+                            PERFORM pg_catalog.pg_advisory_unlock(l_calculation_lock_key);
+                            l_calculation_lock_held := false;
+                        END IF;
+                        RAISE NOTICE
+                            'run for label % was paused during boundary calculation; resume it with dml_utils.resume_migration_run',
+                            i_label;
+                        l_phase := 'done';
+                    ELSE
+                        IF NOT l_calculation_started THEN
+                            -- Serialize calculation with any direct caller and
+                            -- hold the session lock across the committed passes.
+                            IF pg_catalog.pg_try_advisory_lock(l_calculation_lock_key)
+                                IS NOT TRUE
+                            THEN
+                                RAISE EXCEPTION
+                                    'boundary calculation for run % is already in progress',
+                                    l_run_id
+                                    USING ERRCODE = '55000';
+                            END IF;
+                            l_calculation_lock_held := true;
+                            PERFORM dml_utils_lib.assert_migration_tree_unchanged(
+                                    i_run_id => l_run_id);
+                            l_calculation_started := true;
+                        END IF;
+
+                        IF EXISTS (SELECT 1
+                                   FROM dml_utils_data.migration_run_leaf AS leaf
+                                   WHERE leaf.run_id = l_run_id
+                                     AND leaf.state <> 'calculated')
+                        THEN
+                            PERFORM dml_utils_lib.calculate_next_leaf_in_worker(
+                                    i_run_id => l_run_id);
+                        ELSE
+                            PERFORM dml_utils_lib.finalize_calculated_run(
+                                    i_run_id => l_run_id);
+                        END IF;
+                        l_phase := 'calculate';
+                    END IF;
+
                 WHEN 'launch' THEN -- Launch min(threads, pending) long-lived workers. Count the
                 -- pending chunk-start boundaries (boundaries with a following
                 -- boundary), excluding completed and cancelled ones.
@@ -535,6 +617,10 @@ BEGIN
                         i_cookies => l_cookies,
                         i_cancel => true,
                         i_wait_ms => 5000);
+                IF l_calculation_lock_held THEN
+                    PERFORM pg_catalog.pg_advisory_unlock(l_calculation_lock_key);
+                    l_calculation_lock_held := false;
+                END IF;
                 PERFORM dml_utils_lib.release_migration_run_processing_lock(
                         i_run_id => l_run_id);
                 RAISE;
@@ -552,6 +638,10 @@ BEGIN
                         i_cookies => l_cookies,
                         i_cancel => true,
                         i_wait_ms => 5000);
+                IF l_calculation_lock_held THEN
+                    PERFORM pg_catalog.pg_advisory_unlock(l_calculation_lock_key);
+                    l_calculation_lock_held := false;
+                END IF;
                 PERFORM dml_utils_lib.release_migration_run_processing_lock(
                         i_run_id => l_run_id);
                 RAISE;
@@ -565,8 +655,12 @@ BEGIN
         EXIT WHEN l_phase = 'done';
     END LOOP;
 
-    -- Normal return releases the session processing lock; a worker or run
-    -- failure has already released it in the exception handler above.
+    -- Normal return releases the session processing lock (and any calculation
+    -- lock that was not already released when calculation finished); a worker or
+    -- run failure has already released them in the exception handler above.
+    IF l_calculation_lock_held THEN
+        PERFORM pg_catalog.pg_advisory_unlock(l_calculation_lock_key);
+    END IF;
     PERFORM dml_utils_lib.release_migration_run_processing_lock(i_run_id => l_run_id);
 END;
 $$;
@@ -575,6 +669,8 @@ COMMENT ON PROCEDURE dml_utils_lib.coordinate_migration_chunks IS
     'The supervisor behind dml_utils.run_migration_chunks and '
         'dml_utils.run_function_over_table: resolves or resumes the run, takes '
         'the per-run session processing lock, records the attempt timestamp, '
+        'calculates a partition-wise run one leaf per COMMITted calculate pass '
+        'under a session calculation lock (released on every exit), '
         'launches min(threads, pending) long-lived run_migration_worker workers '
         '(setting statement_timeout = 0 transaction-locally for the launches so '
         'workers inherit it), waits for their outcomes with '
@@ -583,7 +679,7 @@ COMMENT ON PROCEDURE dml_utils_lib.coordinate_migration_chunks IS
         'errored) is recorded as a synthetic XX000 failure. It COMMITs after '
         'every loop pass, so it must be CALLed at top level, outside a '
         'transaction block and not from a function, and its session never holds '
-        'one snapshot across chunks. QUERY_CANCELED and unexpected errors cancel '
-        'and detach the in-flight workers and release the processing lock before '
-        're-raising. Requires READ COMMITTED (assert_read_committed raises 0A000 '
-        'otherwise).';
+        'one snapshot across chunks or leaves. QUERY_CANCELED and unexpected '
+        'errors cancel and detach the in-flight workers and release the processing '
+        'and calculation locks before re-raising. Requires READ COMMITTED '
+        '(assert_read_committed raises 0A000 otherwise).';

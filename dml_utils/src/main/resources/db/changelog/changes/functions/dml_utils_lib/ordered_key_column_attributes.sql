@@ -47,7 +47,14 @@ BEGIN
                a.attname                      AS key_column_name,
                a.atttypid                     AS key_column_oid,
                a.atttypid::pg_catalog.regtype AS key_column_type,
-               a.attnotnull                   AS key_column_not_null,
+               a.attnotnull
+                   AND (pg_catalog.current_setting('server_version_num')::integer < 180000
+                       OR EXISTS (SELECT 1
+                                  FROM pg_catalog.pg_constraint AS con
+                                  WHERE con.conrelid = a.attrelid
+                                    AND con.contype = 'n'
+                                    AND con.conkey = ARRAY [a.attnum]
+                                    AND con.convalidated)) AS key_column_not_null,
                a.attcollation                 AS key_column_collation,
                oc.opclass_oid                 AS key_opclass_oid,
                co.collation_oid               AS key_index_collation
@@ -91,7 +98,10 @@ BEGIN
             -- A unique btree index does not make a nullable key safe: NULLs are
             -- distinct by default, so a range predicate cannot order them. The
             -- NULLS FIRST/LAST rejection covers the index option; this covers the
-            -- column itself.
+            -- column itself. PostgreSQL 18 stores NOT NULL constraints in
+            -- pg_constraint and allows NOT NULL ... NOT VALID, which sets
+            -- attnotnull while NULL rows may remain; require a validated
+            -- constraint there so an unvalidated one cannot admit NULL keys.
             IF NOT l_key.key_column_not_null THEN
                 RAISE EXCEPTION 'ordered-key column %.%.% must be NOT NULL',
                     i_schema_name, i_table_name, l_key.key_column_name

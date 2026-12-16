@@ -120,9 +120,11 @@ leaf worker:
 - `boundaries_calculated_at` stays NULL;
 - it returns without finalizing.
 
-A resume continues at the first `pending` or `failed` leaf, exactly like the
-existing calculation-resume path. If a pause arrives after every leaf is
-calculated, finalization finishes and the pause then applies to processing.
+Because a leaf claim locks only the manifest leaf row rather than the run row, a
+pause updates the run row without blocking behind a long leaf scan. A resume
+continues at the first `pending` or `failed` leaf, exactly like the existing
+calculation-resume path. If a pause arrives after every leaf is calculated,
+finalization finishes and the pause then applies to processing.
 
 Cancellation wins at every point. A cancelled run is terminal, takes the
 existing cancellation path, and is not resumed.

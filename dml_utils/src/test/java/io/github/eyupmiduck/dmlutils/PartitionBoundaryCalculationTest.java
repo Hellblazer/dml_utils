@@ -428,6 +428,51 @@ class PartitionBoundaryCalculationTest extends PartitionTestBase {
                 "the failed leaf transaction rolled back its state");
     }
 
+    /**
+     * A tail delete between the starts INSERT and the terminal snapshot leaves
+     * the terminal below the last start. The leaf calculation fails with 55000 and
+     * records the leaf failed, and dropping the fault lets the retry succeed.
+     */
+    @Test
+    void reportsATerminalSnapshotBelowTheLastStartAndRetries() throws Exception {
+        insertRangeRows(0L, 1L, 2L);
+        long runId = createRun(ChunkingStrategy.primary_key, 2);
+
+        try {
+            executeAsOwner("CREATE OR REPLACE FUNCTION dml_utils_fixtures.delete_leaf_tail()"
+                    + " RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN"
+                    + " IF NEW.run_id = " + runId + " THEN"
+                    + " DELETE FROM dml_utils_fixtures.test_partitioned_range"
+                    + " WHERE id = 2; END IF;"
+                    + " RETURN NEW; END $fn$");
+            executeAsOwner("CREATE TRIGGER delete_leaf_tail AFTER INSERT"
+                    + " ON dml_utils_data.migration_boundary FOR EACH ROW"
+                    + " WHEN (NEW.run_id = " + runId + ")"
+                    + " EXECUTE FUNCTION dml_utils_fixtures.delete_leaf_tail()");
+            assertSqlState("55000", () -> Routines.calculateMigrationRunBoundaries(
+                    dsl.configuration(), runId));
+        } finally {
+            executeAsOwner("DROP TRIGGER IF EXISTS delete_leaf_tail"
+                    + " ON dml_utils_data.migration_boundary");
+            executeAsOwner("DROP FUNCTION IF EXISTS dml_utils_fixtures.delete_leaf_tail()");
+        }
+
+        assertEquals("failed", leafState(runId, 1));
+        assertEquals("55000", leaf(runId, 1).getErrorSqlstate());
+        assertNull(leaf(runId, 1).getCalculatedAt());
+        assertNull(migrationRun(runId).getBoundariesCalculatedAt());
+        assertTrue(boundaries(runId).isEmpty(), "the failed leaf transaction rolled back its starts");
+        assertEquals(3, dsl.fetchCount(TEST_PARTITIONED_RANGE),
+                "the rollback restored the row the trigger deleted");
+
+        Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId);
+        MigrationRunRecord run = migrationRun(runId);
+        assertNotNull(run.getBoundariesCalculatedAt(), "the retry succeeds");
+        assertEquals("calculated", leafState(runId, 1));
+        assertEquals(2L, run.getTotalChunks());
+        assertEquals(3, boundaries(runId).size(), "two starts plus the terminal");
+    }
+
     private long createRun(ChunkingStrategy chunkBy, int chunkSize) {
         boolean ordered = chunkBy == ChunkingStrategy.ordered_key;
         Long runId = dsl.insertInto(MIGRATION_RUN)

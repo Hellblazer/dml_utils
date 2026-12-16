@@ -740,6 +740,86 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
+     * Asserts the shared run-completion invariant used by end-to-end tests: the
+     * run counters match the committed boundary state (chunk starts are boundaries
+     * with a successor; the terminal high-water boundary is not a chunk),
+     * total_rows_affected equals the sum of completed chunk rows_affected, a
+     * completed run has no pending chunk start, and an uncancelled, unpaused run
+     * with every chunk start complete has completed_at set.
+     *
+     * @param runId the run id
+     */
+    protected void assertRunConsistent(long runId) {
+        var row = dsl.fetchOne("""
+                SELECT run.total_chunks,
+                       run.total_chunks_completed,
+                       run.total_rows_affected,
+                       run.completed_at,
+                       run.cancelled_at,
+                       run.paused_at,
+                       (SELECT count(*)
+                        FROM dml_utils_data.migration_boundary AS b
+                        WHERE b.run_id = run.run_id
+                          AND EXISTS (SELECT 1
+                                      FROM dml_utils_data.migration_boundary AS next
+                                      WHERE next.run_id = b.run_id
+                                        AND next.boundary_no = b.boundary_no + 1)
+                          AND b.completed_at IS NOT NULL) AS completed_chunk_starts,
+                       (SELECT coalesce(sum(b.rows_affected), 0)
+                        FROM dml_utils_data.migration_boundary AS b
+                        WHERE b.run_id = run.run_id
+                          AND EXISTS (SELECT 1
+                                      FROM dml_utils_data.migration_boundary AS next
+                                      WHERE next.run_id = b.run_id
+                                        AND next.boundary_no = b.boundary_no + 1)
+                          AND b.completed_at IS NOT NULL) AS completed_rows,
+                       (SELECT count(*)
+                        FROM dml_utils_data.migration_boundary AS b
+                        WHERE b.run_id = run.run_id
+                          AND EXISTS (SELECT 1
+                                      FROM dml_utils_data.migration_boundary AS next
+                                      WHERE next.run_id = b.run_id
+                                        AND next.boundary_no = b.boundary_no + 1)
+                          AND b.completed_at IS NULL
+                          AND b.cancelled_at IS NULL) AS pending_chunk_starts,
+                       (SELECT count(*)
+                        FROM dml_utils_data.migration_boundary AS b
+                        WHERE b.run_id = run.run_id
+                          AND EXISTS (SELECT 1
+                                      FROM dml_utils_data.migration_boundary AS next
+                                      WHERE next.run_id = b.run_id
+                                        AND next.boundary_no = b.boundary_no + 1)) AS chunk_starts
+                FROM dml_utils_data.migration_run AS run
+                WHERE run.run_id = ?
+                """, runId);
+        assertNotNull(row, () -> "no migration run " + runId);
+        long totalChunks = row.get("total_chunks", Long.class);
+        long completedChunkStarts = row.get("completed_chunk_starts", Long.class);
+        long completedRows = row.get("completed_rows", Long.class);
+        long pendingChunkStarts = row.get("pending_chunk_starts", Long.class);
+        long chunkStarts = row.get("chunk_starts", Long.class);
+        assertEquals(chunkStarts, totalChunks,
+                () -> "total_chunks must match chunk starts for run " + runId);
+        assertEquals(completedChunkStarts, row.get("total_chunks_completed", Long.class),
+                () -> "total_chunks_completed must match completed chunk starts for run " + runId);
+        assertEquals(completedRows, row.get("total_rows_affected", Long.class),
+                () -> "total_rows_affected must equal the sum of completed rows_affected for run "
+                        + runId);
+        OffsetDateTime completedAt = row.get("completed_at", OffsetDateTime.class);
+        OffsetDateTime cancelledAt = row.get("cancelled_at", OffsetDateTime.class);
+        OffsetDateTime pausedAt = row.get("paused_at", OffsetDateTime.class);
+        if (completedAt != null) {
+            assertEquals(0L, pendingChunkStarts,
+                    () -> "a completed run must have no pending chunk starts: " + runId);
+        }
+        if (cancelledAt == null && pausedAt == null && pendingChunkStarts == 0L) {
+            assertNotNull(completedAt,
+                    () -> "a run with every chunk complete and no pause/cancel must complete: "
+                            + runId);
+        }
+    }
+
+    /**
      * Whether the run with the given id has started processing.
      *
      * @param runId the run id

@@ -12,12 +12,14 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.assert_partitioned_table(
 AS
 $$
 DECLARE
-    l_relkind text;
+    l_relkind    text;
+    l_relpersist "char";
 BEGIN
     -- Resolve the relation with the schema qualified explicitly, so the result
     -- does not depend on the caller's search_path.
-    SELECT c.relkind::text
-    INTO l_relkind
+    SELECT c.relkind::text,
+           c.relpersistence
+    INTO l_relkind, l_relpersist
     FROM pg_catalog.pg_class AS c
              JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
     WHERE n.nspname = i_schema_name::name
@@ -26,6 +28,12 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'relation %.% does not exist', i_schema_name, i_table_name
             USING ERRCODE = '42P01';
+    END IF;
+
+    IF l_relpersist = 't' THEN
+        RAISE EXCEPTION 'temporary relation %.% is not supported as a migration target',
+            i_schema_name, i_table_name
+            USING ERRCODE = '0A000';
     END IF;
 
     -- Partition-wise chunking walks the partition tree, so the driving table
@@ -40,7 +48,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION dml_utils_lib.assert_partitioned_table IS
-    'Raises undefined_table (42P01) when the relation does not exist, or '
+    'Raises undefined_table (42P01) when the relation does not exist, '
+        'feature_not_supported (0A000) for a temporary relation, or '
         'wrong_object_type (42809) when it is not a declarative partitioned '
-        'table (relkind p), so a non-partitioned driving table is rejected '
-        'before any leaf is enumerated.';
+        'table (relkind p).';

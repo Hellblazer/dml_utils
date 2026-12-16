@@ -67,6 +67,7 @@ BEGIN
             RAISE EXCEPTION 'ordered-key run % has no valid stored key descriptor', i_run_id
                 USING ERRCODE = '55000';
         END IF;
+        PERFORM dml_utils_lib.assert_migration_run_key_collations(i_run_id => i_run_id);
         RETURN QUERY SELECT l_ordered_key_columns, l_ordered_key_kinds;
         RETURN;
     END IF;
@@ -134,6 +135,8 @@ BEGIN
                 USING ERRCODE = '55000';
         END IF;
 
+        PERFORM dml_utils_lib.assert_migration_run_key_collations(i_run_id => i_run_id);
+
         RETURN QUERY SELECT l_key_columns, l_key_kinds;
         RETURN;
     END IF;
@@ -153,6 +156,7 @@ COMMENT ON FUNCTION dml_utils_lib.migration_run_boundary_key IS
         'primary_key_attributes traversal, with the arity check). Every leaf of a '
         'run must use the same key order; a primary-key run snapshots its key at '
         'creation, and this routine fails closed with 55000 when the live key is '
-        'dropped, unusable or different from that snapshot. Resume applies the same '
-        'guard. An unsupported strategy is rejected with 22023 rather than falling '
-        'through.';
+        'dropped, unusable, different from that snapshot, or its key-column '
+        'collations no longer match the stored collation snapshot. Resume applies '
+        'the same guards. An unsupported strategy is rejected with 22023 rather '
+        'than falling through.';

@@ -19,6 +19,7 @@ DECLARE
     l_uuid_values        uuid[];
     l_timestamptz_values timestamptz[];
     l_bytea_values       bytea[];
+    l_row_count          integer;
 BEGIN
     SELECT run.chunk_by, leaf.leaf_schema_name::text, leaf.leaf_name::text
     INTO l_chunk_by, l_schema_name, l_name
@@ -83,7 +84,10 @@ BEGIN
         INTO l_bigint_values, l_text_values, l_uuid_values, l_timestamptz_values,
             l_bytea_values;
 
-    IF NOT FOUND THEN
+    -- EXECUTE ... INTO does not update FOUND; use the row count so an empty
+    -- leaf returns SQL NULL rather than an all-NULL composite row.
+    GET DIAGNOSTICS l_row_count = ROW_COUNT;
+    IF l_row_count = 0 THEN
         RETURN NULL;
     END IF;
 
@@ -97,4 +101,5 @@ COMMENT ON FUNCTION dml_utils_lib.leaf_terminal_boundary_id IS
         'key order, or one-past-end block number for blocks. calculate_migration_'
         'leaf stores it as migration_run_leaf.terminal_boundary_id; finalization '
         'reads that stored value (terminal_leaf_for_run/append_terminal_boundary), '
-        'so a later delete cannot regress the leaf''s last chunk.';
+        'so a later delete cannot regress the leaf''s last chunk. An empty leaf '
+        'returns SQL NULL, not an all-NULL composite.';

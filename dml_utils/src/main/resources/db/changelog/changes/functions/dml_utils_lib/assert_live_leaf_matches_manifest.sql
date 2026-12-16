@@ -27,6 +27,8 @@ $$
 DECLARE
     l_live_oid      oid;
     l_live_relkind  text;
+    l_live_persist  "char";
+    l_live_am       oid;
     l_live_bound    text;
     l_live_filepath text;
 BEGIN
@@ -69,10 +71,14 @@ BEGIN
 
     SELECT c.oid,
            c.relkind::text,
+           c.relpersistence,
+           c.relam,
            pg_catalog.pg_get_expr(c.relpartbound, c.oid),
            pg_catalog.pg_relation_filepath(c.oid)
     INTO l_live_oid,
         l_live_relkind,
+        l_live_persist,
+        l_live_am,
         l_live_bound,
         l_live_filepath
     FROM pg_catalog.pg_class AS c
@@ -95,6 +101,16 @@ BEGIN
     IF l_live_relkind <> 'r' THEN
         RAISE EXCEPTION 'leaf %.% is no longer an ordinary table (relkind %)',
             i_leaf_schema_name, i_leaf_name, l_live_relkind
+            USING ERRCODE = '55000';
+    END IF;
+    IF l_live_persist = 't' THEN
+        RAISE EXCEPTION 'leaf %.% is temporary, not a persistent table',
+            i_leaf_schema_name, i_leaf_name
+            USING ERRCODE = '55000';
+    END IF;
+    IF l_live_am IS DISTINCT FROM (SELECT oid FROM pg_catalog.pg_am WHERE amname = 'heap') THEN
+        RAISE EXCEPTION 'leaf %.% no longer uses the heap table access method',
+            i_leaf_schema_name, i_leaf_name
             USING ERRCODE = '55000';
     END IF;
     IF l_live_bound IS DISTINCT FROM i_leaf_bound THEN
@@ -127,7 +143,7 @@ COMMENT ON FUNCTION dml_utils_lib.assert_live_leaf_matches_manifest IS
     'Compares one manifest leaf identity with the live relation and raises '
         'object_not_in_prerequisite_state (55000) when it is missing, replaced '
         '(different OID), detached or rebound (different partition bound), not a '
-        'plain table, or (for blocks) a rewritten heap. Takes ACCESS SHARE (NOWAIT) on '
+        'persistent heap table, or (for blocks) a rewritten heap. Takes ACCESS SHARE (NOWAIT) on '
         'the leaf so the verified identity cannot change before the caller uses it, '
         'and reports a concurrent modification as the same 55000. A NULL strategy '
         'is rejected with 22023 and a NULL or blank leaf bound by the non-null '

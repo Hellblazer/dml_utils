@@ -422,6 +422,7 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
                                int threads) {
         Routines.runMigrationChunks(dsl.configuration(), template, schema(table), name(table), label,
                 chunkSize, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+        assertRunConsistent(runId(label));
     }
 
     private long populate(Table<?> table, String label, int chunkSize) {

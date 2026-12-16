@@ -182,10 +182,12 @@ class PauseMigrationRunTest extends PostgresTestBase {
         seedBigint(1, 2, 3);
         String label = uniqueLabel("pause-complete");
         Long runId = populateSingleRelation(label, TEMPLATE, 2);
-        dsl.update(MIGRATION_RUN)
-                .set(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED, MIGRATION_RUN.TOTAL_CHUNKS)
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .execute();
+        var rows = boundaries(runId);
+        for (int i = 0; i < totalChunks(runId); i++) {
+            io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.completeMigrationBoundary(
+                    dsl.configuration(), runId, rows.get(i).getBoundaryNo(),
+                    OffsetDateTime.now(), 0L);
+        }
         assertNotNull(Routines.pauseMigrationRun(dsl.configuration(), label));
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.completeMigrationRun(

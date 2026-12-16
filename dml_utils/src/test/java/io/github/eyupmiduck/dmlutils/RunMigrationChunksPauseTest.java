@@ -154,12 +154,10 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
     void aPausedRunWithEveryChunkCompleteCompletesInsteadOfStayingPaused() {
         seedBigint(1, 2);
         String label = uniqueLabel("pause-complete-race");
-        Long runId = populateSingleRelation(label, FAST_TEMPLATE, 2);
-        dsl.update(MIGRATION_RUN)
-                .set(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED, MIGRATION_RUN.TOTAL_CHUNKS)
-                .set(MIGRATION_RUN.PAUSED_AT, OffsetDateTime.now())
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .execute();
+        long runId = populateSingleRelation(label, FAST_TEMPLATE, 2);
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.completeMigrationBoundary(
+                dsl.configuration(), runId, 0L, OffsetDateTime.now(), 2L);
+        assertNotNull(Routines.pauseMigrationRun(dsl.configuration(), label));
 
         Routines.runMigrationChunks(dsl.configuration(), FAST_TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
@@ -168,6 +166,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
         MigrationRunRecord record = migrationRun(runId);
         assertNotNull(record.getCompletedAt(), "completion wins over pause");
         assertNull(record.getPausedAt(), "completion clears the pause");
+        assertRunConsistent(runId);
     }
 
     /**

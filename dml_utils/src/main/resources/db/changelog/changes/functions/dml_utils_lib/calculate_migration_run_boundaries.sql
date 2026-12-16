@@ -13,6 +13,7 @@ DECLARE
     l_paused_at      timestamptz;
     l_calculated_at  timestamptz;
     l_lock_key       bigint;
+    l_lock_held      boolean := false;
     l_ordinal        integer;
 BEGIN
     -- The loop below re-reads the run row between leaves to notice pause and
@@ -56,45 +57,22 @@ BEGIN
         RETURN;
     END IF;
 
-    -- Serialize calculation for the run. The transaction-scoped advisory lock
-    -- releases on both success and failure; a second coordinator that cannot take
-    -- it fails closed instead of appending duplicate boundaries.
+    -- Serialize calculation for the run with a session-level advisory lock.
+    -- Unlike a transaction-scoped lock, this survives each leaf's autonomous
+    -- commit and is released explicitly on every exit below (including errors and
+    -- query cancellation), so a later calculation cannot leak the lock.
     l_lock_key := dml_utils_lib.migration_run_calculation_lock_key(i_run_id => i_run_id);
     -- IS NOT TRUE fails closed when the helper returns NULL, unlike NOT <NULL>.
-    IF pg_catalog.pg_try_advisory_xact_lock(l_lock_key) IS NOT TRUE THEN
+    IF pg_catalog.pg_try_advisory_lock(l_lock_key) IS NOT TRUE THEN
         RAISE EXCEPTION 'boundary calculation for run % is already in progress', i_run_id
             USING ERRCODE = '55000';
     END IF;
+    l_lock_held := true;
 
-    -- Re-check terminal state under the lock. A coordinator that finished
-    -- between the read above and the lock must not reach the tree assertion,
-    -- which would report a misleading 'tree changed' error for a complete run.
-    SELECT run.cancelled_at, run.paused_at, run.boundaries_calculated_at
-    INTO l_cancelled_at, l_paused_at, l_calculated_at
-    FROM dml_utils_data.migration_run AS run
-    WHERE run.run_id = i_run_id;
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'migration run % does not exist', i_run_id
-            USING ERRCODE = 'P0002';
-    END IF;
-    IF l_cancelled_at IS NOT NULL OR l_calculated_at IS NOT NULL THEN
-        RETURN;
-    END IF;
-    IF l_paused_at IS NOT NULL
-        AND EXISTS (SELECT 1
-                    FROM dml_utils_data.migration_run_leaf AS leaf
-                    WHERE leaf.run_id = i_run_id
-                      AND leaf.state <> 'calculated')
-    THEN
-        RETURN;
-    END IF;
-
-    -- Compare the live tree with the manifest once before starting. Each leaf is
-    -- re-checked when it is claimed, and the tree is compared again before the
-    -- terminal boundary, so a change cannot slip between leaves unnoticed.
-    PERFORM dml_utils_lib.assert_migration_tree_unchanged(i_run_id => i_run_id);
-
-    LOOP
+    BEGIN
+        -- Re-check terminal state under the lock. A coordinator that finished
+        -- between the read above and the lock must not reach the tree assertion,
+        -- which would report a misleading 'tree changed' error for a complete run.
         SELECT run.cancelled_at, run.paused_at, run.boundaries_calculated_at
         INTO l_cancelled_at, l_paused_at, l_calculated_at
         FROM dml_utils_data.migration_run AS run
@@ -103,39 +81,88 @@ BEGIN
             RAISE EXCEPTION 'migration run % does not exist', i_run_id
                 USING ERRCODE = 'P0002';
         END IF;
+        IF l_cancelled_at IS NOT NULL OR l_calculated_at IS NOT NULL THEN
+            PERFORM pg_catalog.pg_advisory_unlock(l_lock_key);
+            l_lock_held := false;
+            RETURN;
+        END IF;
+        IF l_paused_at IS NOT NULL
+            AND EXISTS (SELECT 1
+                        FROM dml_utils_data.migration_run_leaf AS leaf
+                        WHERE leaf.run_id = i_run_id
+                          AND leaf.state <> 'calculated')
+        THEN
+            PERFORM pg_catalog.pg_advisory_unlock(l_lock_key);
+            l_lock_held := false;
+            RETURN;
+        END IF;
 
-        EXIT WHEN l_cancelled_at IS NOT NULL
-            OR l_paused_at IS NOT NULL
-            OR l_calculated_at IS NOT NULL;
+        -- Compare the live tree with the manifest once before starting. Each leaf is
+        -- re-checked when it is claimed, and the tree is compared again before the
+        -- terminal boundary, so a change cannot slip between leaves unnoticed.
+        PERFORM dml_utils_lib.assert_migration_tree_unchanged(i_run_id => i_run_id);
 
-        l_ordinal := dml_utils_lib.calculate_next_leaf_in_worker(i_run_id => i_run_id);
-        EXIT WHEN l_ordinal IS NULL;
-    END LOOP;
+        LOOP
+            SELECT run.cancelled_at, run.paused_at, run.boundaries_calculated_at
+            INTO l_cancelled_at, l_paused_at, l_calculated_at
+            FROM dml_utils_data.migration_run AS run
+            WHERE run.run_id = i_run_id;
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'migration run % does not exist', i_run_id
+                    USING ERRCODE = 'P0002';
+            END IF;
 
-    IF l_cancelled_at IS NOT NULL THEN
-        RETURN;
-    END IF;
+            EXIT WHEN l_cancelled_at IS NOT NULL
+                OR l_paused_at IS NOT NULL
+                OR l_calculated_at IS NOT NULL;
 
-    -- A pause (or a leaf that could not be claimed) stops finalization; a resume
-    -- continues at the first pending or failed leaf.
-    IF EXISTS (SELECT 1
-               FROM dml_utils_data.migration_run_leaf AS leaf
-               WHERE leaf.run_id = i_run_id
-                 AND leaf.state <> 'calculated')
-    THEN
-        RETURN;
-    END IF;
+            l_ordinal := dml_utils_lib.calculate_next_leaf_in_worker(i_run_id => i_run_id);
+            EXIT WHEN l_ordinal IS NULL;
+        END LOOP;
 
-    -- Re-checks the run state and the tree, then finalizes in its own worker.
-    PERFORM dml_utils_lib.finalize_calculated_run(i_run_id => i_run_id);
+        IF l_cancelled_at IS NOT NULL THEN
+            PERFORM pg_catalog.pg_advisory_unlock(l_lock_key);
+            l_lock_held := false;
+            RETURN;
+        END IF;
+
+        -- A pause (or a leaf that could not be claimed) stops finalization; a resume
+        -- continues at the first pending or failed leaf.
+        IF EXISTS (SELECT 1
+                   FROM dml_utils_data.migration_run_leaf AS leaf
+                   WHERE leaf.run_id = i_run_id
+                     AND leaf.state <> 'calculated')
+        THEN
+            PERFORM pg_catalog.pg_advisory_unlock(l_lock_key);
+            l_lock_held := false;
+            RETURN;
+        END IF;
+
+        -- Re-checks the run state and the tree, then finalizes in its own worker.
+        PERFORM dml_utils_lib.finalize_calculated_run(i_run_id => i_run_id);
+        PERFORM pg_catalog.pg_advisory_unlock(l_lock_key);
+        l_lock_held := false;
+    EXCEPTION
+        WHEN query_canceled OR OTHERS THEN
+            IF l_lock_held THEN
+                BEGIN
+                    PERFORM pg_catalog.pg_advisory_unlock(l_lock_key);
+                EXCEPTION
+                    WHEN query_canceled OR OTHERS THEN
+                        NULL;
+                END;
+            END IF;
+            RAISE;
+    END;
 END;
 $$;
 
 COMMENT ON FUNCTION dml_utils_lib.calculate_migration_run_boundaries IS
     'Calculates a partition-wise run''s boundaries one leaf per pg_background '
         'transaction until every leaf is calculated, then finalizes the run in its '
-        'own worker transaction. Serialized by a transaction-scoped advisory lock '
-        'keyed by the run id, so a concurrent calculation fails closed with '
+        'own worker transaction. Serialized by a session-level advisory lock keyed '
+        'by the run id and released on every exit (including query cancellation), '
+        'so a concurrent calculation fails closed with '
         'object_not_in_prerequisite_state (55000) instead of duplicating boundaries. '
         'The live tree is compared with the manifest before the loop and before '
         'finalization, and the claimed leaf is re-checked by '

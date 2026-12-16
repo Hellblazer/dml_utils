@@ -567,11 +567,11 @@ class RunFunctionOverTableTest extends PostgresTestBase {
     }
 
     /**
-     * A larger coordinator poll timeout is passed through to
-     * {@code run_migration_chunks} and still processes every row.
+     * A larger coordinator poll timeout is accepted and the run still processes
+     * every row.
      */
     @Test
-    void runFunctionOverTablePassesThroughThePollTimeout() {
+    void runFunctionOverTableAcceptsALargerPollTimeout() {
         createMixed();
         createMarkMixed("done");
         String label = functionTestLabel("poll-timeout");
@@ -581,7 +581,9 @@ class RunFunctionOverTableTest extends PostgresTestBase {
                 ChunkingStrategy.primary_key, 50, 0, null, false, 3, 1000);
 
         assertEquals(3, payloadCount(TEST_COMPOSITE_MIXED, "done"), "every row should be updated");
-        assertTrue(runCompleted(label), "the run should be marked complete");
+        long runId = runId(label);
+        assertTrue(runCompleted(runId), "the run should be marked complete");
+        assertRunConsistent(runId);
     }
 
     /**

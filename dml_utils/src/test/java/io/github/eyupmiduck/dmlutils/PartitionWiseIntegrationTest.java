@@ -397,6 +397,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
         io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
                 dsl.configuration(), TEMPLATE, PARTITION_SCHEMA, table, label,
                 chunkSize, threads, "t", chunkBy, 1, 0, boundaryKeyIndex, true, 3, 1000);
+        assertRunConsistent(runId(label));
     }
 
     private MigrationRunRecord run(String label) {

@@ -275,6 +275,7 @@ class PartitionWiseValidationTest extends PartitionTestBase {
                      String boundaryKeyIndex) {
         io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, PARTITION_SCHEMA, table,
                 label, chunkSize, 1, "t", chunkBy, 1, 0, boundaryKeyIndex, true, 3, 1000);
+        assertRunConsistent(runId(label));
     }
 
     private MigrationRunRecord runRow(String label) {

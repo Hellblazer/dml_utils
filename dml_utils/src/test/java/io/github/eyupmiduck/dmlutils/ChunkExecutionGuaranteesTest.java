@@ -334,6 +334,7 @@ class ChunkExecutionGuaranteesTest extends PostgresTestBase {
                 "the repeated CALL inserts no rows");
         assertEquals(1, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
                 "the repeated CALL reuses the same run");
+        assertRunConsistent(runId);
     }
 
     /**

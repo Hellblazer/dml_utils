@@ -198,6 +198,7 @@ class OrderedKeyIntegrationTest extends PostgresTestBase {
         Routines.runMigrationChunks(dsl.configuration(), template,
                 table.getSchema().getName(), table.getName(), label, chunkSize, threads,
                 "t", ChunkingStrategy.ordered_key, 1, 0, index, false, 3, 1000);
+        assertRunConsistent(runId(label));
     }
 
     private void seedUuid(int rows) {

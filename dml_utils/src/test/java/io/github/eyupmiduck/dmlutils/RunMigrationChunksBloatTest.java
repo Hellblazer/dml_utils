@@ -116,6 +116,82 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
     }
 
     /**
+     * A partition-wise run commits between leaf calculations: the coordinator's
+     * backend_xmin changes across the three delayed leaves instead of staying
+     * pinned from the first leaf through finalization.
+     */
+    @Test
+    void partitionWiseCalculationRenewsTheCoordinatorTransactionBoundary() throws Exception {
+        dsl.deleteFrom(MIGRATION_RUN).execute();
+        dsl.truncate(io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedRange.TEST_PARTITIONED_RANGE).execute();
+        dsl.execute("INSERT INTO dml_utils_fixtures.test_partitioned_range (id, payload)"
+                + " VALUES (0, 'x'), (100, 'x'), (200, 'x')");
+        String label = uniqueLabel("bloat-partition-wise");
+        String call = "CALL dml_utils.run_migration_chunks("
+                + "'UPDATE <driving_table> SET payload = ''done'' WHERE <chunking_clause>',"
+                + " 'dml_utils_fixtures', 'test_partitioned_range', '" + label + "',"
+                + " 2, 1, 't', 'primary_key', 1, 0, NULL, true, 3, 1000)";
+        executeAsOwner("CREATE OR REPLACE FUNCTION dml_utils_fixtures.bloat_calc_delay()"
+                + " RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+                + " PERFORM pg_catalog.pg_sleep(0.5); RETURN NEW; END $$");
+        executeAsOwner("DROP TRIGGER IF EXISTS bloat_calc_delay"
+                + " ON dml_utils_data.migration_run_leaf");
+        executeAsOwner("CREATE TRIGGER bloat_calc_delay BEFORE UPDATE"
+                + " ON dml_utils_data.migration_run_leaf FOR EACH ROW"
+                + " WHEN (NEW.state = 'calculated')"
+                + " EXECUTE FUNCTION dml_utils_fixtures.bloat_calc_delay()");
+        CompletableFuture<Void> run = null;
+        try (Connection coordinator = openTestConnection()) {
+            int pid = backendPid(coordinator);
+            List<String> xmins = new ArrayList<>();
+            int nulls = 0;
+            run = CompletableFuture.runAsync(() -> {
+                try (Statement statement = coordinator.createStatement()) {
+                    statement.execute(call);
+                } catch (SQLException error) {
+                    throw new IllegalStateException(error);
+                }
+            });
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!run.isDone() && !boundariesCalculated(label)) {
+                failIfPastDeadline(run, pid, deadline);
+                nulls += sample(pid, xmins);
+                Thread.sleep(25);
+            }
+            while (!run.isDone()) {
+                failIfPastDeadline(run, pid, deadline);
+                Thread.sleep(25);
+            }
+            run.get(30, TimeUnit.SECONDS);
+            System.out.printf("partition-wise calculation: non-null xmin samples=%s null=%s%n",
+                    xmins, nulls);
+            assertTrue(xmins.stream().distinct().count() > 1,
+                    "the coordinator xmin must advance between leaf calculations: " + xmins);
+        } finally {
+            cleanUpRunCall(label, run);
+            executeAsOwner("DROP TRIGGER IF EXISTS bloat_calc_delay"
+                    + " ON dml_utils_data.migration_run_leaf");
+            executeAsOwner("DROP FUNCTION IF EXISTS dml_utils_fixtures.bloat_calc_delay()");
+        }
+        assertTrue(runCompleted(label), "the partition-wise run completes");
+        assertEquals(3L, dsl.fetchCount(io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedRange.TEST_PARTITIONED_RANGE,
+                io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedRange.TEST_PARTITIONED_RANGE.PAYLOAD.eq("done")),
+                "every leaf row is processed");
+    }
+
+    /**
+     * Whether the run's boundary calculation milestone is committed.
+     *
+     * @param label the run label
+     * @return true once boundaries_calculated_at is set
+     */
+    private boolean boundariesCalculated(String label) {
+        return Boolean.TRUE.equals(dsl.fetchValue(
+                "SELECT boundaries_calculated_at IS NOT NULL"
+                        + " FROM dml_utils_data.migration_run WHERE label = ?", label));
+    }
+
+    /**
      * Runs a slow migration, VACUUMs the driving table once
      * {@value #CHUNKS_BEFORE_VACUUM} chunks have committed, and samples the
      * coordinator's backend_xmin throughout.

@@ -123,6 +123,35 @@
         </sqlCheck>
     </preConditions>
 
+    <!-- The routines declare public.pg_background_* 2.x types and call those
+         functions directly, so halt before creating any schema when the
+         extension is absent, in another schema or too old. The first changeset
+         carries this precondition so a failure leaves the database unchanged. -->
+    <changeSet id="000-check-pg-background" author="lee.horner" dbms="postgresql">
+        <preConditions onFail="HALT" onError="HALT"
+                       onFailMessage="dml_utils requires pg_background 2.0 or later installed in schema public">
+            <sqlCheck expectedResult="1">
+                SELECT CASE
+                           WHEN EXISTS (SELECT 1
+                                        FROM pg_catalog.pg_extension AS e
+                                                 JOIN pg_catalog.pg_namespace AS n
+                                                      ON n.oid = e.extnamespace
+                                        WHERE e.extname = 'pg_background'
+                                          AND n.nspname = 'public'
+                                          AND pg_catalog.split_part(e.extversion, '.', 1) ~ '^[0-9]+$'
+                                          AND pg_catalog.split_part(e.extversion, '.', 1)::integer >= 2)
+                               THEN 1
+                           ELSE 0
+                           END
+            </sqlCheck>
+        </preConditions>
+        <sqlFile path="sql_changes/000-check-pg-background.sql" relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/000-check-pg-background-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <changeSet id="001-create-schema" author="lee.horner" dbms="postgresql">
         <sqlFile path="sql_changes/001-create-schema.sql" relativeToChangelogFile="true"/>
         <rollback>
@@ -268,6 +297,32 @@
                  relativeToChangelogFile="true"/>
         <rollback>
             <sqlFile path="rollback/018-comment-boundary-retry-columns-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <!-- Key-collation snapshots. They run before the routines include because
+         the run-creation and validation routines read the columns: a failure here
+         must not leave the new routines installed against a table without them.
+         Added through ddl_utils.add_columns so the ALTER TABLE uses the table's
+         lock-aware settings (AGENTS.md: no raw ALTER TABLE on dml_utils_data). -->
+    <changeSet id="020-add-key-collation-columns" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/020-add-key-collation-columns.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/020-add-key-collation-columns-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <!-- Documents the key-collation columns 020 added. -->
+    <changeSet id="021-comment-key-collation-columns" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/021-comment-key-collation-columns.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/021-comment-key-collation-columns-rollback.sql"
                      relativeToChangelogFile="true"/>
         </rollback>
     </changeSet>

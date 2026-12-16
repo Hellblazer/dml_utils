@@ -116,12 +116,17 @@ workers; each worker commits its own transaction.
    run (`partition_wise = true`, `boundaries_calculated_at IS NULL`,
    `total_chunks = 0`) plus one `pending` manifest row per leaf. It commits.
    If validation fails, no run or manifest row is written.
-2. **Calculate one leaf per transaction, in ordinal order.** A worker claims the
-   first `pending` or `failed` leaf, re-checks that the leaf still matches the
-   manifest (identity, bound, and filepath for `blocks`), computes that leaf's
-   chunk **starts** (not a per-leaf terminal), inserts them at
-   `max(boundary_no) + 1`, snapshots the leaf's high-water key on the manifest,
-   marks the leaf `calculated` with its boundary count, and commits. It stops at the first failure; earlier leaves stay
+2. **Calculate one leaf per committed coordinator pass, in ordinal order.** A
+   worker claims the first `pending` or `failed` leaf, re-checks that the leaf
+   still matches the manifest (identity, bound, and filepath for `blocks`),
+   computes that leaf's chunk **starts** (not a per-leaf terminal), inserts them
+   at `max(boundary_no) + 1`, snapshots the leaf's high-water key on the
+   manifest, marks the leaf `calculated` with its boundary count, and commits.
+   The coordinator itself commits after each leaf pass, renewing its
+   `backend_xmin` between leaves instead of pinning the vacuum horizon for the
+   whole tree. The claim locks the leaf manifest row `FOR NO KEY UPDATE`, not the
+   run row, so pause/resume/cancel/setters do not block behind a long leaf scan.
+   It stops at the first failure; earlier leaves stay
    committed.
 3. **Finalize.** After every leaf is `calculated`, one worker inserts the single
    terminal high-water boundary from the last non-empty leaf, sets
@@ -188,9 +193,13 @@ processing is rejected the same way.
 ### 7. Concurrency and cancellation
 
 Calculation is serialized with a run-level advisory lock keyed by `run_id`
-(session-level, released on success, error or session exit). A second caller
-that cannot acquire the lock raises `55000` ("boundary calculation already in
-progress") rather than appending duplicate boundaries or waiting indefinitely.
+(session-level, released on every exit including errors and query cancellation).
+A second caller that cannot acquire the lock raises `55000` ("boundary
+calculation already in progress") rather than appending duplicate boundaries or
+waiting indefinitely. A leaf claim locks the manifest leaf row
+(`FOR NO KEY UPDATE`), not the run row, so pause/resume/cancel/setters do not
+block behind a long leaf scan; the coordinator commits after each leaf pass so
+its snapshot advances between leaves.
 
 The coordinator checks the run's `cancelled_at` before creating a leaf worker
 and before processing. Cancellation stops launching new leaves; already

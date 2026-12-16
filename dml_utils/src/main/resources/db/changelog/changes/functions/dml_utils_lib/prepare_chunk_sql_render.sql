@@ -13,6 +13,8 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.prepare_chunk_sql_render(
     LANGUAGE plpgsql
     STABLE
     SECURITY INVOKER
+    SET search_path = pg_catalog, pg_temp
+    SET standard_conforming_strings = on
 AS
 $$
 DECLARE
@@ -53,8 +55,10 @@ BEGIN
     -- a partition-wise run renders each chunk against its leaf. The caller passes
     -- the concrete schema, table and alias to render_prepared_chunk_sql, so the
     -- same context serves the parent or any of its leaves.
-    o_template := pg_catalog.replace(i_sql_text, '<driving_table>', l_driving_table_sentinel);
-    o_template := pg_catalog.replace(o_template, '<chunking_clause>', l_chunking_clause_sentinel);
+    o_template := dml_utils_lib.replace_sql_code_tokens(
+            i_sql_text => i_sql_text,
+            i_driving_table_replacement => l_driving_table_sentinel,
+            i_chunking_clause_replacement => l_chunking_clause_sentinel);
 END;
 $$;
 

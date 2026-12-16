@@ -51,8 +51,10 @@ BEGIN
     COMMIT;
 
     -- Fail before any validation work when the caller's snapshot cannot observe
-    -- the workers' autonomous commits.
+    -- the workers' autonomous commits, or when the required pg_background
+    -- extension is not installed in schema public.
     PERFORM dml_utils_lib.assert_read_committed();
+    PERFORM dml_utils_lib.assert_pg_background_available();
 
     -- Build and validate the template first: it resolves the driving table's
     -- primary key and checks the supplied function exists, returns void, and

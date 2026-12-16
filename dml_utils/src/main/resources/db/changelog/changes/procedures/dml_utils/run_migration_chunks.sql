@@ -44,6 +44,11 @@ BEGIN
     -- an empty transaction and is harmless.
     COMMIT;
 
+    -- Fail with a clear precondition error on a server without the required
+    -- pg_background extension before the coordinator body, which declares its
+    -- handle types, is compiled on first CALL.
+    PERFORM dml_utils_lib.assert_pg_background_available();
+
     CALL dml_utils_lib.coordinate_migration_chunks(
             i_sql_text => i_sql_text,
             i_driving_table_schema_name => i_driving_table_schema_name,

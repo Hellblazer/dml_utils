@@ -1,0 +1,66 @@
+CREATE OR REPLACE FUNCTION dml_utils_lib.replace_sql_code_tokens(
+    i_sql_text dml_utils_data.non_null_text,
+    i_driving_table_replacement dml_utils_data.non_null_text,
+    i_chunking_clause_replacement dml_utils_data.non_null_text
+)
+    RETURNS text
+    LANGUAGE plpgsql
+    STABLE
+    SECURITY INVOKER
+    SET search_path = pg_catalog, pg_temp
+    SET standard_conforming_strings = on
+AS
+$$
+DECLARE
+    l_driving_table_token   constant text := '<driving_table>';
+    l_chunking_clause_token constant text := '<chunking_clause>';
+    l_mask                  text;
+    l_characters            text[];
+    l_length                integer;
+    l_position              integer := 1;
+    l_table_length          integer;
+    l_clause_length         integer;
+    l_output                text[] := ARRAY []::text[];
+BEGIN
+    -- Replace the template tokens only where they occur in executable SQL.
+    -- A token inside a comment or literal is data and must stay untouched;
+    -- mask_sql_non_code marks which positions are code, and the other positions
+    -- are copied from the original text unchanged.
+    l_mask := dml_utils_lib.mask_sql_non_code(i_sql_text => i_sql_text);
+    l_characters := pg_catalog.string_to_array(i_sql_text, NULL);
+    l_length := coalesce(pg_catalog.array_length(l_characters, 1), 0);
+    l_table_length := pg_catalog.length(l_driving_table_token);
+    l_clause_length := pg_catalog.length(l_chunking_clause_token);
+
+    WHILE l_position <= l_length
+        LOOP
+            IF l_position + l_table_length - 1 <= l_length
+                AND pg_catalog.substr(l_mask, l_position, l_table_length)
+                    = l_driving_table_token
+            THEN
+                l_output := pg_catalog.array_append(l_output,
+                        i_driving_table_replacement);
+                l_position := l_position + l_table_length;
+            ELSIF l_position + l_clause_length - 1 <= l_length
+                AND pg_catalog.substr(l_mask, l_position, l_clause_length)
+                    = l_chunking_clause_token
+            THEN
+                l_output := pg_catalog.array_append(l_output,
+                        i_chunking_clause_replacement);
+                l_position := l_position + l_clause_length;
+            ELSE
+                l_output := pg_catalog.array_append(l_output, l_characters[l_position]);
+                l_position := l_position + 1;
+            END IF;
+        END LOOP;
+
+    RETURN pg_catalog.array_to_string(l_output, '');
+END;
+$$;
+
+COMMENT ON FUNCTION dml_utils_lib.replace_sql_code_tokens IS
+    'Replaces the <driving_table> and <chunking_clause> tokens in executable '
+        'SQL only, leaving occurrences inside comments, string literals, quoted '
+        'identifiers and dollar-quoted bodies untouched. The masks are produced '
+        'by mask_sql_non_code, so the two validators and both renderers apply one '
+        'lexical definition of code.';
