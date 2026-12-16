@@ -5,7 +5,6 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationRunP
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationRunSummaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
-import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
@@ -388,12 +387,12 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
                         fail("reconciliation finished before the worker committed");
                     }
                     Boolean waiting = dsl.fetchOne("""
-                                    SELECT EXISTS (SELECT 1
-                                                   FROM pg_catalog.pg_stat_activity
-                                                   WHERE pid = ?
-                                                     AND state = 'active'
-                                                     AND wait_event_type = 'Lock')
-                                    """, reconcilerPid).get(0, Boolean.class);
+                            SELECT EXISTS (SELECT 1
+                                           FROM pg_catalog.pg_stat_activity
+                                           WHERE pid = ?
+                                             AND state = 'active'
+                                             AND wait_event_type = 'Lock')
+                            """, reconcilerPid).get(0, Boolean.class);
                     if (Boolean.TRUE.equals(waiting)) {
                         blocked = true;
                         break;

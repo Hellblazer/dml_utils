@@ -534,18 +534,6 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
-     * The boundary-derived progress totals for one run.
-     *
-     * @param chunkStarts         total chunk-start boundaries
-     * @param completedChunkStarts completed chunk-start boundaries
-     * @param completedRows       sum of rows_affected over completed chunk starts
-     * @param pendingChunkStarts  pending (neither completed nor cancelled) chunk starts
-     */
-    protected record BoundaryProgress(long chunkStarts, long completedChunkStarts,
-                                      long completedRows, long pendingChunkStarts) {
-    }
-
-    /**
      * Computes the run's boundary-derived progress totals in one pass over its
      * boundaries.
      *
@@ -1319,6 +1307,18 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         } catch (Exception ignored) {
             call.cancel(true);
         }
+    }
+
+    /**
+     * The boundary-derived progress totals for one run.
+     *
+     * @param chunkStarts          total chunk-start boundaries
+     * @param completedChunkStarts completed chunk-start boundaries
+     * @param completedRows        sum of rows_affected over completed chunk starts
+     * @param pendingChunkStarts   pending (neither completed nor cancelled) chunk starts
+     */
+    protected record BoundaryProgress(long chunkStarts, long completedChunkStarts,
+                                      long completedRows, long pendingChunkStarts) {
     }
 
     /**
