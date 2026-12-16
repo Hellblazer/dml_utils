@@ -430,11 +430,15 @@ class BaselineUpgradeTest extends UpgradeContract {
                         "finalized summary reports every completed chunk");
                 assertEquals(1, scalar(owner,
                                 "SELECT count(*) FROM dml_utils_data.migration_run_worker_progress"
+                                        + " WHERE run_id = " + runId),
+                        "finalization leaves exactly one reconciliation shard");
+                assertEquals(1, scalar(owner,
+                                "SELECT count(*) FROM dml_utils_data.migration_run_worker_progress"
                                         + " WHERE run_id = " + runId
                                         + "   AND worker_pid = 0"
                                         + "   AND completed_chunks = " + completedAfter
                                         + "   AND rows_affected = " + rowsAfter),
-                        "finalization leaves one exact reconciliation shard");
+                        "the reconciliation shard carries the exact boundary totals");
             }
         } finally {
             dropDatabase(database);

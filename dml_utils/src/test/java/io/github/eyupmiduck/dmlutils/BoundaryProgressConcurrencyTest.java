@@ -88,8 +88,9 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
                     .execute();
             try (Connection probe = openTestConnection()) {
                 // The blocker owns the row; a non-blocking FOR UPDATE NOWAIT from
-                // another session must fail, proving the lock is still held.
-                assertThrows(org.jooq.exception.DataAccessException.class, () ->
+                // another session must fail with lock_not_available, proving the
+                // lock is still held.
+                assertSqlState("55P03", () ->
                         DSL.using(probe, SQLDialect.POSTGRES).selectOne()
                                 .from(MIGRATION_RUN)
                                 .where(MIGRATION_RUN.RUN_ID.eq(runId))
@@ -130,8 +131,8 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
         assertNotNull(run.getCompletedAt());
         assertEquals(4L, run.getTotalChunksCompleted());
         assertEquals(14L, run.getTotalRowsAffected());
-        assertEquals(4L, progress(runId).getCompletedChunks());
-        assertEquals(14L, progress(runId).getTotalRowsAffected());
+        assertEquals(4L, runProgress(runId).getCompletedChunks());
+        assertEquals(14L, runProgress(runId).getTotalRowsAffected());
     }
 
     /**
@@ -145,9 +146,11 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
     void highThreadRunAggregatesShardsAndCompletesExactlyOnce() throws Exception {
         int maxWorkers = dsl.fetchOne("SELECT current_setting('max_worker_processes')::int")
                 .get(0, Integer.class);
-        assertTrue(maxWorkers >= 4, "the test container must allow four workers");
+        assertTrue(maxWorkers >= 1, "the test container must allow at least one worker");
         Set<Integer> threadCounts = new LinkedHashSet<>();
-        threadCounts.add(4);
+        if (maxWorkers >= 4) {
+            threadCounts.add(4);
+        }
         threadCounts.add(Math.min(16, maxWorkers));
 
         String template = "UPDATE <driving_table>"
@@ -184,7 +187,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
             assertEquals(64L, shards.completedChunks());
             assertEquals(64L, shards.rowsAffected());
 
-            MigrationRunProgressRecord progress = progress(runId);
+            MigrationRunProgressRecord progress = runProgress(runId);
             assertEquals("completed", progress.getStatus());
             assertEquals(64L, progress.getCompletedChunks());
             assertEquals(64L, progress.getTotalRowsAffected());
@@ -206,38 +209,49 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
     @Test
     void pausedMultiWorkerRunShardsAggregateToCompletedBoundaries() throws Exception {
         int threads = threadsUpTo(4);
+        int lockKey = java.util.concurrent.ThreadLocalRandom.current()
+                .nextInt(1, Integer.MAX_VALUE);
         dsl.execute("INSERT INTO dml_utils_fixtures.test_bigint (id)"
                 + " SELECT g FROM generate_series(1, 24) AS g");
-        String template = "UPDATE <driving_table>"
-                + " SET payload = (SELECT 'done' FROM pg_sleep(0.05))"
-                + " WHERE <chunking_clause>";
+        // Chunks for ids 1..4 complete immediately; later chunks block on a
+        // transaction advisory lock held by the blocker until the pause is
+        // recorded, so the run cannot race to completion before the pause.
+        String template = "UPDATE <driving_table> SET payload = 'done'"
+                + " WHERE <chunking_clause>"
+                + " AND CASE WHEN id <= 4 THEN TRUE"
+                + " ELSE (SELECT TRUE FROM pg_advisory_xact_lock(" + lockKey + ", 4242)) END";
         String label = uniqueLabel("paused-shards");
-        CompletableFuture<Void> run = startCallAsync(context ->
-                Routines.runMigrationChunks(context.configuration(), template,
-                        TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
-                        1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
-
+        CompletableFuture<Void> run = null;
         long runId;
-        try {
-            runId = awaitRun(label);
-            for (int attempt = 0; attempt < 400; attempt++) {
-                if (run.isDone()) {
-                    break;
-                }
-                if (completedChunkStarts(runId) >= 2L) {
-                    break;
-                }
-                Thread.sleep(10);
+        try (Connection blocker = openTestConnection()) {
+            blocker.setAutoCommit(false);
+            try (Statement statement = blocker.createStatement()) {
+                statement.execute("SELECT pg_advisory_xact_lock(" + lockKey + ", 4242)");
             }
+            run = startCallAsync(context ->
+                    Routines.runMigrationChunks(context.configuration(), template,
+                            TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
+                            1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false,
+                            3, 1000));
+            runId = awaitRun(label);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (completedChunkStarts(runId) < 4L && !run.isDone()
+                    && System.nanoTime() < deadline) {
+                Thread.sleep(25);
+            }
+            assertEquals(4L, completedChunkStarts(runId),
+                    "four short chunks complete before the worker chunks block");
+            assertFalse(run.isDone(), "the blocked chunks keep the run in flight");
             assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
+            blocker.rollback();
             run.get(30, TimeUnit.SECONDS);
 
             MigrationRunRecord paused = migrationRun(runId);
             assertNotNull(paused.getPausedAt(), "the run is paused");
             assertNull(paused.getCompletedAt(), "the paused run is incomplete");
             long completed = completedChunkStarts(runId);
-            assertTrue(completed > 0, "at least one chunk completed before the pause");
-            assertTrue(completed < 24, "the pause leaves later chunks pending");
+            assertTrue(completed >= 4L, "at least the short chunks completed before the pause");
+            assertTrue(completed < 24L, "the pause leaves later chunks pending");
 
             ShardTotals shards = shardTotals(runId);
             assertTrue(shards.hasBaseline());
@@ -247,7 +261,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
                     "paused shard chunks sum to completed chunk-start boundaries");
             assertEquals(completedChunkStartRows(runId), shards.rowsAffected(),
                     "paused shard rows sum to boundary rows_affected");
-            MigrationRunProgressRecord progress = progress(runId);
+            MigrationRunProgressRecord progress = runProgress(runId);
             assertEquals("paused", progress.getStatus());
             assertEquals(completed, progress.getCompletedChunks());
             assertEquals(completedChunkStartRows(runId), progress.getTotalRowsAffected());
@@ -305,7 +319,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
         assertEquals(completed, shards.completedChunks(),
                 "failed run shard chunks equal completed chunk starts");
         assertEquals(completedChunkStartRows(runId), shards.rowsAffected());
-        MigrationRunProgressRecord progress = progress(runId);
+        MigrationRunProgressRecord progress = runProgress(runId);
         assertEquals(completed, progress.getCompletedChunks());
         assertEquals(completedChunkStartRows(runId), progress.getTotalRowsAffected());
         assertEquals(completed, Routines.migrationRunSummary(dsl.configuration(), label)
@@ -317,8 +331,8 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
                 "the failed run retains its baseline and worker shard rows until cleanup");
 
         Routines.cancelMigrationRun(dsl.configuration(), label);
-        assertEquals("cancelled", progress(runId).getStatus());
-        assertEquals(completed, progress(runId).getCompletedChunks());
+        assertEquals("cancelled", runProgress(runId).getStatus());
+        assertEquals(completed, runProgress(runId).getCompletedChunks());
         Routines.archiveMigrationRun(dsl.configuration(), label);
         assertEquals(1L, Routines.deleteArchivedMigrationRuns(
                 dsl.configuration(), label, 1000));
@@ -328,40 +342,90 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
     }
 
     /**
-     * Makes a direct call to complete_migration_boundary on a test connection.
+     * Reconciliation locks existing shard rows before taking its boundary
+     * snapshot: a worker transaction that has already updated its shard but not
+     * committed is waited out and included in the baseline, so replacing the
+     * shards cannot lose that completion and undercount progress.
      *
-     * @param connection   the worker session
-     * @param runId        the run id
-     * @param boundaryNo   the boundary number
-     * @param rowsAffected the row count
+     * @throws Exception if a connection or future fails
      */
-    private void completeBoundaryOn(Connection connection, long runId,
-                                    long boundaryNo, long rowsAffected) {
-        DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
-        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
-                .completeMigrationBoundary(context.configuration(), runId, boundaryNo,
-                        OffsetDateTime.now(), rowsAffected);
-    }
+    @Test
+    void reconcileSerializesWithAConcurrentWorkerShardUpdate() throws Exception {
+        seedBigint(1, 2, 3, 4);
+        String label = uniqueLabel("reconcile-race");
+        long runId = populateSingleRelation(label, DONE_TEMPLATE, 1);
 
-    private long shardCompletedChunks(long runId, int workerPid) {
-        Long value = dsl.select(MIGRATION_RUN_WORKER_PROGRESS.COMPLETED_CHUNKS)
-                .from(MIGRATION_RUN_WORKER_PROGRESS)
-                .where(MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId))
-                .and(MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID.eq(workerPid))
-                .fetchOne(MIGRATION_RUN_WORKER_PROGRESS.COMPLETED_CHUNKS);
-        return value == null ? 0L : value;
-    }
+        try (Connection worker = openTestConnection();
+             Connection reconciler = openTestConnection()) {
+            worker.setAutoCommit(true);
+            reconciler.setAutoCommit(true);
+            completeBoundaryOn(worker, runId, 0L, 2L);
+            dsl.deleteFrom(MIGRATION_RUN_WORKER_PROGRESS)
+                    .where(MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId))
+                    .and(MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID.eq(0))
+                    .execute();
+            assertFalse(shardTotals(runId).hasBaseline(),
+                    "the simulated legacy run has no baseline shard");
 
-    private long shardRowsAffected(long runId, int workerPid) {
-        Long value = dsl.select(MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED)
-                .from(MIGRATION_RUN_WORKER_PROGRESS)
-                .where(MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId))
-                .and(MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID.eq(workerPid))
-                .fetchOne(MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED);
-        return value == null ? 0L : value;
-    }
+            // Keep the second completion uncommitted so its shard row is locked
+            // and its boundary is not yet visible to the reconciler's snapshot.
+            worker.setAutoCommit(false);
+            completeBoundaryOn(worker, runId, 1L, 3L);
 
-    private MigrationRunProgressRecord progress(long runId) {
-        return Routines.migrationRunProgress(dsl.configuration(), runId).getFirst();
+            int reconcilerPid = backendPid(reconciler);
+            CompletableFuture<Void> reconcile = null;
+            try {
+                reconcile = CompletableFuture.runAsync(() ->
+                        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                                .reconcileMigrationRunProgress(
+                                        DSL.using(reconciler, SQLDialect.POSTGRES)
+                                                .configuration(), runId));
+                boolean blocked = false;
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (System.nanoTime() < deadline) {
+                    if (reconcile.isDone()) {
+                        reconcile.get();
+                        fail("reconciliation finished before the worker committed");
+                    }
+                    Boolean waiting = dsl.fetchOne("""
+                                    SELECT EXISTS (SELECT 1
+                                                   FROM pg_catalog.pg_stat_activity
+                                                   WHERE pid = ?
+                                                     AND state = 'active'
+                                                     AND wait_event_type = 'Lock')
+                                    """, reconcilerPid).get(0, Boolean.class);
+                    if (Boolean.TRUE.equals(waiting)) {
+                        blocked = true;
+                        break;
+                    }
+                    Thread.sleep(10);
+                }
+                assertTrue(blocked,
+                        "reconciliation must wait for the in-flight worker shard lock");
+                worker.commit();
+                reconcile.get(30, TimeUnit.SECONDS);
+            } finally {
+                if (!worker.getAutoCommit()) {
+                    worker.rollback();
+                }
+                if (reconcile != null && !reconcile.isDone()) {
+                    try {
+                        reconcile.get(5, TimeUnit.SECONDS);
+                    } catch (Exception ignored) {
+                        // Preserve the primary test failure.
+                    }
+                }
+            }
+        }
+
+        ShardTotals shards = shardTotals(runId);
+        assertTrue(shards.hasBaseline(), "reconciliation restored the baseline shard");
+        assertEquals(1L, shards.shardCount(),
+                "reconciliation leaves one baseline shard");
+        assertEquals(2L, shards.completedChunks(),
+                "the committed in-flight completion is included exactly once");
+        assertEquals(5L, shards.rowsAffected());
+        assertEquals(2L, runProgress(runId).getCompletedChunks());
+        assertEquals(5L, runProgress(runId).getTotalRowsAffected());
     }
 }

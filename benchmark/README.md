@@ -195,12 +195,13 @@ described below (older CSVs without them remain readable):
   and the noop template matches SELECTs against the driving source table);
 - it records `wal_records`, `wal_bytes` and `wal_sync` from `pg_stat_wal`;
 - while the run is active, a side `psql` loop samples every 200 ms:
-    - the maximum `age(backend_xmin)` over `pg_background` workers in
-      `pg_stat_activity`, recorded as `max_xmin_age`;
-    - the maximum active `pg_background` transaction wall-clock duration, using
-      `clock_timestamp() - xact_start` of sessions with a non-NULL `xact_start`,
-      in milliseconds, recorded as `max_worker_snapshot_ms` (the largest single
-      sample; a sample interval can miss shorter transactions);
+    - the maximum `age(backend_xmin)` over active `dml_utils run ... worker ...`
+      `pg_background` backends for the current database in `pg_stat_activity`,
+      recorded as `max_xmin_age`;
+    - the maximum active worker transaction wall-clock duration, using
+      `clock_timestamp() - xact_start` of those worker backends with a non-NULL
+      `xact_start`, in milliseconds, recorded as `max_worker_snapshot_ms` (the
+      largest single sample; a sample interval can miss shorter transactions);
     - the peak number of `dml_utils run ... worker ...` backends waiting on any
       lock (`wait_event_type = 'Lock'`), recorded as `max_worker_lock_waiters`;
     - the number of samples with at least one worker waiting specifically on the
@@ -217,7 +218,9 @@ The identifying columns are `strategy`, `chunk_unit`, `chunk_size`, `threads`,
 Older `benchmark-stats.csv` files (including the baseline and after sweeps)
 predate `max_worker_snapshot_ms`, `max_worker_lock_waiters`,
 `migration_run_lock_wait_samples` and `max_migration_run_lock_waiters`; treat
-missing fields as absent/unknown. `report.sh` and `chart.awk` read the timing
+missing fields as absent/unknown. `run.sh` refuses to append to a stats CSV
+whose header differs from the current layout; use `--reset` or a new
+`BENCH_STATS_CSV` when starting a new layout. `report.sh` and `chart.awk` read the timing
 CSV, so they render old and new statistics files identically without requiring
 the new columns. `setup.sh` preloads `pg_stat_statements` with
 `pg_stat_statements.track = all` and `pg_stat_statements.track_planning = on`,

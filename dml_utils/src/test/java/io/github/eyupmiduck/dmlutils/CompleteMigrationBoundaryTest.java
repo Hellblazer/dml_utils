@@ -102,6 +102,9 @@ class CompleteMigrationBoundaryTest extends PostgresTestBase {
                 dsl.configuration(), runId, 0L, OffsetDateTime.now(), 0L));
 
         ShardTotals shards = shardTotals(runId);
+        assertTrue(shards.hasBaseline(), "the run keeps its baseline shard");
+        assertEquals(1L, shards.shardCount(),
+                "a cancelled boundary does not create a worker shard");
         assertEquals(0L, shards.completedChunks(),
                 "a cancelled boundary does not increment a progress shard");
         assertEquals(0L, shards.rowsAffected(),

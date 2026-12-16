@@ -209,13 +209,20 @@ fi
 results_dir="$here/$BENCH_RESULTS_DIR"
 csv="$results_dir/$BENCH_CSV"
 stats_csv="$results_dir/$BENCH_STATS_CSV"
+stats_header='strategy,chunk_unit,chunk_size,threads,run,workload,partition_wise,pk_columns,total_plans,total_plan_time,total_calls,chunk_plans,chunk_plan_time,chunk_calls,wal_records,wal_bytes,wal_sync,max_xmin_age,max_worker_snapshot_ms,max_worker_lock_waiters,migration_run_lock_wait_samples,max_migration_run_lock_waiters'
 mkdir -p "$results_dir"
 if [ "$reset" = 1 ] || [ ! -s "$csv" ]; then
     printf 'strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise,workload\n' > "$csv"
 fi
 if [ "$BENCH_COLLECT_STATS" = 1 ]; then
     if [ "$reset" = 1 ] || [ ! -s "$stats_csv" ]; then
-        printf 'strategy,chunk_unit,chunk_size,threads,run,workload,partition_wise,pk_columns,total_plans,total_plan_time,total_calls,chunk_plans,chunk_plan_time,chunk_calls,wal_records,wal_bytes,wal_sync,max_xmin_age,max_worker_snapshot_ms,max_worker_lock_waiters,migration_run_lock_wait_samples,max_migration_run_lock_waiters\n' > "$stats_csv"
+        printf '%s\n' "$stats_header" > "$stats_csv"
+    else
+        existing_stats_header="$(head -n 1 "$stats_csv")"
+        if [ "$existing_stats_header" != "$stats_header" ]; then
+            echo "existing stats CSV $stats_csv has an incompatible header; use --reset or a new BENCH_STATS_CSV" >&2
+            exit 2
+        fi
     fi
 elif [ "$reset" = 1 ]; then
     rm -f "$stats_csv"
@@ -334,6 +341,8 @@ sample_stats() {
                   ))
         FROM pg_catalog.pg_stat_activity AS a
         WHERE a.backend_type = 'pg_background'
+          AND a.datname = pg_catalog.current_database()
+          AND a.application_name LIKE 'dml_utils run % worker %'
     "
 }
 
@@ -393,12 +402,14 @@ run_once() {
             sample_snapshot="$2"
             sample_lock_waiters="$3"
             sample_run_waiters="$4"
-            case "$sample_xmin$sample_lock_waiters$sample_run_waiters" in
-                ''|*[!0-9]*)
-                    echo "stats sample counts were not non-negative integers: '$sample'" >&2
-                    exit 1
-                    ;;
-            esac
+            for sample_count in "$sample_xmin" "$sample_lock_waiters" "$sample_run_waiters"; do
+                case "$sample_count" in
+                    ''|*[!0-9]*)
+                        echo "stats sample counts were not non-negative integers: '$sample'" >&2
+                        exit 1
+                        ;;
+                esac
+            done
             case "$sample_snapshot" in
                 ''|.*|*.|*[!0-9.]*|*.*.*)
                     echo "worker snapshot sample was not a non-negative number: '$sample_snapshot'" >&2

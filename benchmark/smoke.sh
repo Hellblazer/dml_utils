@@ -139,6 +139,19 @@ awk -F, 'NR > 1 {
 END { if (rows != 2) { print "expected 2 stats rows, got " rows > "/dev/stderr"; exit 1 } }' \
     "$results_dir/benchmark-stats.csv"
 
+# run.sh must refuse to append the new 22-column stats layout to a pre-existing
+# stats CSV with the old 18-column header instead of writing ragged rows.
+mkdir -p "$results_dir/old-stats"
+printf 'strategy,chunk_unit,chunk_size,threads,run,workload,partition_wise,pk_columns,total_plans,total_plan_time,total_calls,chunk_plans,chunk_plan_time,chunk_calls,wal_records,wal_bytes,wal_sync,max_xmin_age\n' \
+    > "$results_dir/old-stats/benchmark-stats.csv"
+if BENCH_PARTITION_WISE=0 BENCH_CHUNK_BY=primary_key BENCH_COLLECT_STATS=1 \
+    BENCH_RESULTS_DIR="$BENCH_RESULTS_DIR/old-stats" BENCH_CSV="old.csv" \
+    "$here/run.sh" >"$results_dir/old-stats/run.log" 2>&1; then
+    echo "run.sh appended to an incompatible stats CSV header" >&2
+    exit 1
+fi
+grep -q 'incompatible header' "$results_dir/old-stats/run.log"
+
 # The report must keep the partition-wise rows in their own group and keep every
 # thread value (the CSV grouping keys on the flag and the thread count).
 report_dir="$results_dir/smoke-report"

@@ -144,7 +144,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
             completeBoundaryOn(secondConnection, runId, 1L, 4L);
         }
 
-        MigrationRunProgressRecord active = progress(runId);
+        MigrationRunProgressRecord active = runProgress(runId);
         assertEquals("active", active.getStatus());
         assertEquals(2L, active.getCompletedChunks(),
                 "progress sums the worker shards");
@@ -167,12 +167,12 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
                 .and(MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID.ne(0))
                 .execute();
         ShardTotals untrusted = shardTotals(runId);
-        assertEquals(false, untrusted.hasBaseline(),
+        assertFalse(untrusted.hasBaseline(),
                 "the baseline shard is absent in the simulated legacy state");
         assertTrue(untrusted.completedChunks() > 2L,
                 "the stale worker rows really disagree with the boundaries");
 
-        MigrationRunProgressRecord reconciled = progress(runId);
+        MigrationRunProgressRecord reconciled = runProgress(runId);
         assertEquals(2L, reconciled.getCompletedChunks(),
                 "progress ignores stale shards and derives from boundaries");
         assertEquals(6L, reconciled.getTotalRowsAffected(),
@@ -190,7 +190,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
                 "reconciliation replaces stale shards with one exact baseline row");
         assertEquals(2L, backfilled.completedChunks());
         assertEquals(6L, backfilled.rowsAffected());
-        assertEquals(2L, progress(runId).getCompletedChunks());
+        assertEquals(2L, runProgress(runId).getCompletedChunks());
 
         // New completions add to the baseline without double counting.
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
@@ -200,7 +200,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
         assertEquals(2L, resumed.shardCount());
         assertEquals(3L, resumed.completedChunks());
         assertEquals(14L, resumed.rowsAffected());
-        MigrationRunProgressRecord completedProgress = progress(runId);
+        MigrationRunProgressRecord completedProgress = runProgress(runId);
         assertEquals(3L, completedProgress.getCompletedChunks());
         assertEquals(14L, completedProgress.getTotalRowsAffected());
         assertEquals(3L, summary(label).getTotalChunksCompleted());
@@ -217,7 +217,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
                 .set(MIGRATION_RUN.TOTAL_ROWS_AFFECTED, 0L)
                 .where(MIGRATION_RUN.RUN_ID.eq(runId))
                 .execute();
-        assertEquals(14L, progress(runId).getTotalRowsAffected(),
+        assertEquals(14L, runProgress(runId).getTotalRowsAffected(),
                 "progress ignores a finalized metadata counter that disagrees with shards");
         assertEquals(3L, summary(label).getTotalChunksCompleted());
     }
@@ -320,8 +320,8 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
                 "finalization replaces all worker shards with one reconciliation shard");
         assertEquals(4L, shards.completedChunks());
         assertEquals(14L, shards.rowsAffected());
-        assertEquals(4L, progress(runId).getCompletedChunks());
-        assertEquals(14L, progress(runId).getTotalRowsAffected());
+        assertEquals(4L, runProgress(runId).getCompletedChunks());
+        assertEquals(14L, runProgress(runId).getTotalRowsAffected());
         assertEquals(4L, summary(label).getTotalChunksCompleted());
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
@@ -348,15 +348,15 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
             completeBoundaryOn(connection, runId, 0L, 3L);
         }
         assertEquals(runId, Routines.cancelMigrationRun(dsl.configuration(), label));
-        MigrationRunProgressRecord cancelled = progress(runId);
+        MigrationRunProgressRecord cancelled = runProgress(runId);
         assertEquals("cancelled", cancelled.getStatus());
         assertEquals(1L, cancelled.getCompletedChunks());
         assertEquals(3L, cancelled.getTotalRowsAffected());
         assertEquals(1L, summary(label).getTotalChunksCompleted());
 
         assertEquals(runId, Routines.archiveMigrationRun(dsl.configuration(), label));
-        assertEquals("archived", progress(runId).getStatus());
-        assertEquals(1L, progress(runId).getCompletedChunks());
+        assertEquals("archived", runProgress(runId).getStatus());
+        assertEquals(1L, runProgress(runId).getCompletedChunks());
         assertTrue(shardTotals(runId).shardCount() > 0,
                 "archiving keeps the shards readable");
 
@@ -394,12 +394,12 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
         dsl.deleteFrom(MIGRATION_RUN_WORKER_PROGRESS)
                 .where(MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId))
                 .execute();
-        assertEquals(false, shardTotals(runId).hasBaseline(),
+        assertFalse(shardTotals(runId).hasBaseline(),
                 "the simulated legacy run has no progress baseline");
 
-        assertEquals(1L, progress(runId).getCompletedChunks(),
+        assertEquals(1L, runProgress(runId).getCompletedChunks(),
                 "legacy progress derives from completed boundaries");
-        assertEquals(2L, progress(runId).getTotalRowsAffected());
+        assertEquals(2L, runProgress(runId).getTotalRowsAffected());
         assertEquals(1L, summary(label).getTotalChunksCompleted());
 
         dsl.update(MIGRATION_RUN)
@@ -431,8 +431,8 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
         assertEquals(4L, finalized.getTotalRowsAffected());
         assertEquals(1L, shardTotals(runId).shardCount(),
                 "finalization collapses the shards to one exact baseline row");
-        assertEquals(2L, progress(runId).getCompletedChunks());
-        assertEquals(4L, progress(runId).getTotalRowsAffected());
+        assertEquals(2L, runProgress(runId).getCompletedChunks());
+        assertEquals(4L, runProgress(runId).getTotalRowsAffected());
         assertRunConsistent(runId);
     }
 
@@ -474,45 +474,12 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
                 "the finalized run has one exact reconciliation shard");
         assertEquals(2L, shards.completedChunks());
         assertEquals(4L, shards.rowsAffected());
-        assertNull(progress(runId).getPausedAt());
-        assertEquals(2L, progress(runId).getCompletedChunks());
+        assertNull(runProgress(runId).getPausedAt());
+        assertEquals(2L, runProgress(runId).getCompletedChunks());
         assertRunConsistent(runId);
-    }
-
-    private MigrationRunProgressRecord progress(long runId) {
-        return io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines
-                .migrationRunProgress(dsl.configuration(), runId).getFirst();
     }
 
     private MigrationRunSummaryRecord summary(String label) {
         return Routines.migrationRunSummary(dsl.configuration(), label).getFirst();
-    }
-
-    private void completeBoundaryOn(Connection connection, long runId,
-                                    long boundaryNo, long rowsAffected) {
-        DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
-        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
-                .completeMigrationBoundary(context.configuration(), runId, boundaryNo,
-                        OffsetDateTime.now(), rowsAffected);
-    }
-
-    private long shardCompletedChunks(long runId, int workerPid) {
-        return shardValue(runId, workerPid, true);
-    }
-
-    private long shardRowsAffected(long runId, int workerPid) {
-        return shardValue(runId, workerPid, false);
-    }
-
-    private long shardValue(long runId, int workerPid, boolean completedChunks) {
-        var field = completedChunks
-                ? MIGRATION_RUN_WORKER_PROGRESS.COMPLETED_CHUNKS
-                : MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED;
-        Long value = dsl.select(field)
-                .from(MIGRATION_RUN_WORKER_PROGRESS)
-                .where(MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId))
-                .and(MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID.eq(workerPid))
-                .fetchOne(field);
-        return value == null ? 0L : value;
     }
 }

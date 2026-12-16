@@ -5,6 +5,7 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationBoun
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationRunProgressRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -159,19 +160,20 @@ class MigrationRunProgressTest extends PartitionTestBase {
                 .set(MIGRATION_RUN.COMPLETED_AT, instant)
                 .where(MIGRATION_RUN.RUN_ID.eq(runId))
                 .execute();
-        var key = new io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord(
+        MigrationKeyRecord startKey = new MigrationKeyRecord(
                 new Long[]{7L}, null, null, null, null);
+        MigrationKeyRecord terminalKey = new MigrationKeyRecord(
+                new Long[]{8L}, null, null, null, null);
         dsl.insertInto(MIGRATION_BOUNDARY)
                 .columns(MIGRATION_BOUNDARY.RUN_ID, MIGRATION_BOUNDARY.BOUNDARY_NO,
                         MIGRATION_BOUNDARY.BOUNDARY_ID, MIGRATION_BOUNDARY.STARTED_AT,
                         MIGRATION_BOUNDARY.COMPLETED_AT, MIGRATION_BOUNDARY.ROWS_AFFECTED)
-                .values(runId, 0L, key, instant, instant, 0L)
+                .values(runId, 0L, startKey, instant, instant, 0L)
                 .execute();
         dsl.insertInto(MIGRATION_BOUNDARY)
                 .columns(MIGRATION_BOUNDARY.RUN_ID, MIGRATION_BOUNDARY.BOUNDARY_NO,
                         MIGRATION_BOUNDARY.BOUNDARY_ID)
-                .values(runId, 1L, new io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord(
-                        new Long[]{8L}, null, null, null, null))
+                .values(runId, 1L, terminalKey)
                 .execute();
         assertNotNull(migrationRun(runId).getCompletedAt());
 

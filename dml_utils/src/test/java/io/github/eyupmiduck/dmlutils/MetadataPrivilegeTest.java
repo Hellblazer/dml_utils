@@ -326,11 +326,5 @@ class MetadataPrivilegeTest extends PostgresTestBase {
                 .fetchOne(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED);
     }
 
-    private long totalRowsAffected(long runId) {
-        return dsl.select(MIGRATION_RUN.TOTAL_ROWS_AFFECTED)
-                .from(MIGRATION_RUN)
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .fetchOne(MIGRATION_RUN.TOTAL_ROWS_AFFECTED);
-    }
 
 }

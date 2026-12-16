@@ -488,7 +488,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                     "only chunks committed since the oldest sampled snapshot may remain pinned: "
                             + vacuum + " (snapshot started at completed=" + oldestSnapshotChunks
                             + ", chunksAfter=" + chunksAfter + ")");
-            MigrationRunRecord run = migrationRun(runId);
+            migrationRun(runId);
             assertEquals(20L, completedChunkStarts(runId));
             assertEquals(rows, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("done")));
         } finally {

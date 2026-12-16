@@ -107,7 +107,11 @@ bounded cache, not the source of truth.
   any stale or partial worker shards in the same transaction. It is called when
   resuming a run (public `resume_migration_run`) and by the coordinator under
   the per-run processing lock before launching workers. It is a no-op once the
-  baseline exists; concurrent calls serialize on the run row.
+  baseline exists; concurrent calls serialize on the run row. It locks the
+  existing shard rows before reading boundaries (and the run-row lock makes a
+  first shard insert wait on the foreign-key key-share check), so an in-flight
+  completion either commits before the boundary snapshot is taken or lands in a
+  fresh shard after the replacement.
 
 ### 4. Progress and summary read semantics
 

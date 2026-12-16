@@ -42,6 +42,22 @@ BEGIN
         RETURN;
     END IF;
 
+    -- Serialize the shard replacement with in-flight completions that already
+    -- have a shard row: complete_migration_boundary updates an existing shard
+    -- without touching migration_run, so the run-row lock alone does not stop
+    -- one. Lock every existing shard in worker_pid order before taking the
+    -- boundary snapshot. A first-time worker shard insert also waits on the
+    -- run foreign key's key-share check behind the FOR UPDATE above. Any
+    -- worker whose shard update was in flight commits before its lock is
+    -- granted, so the snapshot below includes that boundary completion; a
+    -- worker that starts after the locks commits a fresh shard increment after
+    -- the replacement instead of losing it.
+    PERFORM 1
+    FROM dml_utils_data.migration_run_worker_progress AS progress
+    WHERE progress.run_id = i_run_id
+    ORDER BY progress.worker_pid
+        FOR UPDATE;
+
     -- Derive the exact baseline from authoritative completed chunk-start
     -- boundaries (a chunk start has a following boundary; the terminal
     -- high-water boundary has none and is not a chunk). All earlier observed
@@ -75,5 +91,9 @@ COMMENT ON FUNCTION dml_utils_lib.reconcile_migration_run_progress IS
         'any stale or partial progress shards in the same transaction. A run '
         'created under the sharded protocol already has its baseline row, so '
         'this is a no-op; concurrent calls serialize on the migration_run row '
-        'and only one writes. SECURITY DEFINER so the invoker-owned coordinator '
+        'and only one writes. Existing shard rows are locked in worker_pid order '
+        'before the boundary snapshot, and a new worker shard insert waits on the '
+        'run foreign key behind the run-row lock, so an in-flight completion is '
+        'either included in the snapshot or adds a fresh shard after the '
+        'replacement. SECURITY DEFINER so the invoker-owned coordinator '
         'and resume paths do not need direct metadata write privileges.';

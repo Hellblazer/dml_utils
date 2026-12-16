@@ -2,6 +2,7 @@ package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.changelogvalidator.testing.ChangelogTestSupport;
 import io.github.eyupmiduck.changelogvalidator.testing.ProjectProfile;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationRunProgressRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationBoundaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
@@ -533,6 +534,53 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
+     * The boundary-derived progress totals for one run.
+     *
+     * @param chunkStarts         total chunk-start boundaries
+     * @param completedChunkStarts completed chunk-start boundaries
+     * @param completedRows       sum of rows_affected over completed chunk starts
+     * @param pendingChunkStarts  pending (neither completed nor cancelled) chunk starts
+     */
+    protected record BoundaryProgress(long chunkStarts, long completedChunkStarts,
+                                      long completedRows, long pendingChunkStarts) {
+    }
+
+    /**
+     * Computes the run's boundary-derived progress totals in one pass over its
+     * boundaries.
+     *
+     * @param runId the run id
+     * @return the boundary progress totals
+     */
+    protected BoundaryProgress boundaryProgress(long runId) {
+        List<MigrationBoundaryRecord> rows = boundaries(runId);
+        Set<Long> boundaryNumbers = new HashSet<>();
+        for (MigrationBoundaryRecord boundary : rows) {
+            boundaryNumbers.add(boundary.getBoundaryNo());
+        }
+        long chunkStarts = 0;
+        long completedChunkStarts = 0;
+        long completedRows = 0;
+        long pendingChunkStarts = 0;
+        for (MigrationBoundaryRecord boundary : rows) {
+            if (!boundaryNumbers.contains(boundary.getBoundaryNo() + 1)) {
+                continue;
+            }
+            chunkStarts++;
+            if (boundary.getCompletedAt() != null) {
+                completedChunkStarts++;
+                if (boundary.getRowsAffected() != null) {
+                    completedRows += boundary.getRowsAffected();
+                }
+            } else if (boundary.getCancelledAt() == null) {
+                pendingChunkStarts++;
+            }
+        }
+        return new BoundaryProgress(chunkStarts, completedChunkStarts,
+                completedRows, pendingChunkStarts);
+    }
+
+    /**
      * Counts the run's authoritative completed chunk starts: boundaries with
      * {@code completed_at} set that have a following boundary (the terminal
      * high-water boundary has none and is not a chunk).
@@ -541,15 +589,7 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * @return the completed chunk-start count
      */
     protected long completedChunkStarts(long runId) {
-        List<MigrationBoundaryRecord> rows = boundaries(runId);
-        Set<Long> boundaryNumbers = new HashSet<>();
-        for (MigrationBoundaryRecord boundary : rows) {
-            boundaryNumbers.add(boundary.getBoundaryNo());
-        }
-        return rows.stream()
-                .filter(boundary -> boundary.getCompletedAt() != null
-                        && boundaryNumbers.contains(boundary.getBoundaryNo() + 1))
-                .count();
+        return boundaryProgress(runId).completedChunkStarts();
     }
 
     /**
@@ -560,20 +600,71 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * @return the completed chunk-start rows-affected total
      */
     protected long completedChunkStartRows(long runId) {
-        List<MigrationBoundaryRecord> rows = boundaries(runId);
-        Set<Long> boundaryNumbers = new HashSet<>();
-        for (MigrationBoundaryRecord boundary : rows) {
-            boundaryNumbers.add(boundary.getBoundaryNo());
-        }
-        long total = 0;
-        for (MigrationBoundaryRecord boundary : rows) {
-            if (boundary.getCompletedAt() != null
-                    && boundaryNumbers.contains(boundary.getBoundaryNo() + 1)
-                    && boundary.getRowsAffected() != null) {
-                total += boundary.getRowsAffected();
-            }
-        }
-        return total;
+        return boundaryProgress(runId).completedRows();
+    }
+
+    /**
+     * Reads the single progress row for a run.
+     *
+     * @param runId the run id
+     * @return the progress row
+     */
+    protected MigrationRunProgressRecord runProgress(long runId) {
+        return io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines
+                .migrationRunProgress(dsl.configuration(), runId).getFirst();
+    }
+
+    /**
+     * Makes a direct call to complete_migration_boundary on a test connection.
+     *
+     * @param connection   the worker session
+     * @param runId        the run id
+     * @param boundaryNo   the boundary number
+     * @param rowsAffected the row count
+     */
+    protected void completeBoundaryOn(Connection connection, long runId,
+                                      long boundaryNo, long rowsAffected) {
+        DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
+        Routines.completeMigrationBoundary(context.configuration(), runId, boundaryNo,
+                OffsetDateTime.now(), rowsAffected);
+    }
+
+    /**
+     * Returns one shard's completed-chunk count, failing when the shard row is
+     * missing.
+     *
+     * @param runId     the run id
+     * @param workerPid the worker shard key
+     * @return the shard's completed-chunk count
+     */
+    protected long shardCompletedChunks(long runId, int workerPid) {
+        return shardFieldValue(runId, workerPid, true);
+    }
+
+    /**
+     * Returns one shard's rows-affected total, failing when the shard row is
+     * missing.
+     *
+     * @param runId     the run id
+     * @param workerPid the worker shard key
+     * @return the shard's rows-affected total
+     */
+    protected long shardRowsAffected(long runId, int workerPid) {
+        return shardFieldValue(runId, workerPid, false);
+    }
+
+    private long shardFieldValue(long runId, int workerPid, boolean completedChunks) {
+        var field = completedChunks
+                ? MIGRATION_RUN_WORKER_PROGRESS.COMPLETED_CHUNKS
+                : MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED;
+        Long value = dsl.select(field)
+                .from(MIGRATION_RUN_WORKER_PROGRESS)
+                .where(MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId))
+                .and(MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID.eq(workerPid))
+                .fetchOne(field);
+        assertNotNull(value, () -> "missing progress shard for run " + runId
+                + " and worker " + workerPid);
+        return value;
     }
 
     /**
@@ -828,57 +919,31 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      */
     protected void assertRunConsistent(long runId) {
         MigrationRunRecord run = migrationRun(runId);
-        List<MigrationBoundaryRecord> rows = boundaries(runId);
-        Set<Long> boundaryNumbers = new HashSet<>();
-        for (MigrationBoundaryRecord boundary : rows) {
-            boundaryNumbers.add(boundary.getBoundaryNo());
-        }
-
-        long chunkStarts = 0;
-        long completedChunkStarts = 0;
-        long completedRows = 0;
-        long pendingChunkStarts = 0;
-        for (MigrationBoundaryRecord boundary : rows) {
-            if (!boundaryNumbers.contains(boundary.getBoundaryNo() + 1)) {
-                continue;
-            }
-            chunkStarts++;
-            if (boundary.getCompletedAt() != null) {
-                completedChunkStarts++;
-                if (boundary.getRowsAffected() != null) {
-                    completedRows += boundary.getRowsAffected();
-                }
-            } else if (boundary.getCancelledAt() == null) {
-                pendingChunkStarts++;
-            }
-        }
-
-        long pending = pendingChunkStarts;
-        long completed = completedChunkStarts;
-        long rowsAffected = completedRows;
-        assertEquals(chunkStarts, run.getTotalChunks(),
+        BoundaryProgress progress = boundaryProgress(runId);
+        assertEquals(progress.chunkStarts(), run.getTotalChunks(),
                 () -> "total_chunks must match chunk starts for run " + runId);
 
         ShardTotals shards = shardTotals(runId);
         if (shards.hasBaseline()) {
-            assertEquals(completed, shards.completedChunks(),
+            assertEquals(progress.completedChunkStarts(), shards.completedChunks(),
                     () -> "progress shards must match completed chunk starts for run " + runId);
-            assertEquals(rowsAffected, shards.rowsAffected(),
+            assertEquals(progress.completedRows(), shards.rowsAffected(),
                     () -> "progress shard rows must match completed chunk rows for run " + runId);
         }
 
         OffsetDateTime completedAt = run.getCompletedAt();
         if (completedAt != null) {
-            assertEquals(0L, pending,
+            assertEquals(0L, progress.pendingChunkStarts(),
                     () -> "a completed run must have no pending chunk starts: " + runId);
-            assertEquals(completed, run.getTotalChunksCompleted(),
+            assertEquals(progress.completedChunkStarts(), run.getTotalChunksCompleted(),
                     () -> "a finalized run's total_chunks_completed must match completed chunk starts for run "
                             + runId);
-            assertEquals(rowsAffected, run.getTotalRowsAffected(),
+            assertEquals(progress.completedRows(), run.getTotalRowsAffected(),
                     () -> "a finalized run's total_rows_affected must equal completed chunk rows for run "
                             + runId);
         }
-        if (run.getCancelledAt() == null && run.getPausedAt() == null && pending == 0L) {
+        if (run.getCancelledAt() == null && run.getPausedAt() == null
+                && progress.pendingChunkStarts() == 0L) {
             assertNotNull(completedAt,
                     () -> "a run with every chunk complete and no pause/cancel must complete: "
                             + runId);
