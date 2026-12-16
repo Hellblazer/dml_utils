@@ -34,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class TransientRetryTest extends PostgresTestBase {
 
     private static final String SEQUENCE = "public.retry_probe_seq";
+    private static final String OTHER_STARTED_SEQUENCE = "public.retry_other_started_seq";
 
     /**
      * The non-retry cases: a permanent error with a budget and a transient error
@@ -98,8 +99,12 @@ class TransientRetryTest extends PostgresTestBase {
         dsl.execute("DROP FUNCTION IF EXISTS public.fail_counted(text)");
         dsl.execute("DROP FUNCTION IF EXISTS public.retry_mixed(bigint)");
         dsl.execute("DROP SEQUENCE IF EXISTS " + SEQUENCE);
+        dsl.execute("DROP SEQUENCE IF EXISTS " + OTHER_STARTED_SEQUENCE);
         dsl.execute("CREATE SEQUENCE " + SEQUENCE);
+        dsl.execute("CREATE SEQUENCE " + OTHER_STARTED_SEQUENCE);
         dsl.execute("GRANT USAGE, SELECT ON SEQUENCE " + SEQUENCE
+                + " TO dml_utils_owner, dml_utils_caller");
+        dsl.execute("GRANT USAGE, SELECT ON SEQUENCE " + OTHER_STARTED_SEQUENCE
                 + " TO dml_utils_owner, dml_utils_caller");
         dsl.execute("CREATE FUNCTION public.retry_once(p_code text) RETURNS void"
                 + " LANGUAGE plpgsql AS $$"
@@ -122,6 +127,7 @@ class TransientRetryTest extends PostgresTestBase {
                 + "       RAISE EXCEPTION 'transient' USING ERRCODE = '40P01';"
                 + "     END IF;"
                 + "   ELSE"
+                + "     PERFORM nextval('" + OTHER_STARTED_SEQUENCE + "');"
                 + "     PERFORM pg_sleep(1);"
                 + "   END IF;"
                 + " END $$");
@@ -136,6 +142,7 @@ class TransientRetryTest extends PostgresTestBase {
         dsl.execute("DROP FUNCTION IF EXISTS public.fail_counted(text)");
         dsl.execute("DROP FUNCTION IF EXISTS public.retry_mixed(bigint)");
         dsl.execute("DROP SEQUENCE IF EXISTS " + SEQUENCE);
+        dsl.execute("DROP SEQUENCE IF EXISTS " + OTHER_STARTED_SEQUENCE);
     }
 
     /**
@@ -287,6 +294,7 @@ class TransientRetryTest extends PostgresTestBase {
         });
 
         long runId = awaitFirstAttempt(label);
+        awaitRetryBackoffWithBusyWorker(runId);
         assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
         awaitCoordinator(run);
 
@@ -403,6 +411,30 @@ class TransientRetryTest extends PostgresTestBase {
     private boolean probeCalled() {
         return Boolean.TRUE.equals(dsl.fetchOne("SELECT is_called FROM " + SEQUENCE)
                 .get(0, Boolean.class));
+    }
+
+    /**
+     * Waits until boundary 0 is in its retry backoff and the other worker has
+     * started its slow chunk, so a pause must drain that in-flight chunk.
+     *
+     * @param runId the run id
+     * @throws InterruptedException if the wait is interrupted
+     */
+    private void awaitRetryBackoffWithBusyWorker(long runId) throws InterruptedException {
+        for (int attempt = 0; attempt < 200; attempt++) {
+            boolean backingOff = dsl.fetchExists(MIGRATION_BOUNDARY,
+                    MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                            .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
+                            .and(MIGRATION_BOUNDARY.RETRY_COUNT.gt(0)));
+            boolean otherStarted = Boolean.TRUE.equals(dsl.fetchOne(
+                    "SELECT is_called FROM " + OTHER_STARTED_SEQUENCE)
+                    .get(0, Boolean.class));
+            if (backingOff && otherStarted) {
+                return;
+            }
+            Thread.sleep(10);
+        }
+        fail("the retry backoff and other in-flight worker did not both start");
     }
 
     /**

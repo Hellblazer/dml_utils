@@ -71,6 +71,12 @@
         <!-- jOOQ codegen requires Docker and the custom image; skip only when
              generated sources already exist (see dml_utils/pom.xml). -->
         <testcontainers.jooq.codegen.skip>false</testcontainers.jooq.codegen.skip>
+        <!-- Test classes run in this many reused Surefire JVM forks. Each fork
+             starts its own PostgreSQL container and template database and runs
+             its classes sequentially; separate forks isolate cluster-wide test
+             effects that would race in a shared container. Override to tune for
+             available CPU/memory. -->
+        <test.forkCount>4</test.forkCount>
 
         <!-- The PostgreSQL version the build runs against. It is the single
              knob for choosing that version: the jOOQ codegen container and the
