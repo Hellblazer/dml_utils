@@ -5,9 +5,12 @@ Status: Implemented (ADR 0007). Date: 2026-12-14.
 Design: [ADR 0007](../adr/0007-chunk-execution-in-long-lived-workers.md).
 Before-implementation real-routine baseline: [
 `benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
-Post-implementation benchmark sweep: tracked by `dml-azl.12` (the implementation and
-documentation landed first; when that sweep runs, link its results alongside the
-baseline above). The stripped-down probe measurements in ADR 0007 show the
+Post-implementation real-routine benchmark: [
+`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md)
+(`dml-azl.12`). It measured 18.48 -> 4.01 ms/chunk for 1-thread, 1,000-row
+`noop` chunks (-78%, criterion met) and 4.36x lower total time, with the
+high-thread `backend_xmin` contention miss explained in a follow-up (`dml-azl.13`). The stripped-down probe measurements
+in ADR 0007 show the
 long-lived-worker shape at about 2.4 ms/chunk at one thread versus about 10 ms/chunk
 for fresh workers per chunk, and about 0.5 ms/chunk with `synchronous_commit = off`.
 
@@ -398,9 +401,10 @@ Before and after implementing option 1, measure with the existing
 
 The baseline (before implementation) is recorded in
 [
-`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
-The post-implementation sweep is tracked by `dml-azl.12`; the design probe numbers
-are in [ADR 0007](../adr/0007-chunk-execution-in-long-lived-workers.md).
+`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md);
+the post-implementation sweep (`dml-azl.12`) is in
+[`after.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md).
+The design probe numbers are in [ADR 0007](../adr/0007-chunk-execution-in-long-lived-workers.md).
 
 ## Suggested work items
 

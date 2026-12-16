@@ -223,13 +223,37 @@ psql_run -q -v ON_ERROR_STOP=1 -c \
     "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ddl_utils_caller') THEN CREATE ROLE ddl_utils_caller; END IF; END \$\$;"
 psql_run -q -v ON_ERROR_STOP=1 -c "GRANT ddl_utils_caller TO $BENCH_OWNER_USER"
 
+# Run a Liquibase container command with bounded retries. The image downloads
+# the PostgreSQL JDBC driver via `lpm add postgresql --global` on every
+# invocation, and a transient download/checksum failure would otherwise abort
+# setup. Each attempt uses a fresh --rm container and the changelog update is
+# idempotent, so a retry is safe; real changelog errors still fail after the
+# bounded attempts with their diagnostics.
+run_liquibase_with_retry() {
+    _liquibase_attempt=1
+    while :; do
+        if docker run --rm "$@"; then
+            unset _liquibase_attempt
+            return 0
+        fi
+        if [ "$_liquibase_attempt" -ge 3 ]; then
+            echo "liquibase failed after $_liquibase_attempt attempts" >&2
+            unset _liquibase_attempt
+            return 1
+        fi
+        echo "liquibase attempt $_liquibase_attempt/3 failed (the JDBC driver download can fail transiently); retrying in 2 seconds ..." >&2
+        sleep 2
+        _liquibase_attempt=$((_liquibase_attempt + 1))
+    done
+}
+
 # Install ddl_utils first: dml_utils assumes it is present in the same database,
 # and dml_utils_data migrations call its DDL helpers. Liquibase skips changesets
 # it has already applied, so run update unconditionally: a single routine's
 # presence does not prove the changelog finished, and a stale schema would
 # otherwise be benchmarked silently.
 echo "installing ddl_utils ..." >&2
-docker run --rm --network "$BENCH_NETWORK" \
+run_liquibase_with_retry --network "$BENCH_NETWORK" \
     -e LIQUIBASE_COMMAND_PASSWORD="$BENCH_OWNER_PASSWORD" \
     -v "$ddl_utils_changelog_dir:/liquibase/ddl-utils-changelog" \
     "$BENCH_LIQUIBASE_IMAGE" sh -c \
@@ -246,7 +270,7 @@ docker run --rm --network "$BENCH_NETWORK" \
 # unconditionally: Liquibase skips applied changesets and picks up new ones.
 echo "applying the changelog ..." >&2
 changelog_dir="$repo_root/dml_utils/src/main/resources/db/changelog"
-docker run --rm --network "$BENCH_NETWORK" \
+run_liquibase_with_retry --network "$BENCH_NETWORK" \
     -e LIQUIBASE_COMMAND_PASSWORD="$BENCH_OWNER_PASSWORD" \
     -v "$changelog_dir:/liquibase/changelog" \
     "$BENCH_LIQUIBASE_IMAGE" sh -c \

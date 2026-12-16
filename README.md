@@ -216,11 +216,18 @@ and a run that is already complete is a no-op. To change the SQL of an existing 
 ### Choosing a chunk size
 
 Every chunk pays a fixed per-chunk cost (claim, render, execute, completion
-update and commit). The post-implementation worker-pool probe measured that
-fixed cost at about **2.4 ms per chunk** at one thread with long-lived workers (versus about 10 ms/chunk with a fresh
-worker per chunk; about 0.5 ms/chunk with
-`synchronous_commit = off` in that probe). The full real-routine benchmark sweep
-is tracked separately.
+update and commit). With the real routines on the benchmark fixture, long-lived
+workers measured about **4.0 ms per chunk** at one thread for a 1,000-row `noop`
+chunk and **4.6 ms** for a 1,000-row `insert` chunk, down from **18.5 ms** and **18.3 ms** with a fresh worker per chunk
+(about 4x lower total fixed overhead);
+planning fell from about 40 statements/chunk to about 12. The stripped-down ADR
+0007 probe had shown the worker shape at about 2.4 ms/chunk versus about 10 ms
+for fresh workers, and about 0.5 ms with `synchronous_commit = off` (that
+optional setting is not implemented). See the
+[before baseline](benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md)
+and [after sweep](benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md)
+for the full cell-by-cell results and caveats (including higher 16-thread
+`backend_xmin` age from completion-row contention, tracked in `dml-azl.13`).
 
 A useful rule of thumb is to size chunks so the chunk SQL's own work is well
 above that fixed cost — for example, **at least 50 ms of work per chunk** —
