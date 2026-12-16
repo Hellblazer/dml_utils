@@ -118,7 +118,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
 
         long runId = runId(label);
         assertNull(migrationRun(runId).getCompletedAt(), "the first attempt failed");
-        assertEquals(1L, migrationRun(runId).getTotalChunksCompleted(),
+        assertEquals(1L, completedChunkStarts(runId),
                 "the first chunk completed before the failure");
         assertEquals(3, dsl.fetchCount(TEST_BIGINT_TARGET),
                 "only the completed chunk's rows are in the target");
@@ -172,7 +172,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             first = startRun(template, label);
             long runId = awaitRun(label);
             awaitAdvisoryWaiters(lockKey, 1);
-            assertEquals(1L, migrationRun(runId).getTotalChunksCompleted(),
+            assertEquals(1L, completedChunkStarts(runId),
                     "chunk 0 completed before chunk 1 blocks");
             assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
 
@@ -182,7 +182,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             MigrationRunRecord paused = migrationRun(runId);
             assertNotNull(paused.getPausedAt(), "the run is paused");
             assertNull(paused.getCompletedAt(), "the paused run is incomplete");
-            assertEquals(2L, paused.getTotalChunksCompleted(),
+            assertEquals(2L, completedChunkStarts(runId),
                     "the in-flight chunk commits before the coordinator returns");
             assertEquals(6, dsl.fetchCount(TEST_BIGINT_TARGET),
                     "the two committed chunks' rows are in the target");
@@ -232,7 +232,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             final CompletableFuture<Void> call = first;
             long runId = awaitRun(label);
             awaitAdvisoryWaiters(lockKey, 1);
-            assertEquals(1L, migrationRun(runId).getTotalChunksCompleted(),
+            assertEquals(1L, completedChunkStarts(runId),
                     "chunk 0 completed before chunk 1 blocks");
 
             assertTrue(cancelBackend(coordinatorPid(label)),
@@ -244,7 +244,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             awaitNoWorkers(runId, 5);
             blocker.rollback();
 
-            assertEquals(1L, migrationRun(runId).getTotalChunksCompleted(),
+            assertEquals(1L, completedChunkStarts(runId),
                     "the in-flight chunk rolled back on cancellation");
             assertEquals(3, dsl.fetchCount(TEST_BIGINT_TARGET),
                     "only the completed first chunk's rows are committed");
@@ -303,7 +303,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             blocker.rollback();
             awaitNoWorkers(runId, 10);
 
-            assertEquals(2L, migrationRun(runId).getTotalChunksCompleted(),
+            assertEquals(2L, completedChunkStarts(runId),
                     "the in-flight chunk commits and no later chunk starts");
             assertEquals(6, dsl.fetchCount(TEST_BIGINT_TARGET),
                     "only the two claimed chunks' rows are committed");
@@ -360,7 +360,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             final CompletableFuture<Void> call = first;
             long runId = awaitRun(label);
             awaitAdvisoryWaiters(lockKey, 1);
-            assertEquals(1L, migrationRun(runId).getTotalChunksCompleted(),
+            assertEquals(1L, completedChunkStarts(runId),
                     "chunk 0 completed before chunk 1 blocks");
             int workerPid = awaitWorkerPid(runId);
             assertTrue(terminateBackend(workerPid),
@@ -372,7 +372,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             awaitNoWorkers(runId, 5);
             blocker.rollback();
 
-            assertEquals(1L, migrationRun(runId).getTotalChunksCompleted(),
+            assertEquals(1L, completedChunkStarts(runId),
                     "the terminated chunk rolled back");
             assertEquals(3, dsl.fetchCount(TEST_BIGINT_TARGET),
                     "only the completed first chunk's rows are committed");

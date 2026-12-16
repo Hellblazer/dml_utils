@@ -19,6 +19,7 @@ import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.Migration
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunLeaf.MIGRATION_RUN_LEAF;
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunWorkerProgress.MIGRATION_RUN_WORKER_PROGRESS;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -131,6 +132,14 @@ class MigrationTablesTest extends PostgresTestBase {
                 "terminal_boundary_id",
                 "calculated_at", "error_sqlstate", "error_message", "created_at", "updated_at")) {
             assertTrue(hasColumn("dml_utils_data", "migration_run_leaf", column),
+                    column + " should exist");
+        }
+
+        assertTrue(tableExists("dml_utils_data", "migration_run_worker_progress"),
+                "migration_run_worker_progress should exist");
+        for (String column : List.of("run_id", "worker_pid", "completed_chunks",
+                "rows_affected", "created_at", "updated_at")) {
+            assertTrue(hasColumn("dml_utils_data", "migration_run_worker_progress", column),
                     column + " should exist");
         }
 
@@ -349,6 +358,10 @@ class MigrationTablesTest extends PostgresTestBase {
         assertRollbackDropsTrigger(
                 "db/changelog/changes/triggers-rollback/dml_utils_data/migration_boundary_leaf-rollback.sql",
                 "migration_boundary", "migration_boundary_leaf");
+        assertRollbackDropsTrigger(
+                "db/changelog/changes/triggers-rollback/dml_utils_data/migration_run_worker_progress_set_updated_at-rollback.sql",
+                "migration_run_worker_progress",
+                "migration_run_worker_progress_set_updated_at");
     }
 
     private void assertRollbackDropsTrigger(String resource, String table, String trigger)
@@ -853,6 +866,82 @@ class MigrationTablesTest extends PostgresTestBase {
                 .set(MIGRATION_RUN.ORDERED_KEY_KINDS, new String[]{"bigint"})
                 .where(MIGRATION_RUN.RUN_ID.eq(run))
                 .execute());
+    }
+
+    /**
+     * The progress shard table enforces its shard key, non-negative counters,
+     * the worker-completion invariant, the run foreign key cascade and the
+     * shared {@code updated_at} trigger.
+     */
+    @Test
+    void migrationRunWorkerProgressEnforcesConstraintsAndCascades() {
+        Long runId = insertRun();
+        dsl.insertInto(MIGRATION_RUN_WORKER_PROGRESS,
+                        MIGRATION_RUN_WORKER_PROGRESS.RUN_ID,
+                        MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID,
+                        MIGRATION_RUN_WORKER_PROGRESS.COMPLETED_CHUNKS,
+                        MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED)
+                .values(runId, 0, 0L, 0L)
+                .execute();
+        dsl.insertInto(MIGRATION_RUN_WORKER_PROGRESS,
+                        MIGRATION_RUN_WORKER_PROGRESS.RUN_ID,
+                        MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID,
+                        MIGRATION_RUN_WORKER_PROGRESS.COMPLETED_CHUNKS,
+                        MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED)
+                .values(runId, 4242, 2L, 5L)
+                .execute();
+
+        assertSqlState("23514", () -> dsl.insertInto(MIGRATION_RUN_WORKER_PROGRESS,
+                        MIGRATION_RUN_WORKER_PROGRESS.RUN_ID,
+                        MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID)
+                .values(runId, -1)
+                .execute());
+        assertSqlState("23514", () -> dsl.insertInto(MIGRATION_RUN_WORKER_PROGRESS,
+                        MIGRATION_RUN_WORKER_PROGRESS.RUN_ID,
+                        MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID,
+                        MIGRATION_RUN_WORKER_PROGRESS.COMPLETED_CHUNKS)
+                .values(runId, 1, -1L)
+                .execute());
+        assertSqlState("23514", () -> dsl.insertInto(MIGRATION_RUN_WORKER_PROGRESS,
+                        MIGRATION_RUN_WORKER_PROGRESS.RUN_ID,
+                        MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID,
+                        MIGRATION_RUN_WORKER_PROGRESS.COMPLETED_CHUNKS,
+                        MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED)
+                .values(runId, 2, 1L, -1L)
+                .execute());
+        assertSqlState("23514", () -> dsl.insertInto(MIGRATION_RUN_WORKER_PROGRESS,
+                        MIGRATION_RUN_WORKER_PROGRESS.RUN_ID,
+                        MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID)
+                .values(runId, 3)
+                .execute());
+        assertSqlState("23505", () -> dsl.insertInto(MIGRATION_RUN_WORKER_PROGRESS,
+                        MIGRATION_RUN_WORKER_PROGRESS.RUN_ID,
+                        MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID,
+                        MIGRATION_RUN_WORKER_PROGRESS.COMPLETED_CHUNKS)
+                .values(runId, 4242, 1L)
+                .execute());
+
+        OffsetDateTime old = OffsetDateTime.parse("2000-01-01T00:00:00Z");
+        OffsetDateTime recent = OffsetDateTime.parse("2020-01-01T00:00:00Z");
+        dsl.update(MIGRATION_RUN_WORKER_PROGRESS)
+                .set(MIGRATION_RUN_WORKER_PROGRESS.UPDATED_AT, old)
+                .set(MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED, 6L)
+                .where(MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId))
+                .and(MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID.eq(4242))
+                .execute();
+        Boolean refreshed = dsl.select(
+                        MIGRATION_RUN_WORKER_PROGRESS.UPDATED_AT.gt(recent))
+                .from(MIGRATION_RUN_WORKER_PROGRESS)
+                .where(MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId))
+                .and(MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID.eq(4242))
+                .fetchOne(0, Boolean.class);
+        assertEquals(Boolean.TRUE, refreshed,
+                "the set_updated_at trigger refreshes updated_at on update");
+
+        dsl.deleteFrom(MIGRATION_RUN).where(MIGRATION_RUN.RUN_ID.eq(runId)).execute();
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN_WORKER_PROGRESS,
+                        MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId)),
+                "deleting the run cascades to its progress shards");
     }
 
     /**

@@ -10,9 +10,10 @@
 # hash-partitioned UUID copy for ordered_key). BENCH_SQL_TEMPLATE overrides the
 # workload SQL for every strategy, and BENCH_WORKLOAD=noop selects the built-in
 # near-free template; the workload name is recorded in the CSV. With
-# BENCH_COLLECT_STATS=1 each measured run also appends planning, WAL and
-# horizon statistics to results/<BENCH_STATS_CSV> (a second CSV). Results
-# accumulate across invocations; pass --reset to start fresh CSVs. The CSVs are
+# BENCH_COLLECT_STATS=1 each measured run also appends planning, WAL, horizon,
+# worker-snapshot-duration and migration-run lock-wait statistics to
+# results/<BENCH_STATS_CSV> (a second CSV). Results accumulate across
+# invocations; pass --reset to start fresh CSVs. The CSVs are
 # not locked, so run one sweep per results file at a time (give concurrent runs
 # their own BENCH_RESULTS_DIR, as smoke.sh does). Format the timing CSV with
 # report.sh.
@@ -208,13 +209,20 @@ fi
 results_dir="$here/$BENCH_RESULTS_DIR"
 csv="$results_dir/$BENCH_CSV"
 stats_csv="$results_dir/$BENCH_STATS_CSV"
+stats_header='strategy,chunk_unit,chunk_size,threads,run,workload,partition_wise,pk_columns,total_plans,total_plan_time,total_calls,chunk_plans,chunk_plan_time,chunk_calls,wal_records,wal_bytes,wal_sync,max_xmin_age,max_worker_snapshot_ms,max_worker_lock_waiters,migration_run_lock_wait_samples,max_migration_run_lock_waiters'
 mkdir -p "$results_dir"
 if [ "$reset" = 1 ] || [ ! -s "$csv" ]; then
     printf 'strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise,workload\n' > "$csv"
 fi
 if [ "$BENCH_COLLECT_STATS" = 1 ]; then
     if [ "$reset" = 1 ] || [ ! -s "$stats_csv" ]; then
-        printf 'strategy,chunk_unit,chunk_size,threads,run,workload,partition_wise,pk_columns,total_plans,total_plan_time,total_calls,chunk_plans,chunk_plan_time,chunk_calls,wal_records,wal_bytes,wal_sync,max_xmin_age\n' > "$stats_csv"
+        printf '%s\n' "$stats_header" > "$stats_csv"
+    else
+        existing_stats_header="$(head -n 1 "$stats_csv")"
+        if [ "$existing_stats_header" != "$stats_header" ]; then
+            echo "existing stats CSV $stats_csv has an incompatible header; use --reset or a new BENCH_STATS_CSV" >&2
+            exit 2
+        fi
     fi
 elif [ "$reset" = 1 ]; then
     rm -f "$stats_csv"
@@ -285,6 +293,59 @@ CALL dml_utils.run_migration_chunks(
 SQL
 }
 
+# One cheap side-loop sample of the active benchmark workers: maximum
+# backend_xmin age, maximum active pg_background transaction wall-clock duration
+# in milliseconds, total lock-waiting workers, and workers waiting specifically
+# on the migration_run row (ungranted tuple lock or a transactionid wait whose
+# blocker holds a migration_run row/relation lock).
+sample_stats() {
+    psql_run -At -F'|' -v ON_ERROR_STOP=1 -c "
+        SELECT coalesce(max(pg_catalog.age(a.backend_xmin)), 0),
+               coalesce(max(CASE
+                                WHEN a.xact_start IS NOT NULL
+                                    THEN pg_catalog.round(
+                                            pg_catalog.date_part('epoch',
+                                                pg_catalog.clock_timestamp() - a.xact_start)::numeric
+                                                * 1000,
+                                            3)
+                            END), 0),
+               (SELECT count(*)
+                FROM pg_catalog.pg_stat_activity AS w
+                WHERE w.backend_type = 'pg_background'
+                  AND w.datname = pg_catalog.current_database()
+                  AND w.application_name LIKE 'dml_utils run % worker %'
+                  AND w.wait_event_type = 'Lock'),
+               (SELECT count(*)
+                FROM pg_catalog.pg_stat_activity AS w
+                WHERE w.backend_type = 'pg_background'
+                  AND w.datname = pg_catalog.current_database()
+                  AND w.application_name LIKE 'dml_utils run % worker %'
+                  AND w.wait_event_type = 'Lock'
+                  AND (
+                      EXISTS (SELECT 1
+                              FROM pg_catalog.pg_locks AS l
+                              WHERE l.pid = w.pid
+                                AND NOT l.granted
+                                AND l.locktype = 'tuple'
+                                AND l.relation = 'dml_utils_data.migration_run'::pg_catalog.regclass)
+                      OR (w.wait_event = 'transactionid'
+                          AND EXISTS (SELECT 1
+                                      FROM pg_catalog.pg_locks AS bl
+                                      WHERE bl.pid = ANY (pg_catalog.pg_blocking_pids(w.pid))
+                                        AND bl.granted
+                                        AND ((bl.locktype = 'relation'
+                                              AND bl.relation = 'dml_utils_data.migration_run'::pg_catalog.regclass
+                                              AND bl.mode = 'RowExclusiveLock')
+                                             OR (bl.locktype = 'tuple'
+                                                 AND bl.relation = 'dml_utils_data.migration_run'::pg_catalog.regclass))))
+                  ))
+        FROM pg_catalog.pg_stat_activity AS a
+        WHERE a.backend_type = 'pg_background'
+          AND a.datname = pg_catalog.current_database()
+          AND a.application_name LIKE 'dml_utils run % worker %'
+    "
+}
+
 # run_once <threads> <kind> <run_no> <record:0|1>
 run_once() {
     threads="$1"
@@ -292,6 +353,10 @@ run_once() {
     run_no="$3"
     record="$4"
     max_xmin_age=0
+    max_worker_snapshot_ms=0
+    max_worker_lock_waiters=0
+    migration_run_lock_wait_samples=0
+    max_migration_run_lock_waiters=0
 
     # date +%s is POSIX; %N is GNU-only and degenerates to a literal N on BSD,
     # which made repeated sweeps reuse labels. The PID separates invocations.
@@ -321,17 +386,51 @@ run_once() {
         run_migration_call &
         run_pid=$!
         while kill -0 "$run_pid" 2>/dev/null; do
-            sample="$(psql_run -At -v ON_ERROR_STOP=1 \
-                -c "SELECT coalesce(max(pg_catalog.age(backend_xmin)), 0) FROM pg_catalog.pg_stat_activity WHERE backend_type = 'pg_background'" \
-                2>/dev/null)" || sample=""
-            case "$sample" in
-                ''|*[!0-9]*)
-                    echo "horizon sample was not an integer: '$sample'" >&2
+            sample="$(sample_stats 2>/dev/null)" || sample=""
+            old_ifs=$IFS
+            IFS='|'
+            set -f
+            # shellcheck disable=SC2086
+            set -- $sample
+            set +f
+            IFS=$old_ifs
+            if [ "$#" -ne 4 ]; then
+                echo "stats sample was not four pipe-separated fields: '$sample'" >&2
+                exit 1
+            fi
+            sample_xmin="$1"
+            sample_snapshot="$2"
+            sample_lock_waiters="$3"
+            sample_run_waiters="$4"
+            for sample_count in "$sample_xmin" "$sample_lock_waiters" "$sample_run_waiters"; do
+                case "$sample_count" in
+                    ''|*[!0-9]*)
+                        echo "stats sample counts were not non-negative integers: '$sample'" >&2
+                        exit 1
+                        ;;
+                esac
+            done
+            case "$sample_snapshot" in
+                ''|.*|*.|*[!0-9.]*|*.*.*)
+                    echo "worker snapshot sample was not a non-negative number: '$sample_snapshot'" >&2
                     exit 1
                     ;;
             esac
-            if [ "$sample" -gt "$max_xmin_age" ]; then
-                max_xmin_age="$sample"
+            if [ "$sample_xmin" -gt "$max_xmin_age" ]; then
+                max_xmin_age="$sample_xmin"
+            fi
+            if awk -v new="$sample_snapshot" -v current="$max_worker_snapshot_ms" \
+                'BEGIN { exit !(new + 0 > current + 0) }'; then
+                max_worker_snapshot_ms="$sample_snapshot"
+            fi
+            if [ "$sample_lock_waiters" -gt "$max_worker_lock_waiters" ]; then
+                max_worker_lock_waiters="$sample_lock_waiters"
+            fi
+            if [ "$sample_run_waiters" -gt 0 ]; then
+                migration_run_lock_wait_samples=$((migration_run_lock_wait_samples + 1))
+                if [ "$sample_run_waiters" -gt "$max_migration_run_lock_waiters" ]; then
+                    max_migration_run_lock_waiters="$sample_run_waiters"
+                fi
             fi
             sleep 0.2
         done
@@ -398,7 +497,7 @@ SQL
     if [ "$record" = 1 ]; then
         printf '%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$BENCH_CHUNK_BY" "$chunk_unit" "$BENCH_CHUNK_SIZE" "$threads" "$run_no" "$row" "$pk_columns_csv" "$partition_flag" "$BENCH_WORKLOAD" >> "$csv"
         if [ "$collect_stats" = 1 ]; then
-            printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$BENCH_CHUNK_BY" "$chunk_unit" "$BENCH_CHUNK_SIZE" "$threads" "$run_no" "$BENCH_WORKLOAD" "$partition_flag" "$pk_columns_csv" "$stats_row" "$max_xmin_age" >> "$stats_csv"
+            printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$BENCH_CHUNK_BY" "$chunk_unit" "$BENCH_CHUNK_SIZE" "$threads" "$run_no" "$BENCH_WORKLOAD" "$partition_flag" "$pk_columns_csv" "$stats_row" "$max_xmin_age" "$max_worker_snapshot_ms" "$max_worker_lock_waiters" "$migration_run_lock_wait_samples" "$max_migration_run_lock_waiters" >> "$stats_csv"
         fi
         echo "strategy=$BENCH_CHUNK_BY workload=$BENCH_WORKLOAD partition_wise=$partition_flag threads=$threads run=$run_no chunks=$(printf '%s' "$row" | cut -d, -f1) range=$(printf '%s' "$row" | cut -d, -f2)s chunk=$(printf '%s' "$row" | cut -d, -f3)s total=$(printf '%s' "$row" | cut -d, -f4)s" >&2
     else

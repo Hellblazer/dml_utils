@@ -145,6 +145,10 @@ BEGIN
     -- COMMIT, so the coordinator's xmin horizon is renewed between leaves instead
     -- of being held across the whole tree.
     PERFORM dml_utils_lib.acquire_migration_run_processing_lock(i_run_id => l_run_id);
+    -- Existing runs created before the sharded progress protocol have no
+    -- baseline shard; backfill one from completed boundaries before workers
+    -- launch. Runs under the protocol already have it, so this is a no-op.
+    PERFORM dml_utils_lib.reconcile_migration_run_progress(i_run_id => l_run_id);
     l_attempt_started_at := pg_catalog.clock_timestamp();
     IF l_partition_wise THEN
         l_calculation_lock_key := dml_utils_lib.migration_run_calculation_lock_key(

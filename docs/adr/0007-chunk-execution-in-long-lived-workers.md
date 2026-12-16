@@ -51,7 +51,9 @@ horizon criterion: sampled `age(backend_xmin)` reached 756 XIDs at 100-row
 `noop` chunks (baseline 33), caused by 16 workers contending on the shared
 `migration_run` completion-row update while holding a chunk snapshot. A
 wall-clock probe measured worker transaction durations of 0.11–0.47 s, not
-growing linearly with run length; this contention is tracked in `dml-azl.13`.
+growing linearly with run length; this contention is tracked in `dml-azl.13`
+and resolved by [ADR 0008: Boundary-authoritative progress with sharded worker
+counters](0008-boundary-authoritative-progress.md).
 
 ## Decision
 

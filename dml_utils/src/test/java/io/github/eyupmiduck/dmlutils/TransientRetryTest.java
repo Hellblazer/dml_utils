@@ -427,7 +427,7 @@ class TransientRetryTest extends PostgresTestBase {
                             .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
                             .and(MIGRATION_BOUNDARY.RETRY_COUNT.gt(0)));
             boolean otherStarted = Boolean.TRUE.equals(dsl.fetchOne(
-                    "SELECT is_called FROM " + OTHER_STARTED_SEQUENCE)
+                            "SELECT is_called FROM " + OTHER_STARTED_SEQUENCE)
                     .get(0, Boolean.class));
             if (backingOff && otherStarted) {
                 return;

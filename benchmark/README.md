@@ -183,7 +183,8 @@ without a `workload` column are reported as `insert`.
 
 With `BENCH_COLLECT_STATS=1`, `run.sh` appends one row per measured run to
 `results/<BENCH_STATS_CSV>` (default `benchmark-stats.csv`) in addition to the
-timing CSV:
+timing CSV; newer runs append the extra worker-snapshot and lock-wait columns
+described below (older CSVs without them remain readable):
 
 - before each measured run it calls `pg_stat_statements_reset()` and
   `pg_stat_reset_shared('wal')`;
@@ -193,16 +194,39 @@ timing CSV:
   ms, `chunk_calls`; the default INSERT templates match the run's target table,
   and the noop template matches SELECTs against the driving source table);
 - it records `wal_records`, `wal_bytes` and `wal_sync` from `pg_stat_wal`;
-- while the run is active, a side `psql` loop samples every 200 ms the maximum
-  `age(backend_xmin)` over `pg_background` workers in `pg_stat_activity` and
-  records the maximum as `max_xmin_age`.
+- while the run is active, a side `psql` loop samples every 200 ms:
+    - the maximum `age(backend_xmin)` over active `dml_utils run ... worker ...`
+      `pg_background` backends for the current database in `pg_stat_activity`,
+      recorded as `max_xmin_age`;
+    - the maximum active worker transaction wall-clock duration, using
+      `clock_timestamp() - xact_start` of those worker backends with a non-NULL
+      `xact_start`, in milliseconds, recorded as `max_worker_snapshot_ms` (the
+      largest single sample; a sample interval can miss shorter transactions);
+    - the peak number of `dml_utils run ... worker ...` backends waiting on any
+      lock (`wait_event_type = 'Lock'`), recorded as `max_worker_lock_waiters`;
+    - the number of samples with at least one worker waiting specifically on the
+      `migration_run` row lock, recorded as `migration_run_lock_wait_samples`,
+      and the peak simultaneous count of such workers, recorded as
+      `max_migration_run_lock_waiters`. The sampler counts ungranted tuple locks on
+      `dml_utils_data.migration_run` and `transactionid` waits whose blocker holds
+      a `migration_run` relation or tuple lock. Sampling is a side observation and
+      cannot catch every instant; pair it with `max_xmin_age` and end-to-end
+      timing.
 
 The identifying columns are `strategy`, `chunk_unit`, `chunk_size`, `threads`,
 `run`, `workload`, `partition_wise` and `pk_columns`, matching the timing CSV.
-`setup.sh` preloads `pg_stat_statements` with `pg_stat_statements.track = all`
-and `pg_stat_statements.track_planning = on`, and creates the extension in the
-benchmark database. Only the benchmark container is configured this way; the
-test image and `scripts/postgres` are unchanged.
+Older `benchmark-stats.csv` files (including the baseline and after sweeps)
+predate `max_worker_snapshot_ms`, `max_worker_lock_waiters`,
+`migration_run_lock_wait_samples` and `max_migration_run_lock_waiters`; treat
+missing fields as absent/unknown. `run.sh` refuses to append to a stats CSV
+whose header differs from the current layout; use `--reset` or a new
+`BENCH_STATS_CSV` when starting a new layout. `report.sh` and `chart.awk` read the timing
+CSV, so they render old and new statistics files identically without requiring
+the new columns. `setup.sh` preloads `pg_stat_statements` with
+`pg_stat_statements.track = all` and `pg_stat_statements.track_planning = on`,
+and creates the extension in the benchmark database. Only the benchmark
+container is configured this way; the test image and `scripts/postgres` are
+unchanged.
 
 ## Partition-wise runs
 

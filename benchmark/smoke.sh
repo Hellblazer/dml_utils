@@ -126,10 +126,11 @@ noop_csv="$results_dir/smoke-noop-primary_key.csv"
 head -n 1 "$noop_csv" | grep -q ',workload$'
 awk -F, 'NR > 1 { if (NF != 12 || $12 != "noop") { print "bad noop CSV row: " $0 > "/dev/stderr"; exit 1 } }' "$noop_csv"
 [ -s "$results_dir/benchmark-stats.csv" ]
-head -n 1 "$results_dir/benchmark-stats.csv" | grep -q ',max_xmin_age$'
+head -n 1 "$results_dir/benchmark-stats.csv" \
+    | grep -q ',max_xmin_age,max_worker_snapshot_ms,max_worker_lock_waiters,migration_run_lock_wait_samples,max_migration_run_lock_waiters$'
 awk -F, 'NR > 1 {
-    if (NF != 18) { print "bad stats CSV row: " $0 > "/dev/stderr"; exit 1 }
-    for (i = 9; i <= 18; i++)
+    if (NF != 22) { print "bad stats CSV row: " $0 > "/dev/stderr"; exit 1 }
+    for (i = 9; i <= 22; i++)
         if ($i !~ /^[0-9]+(\.[0-9]+)?$/) {
             print "non-numeric stats field " i ": " $0 > "/dev/stderr"; exit 1
         }
@@ -137,6 +138,19 @@ awk -F, 'NR > 1 {
 }
 END { if (rows != 2) { print "expected 2 stats rows, got " rows > "/dev/stderr"; exit 1 } }' \
     "$results_dir/benchmark-stats.csv"
+
+# run.sh must refuse to append the new 22-column stats layout to a pre-existing
+# stats CSV with the old 18-column header instead of writing ragged rows.
+mkdir -p "$results_dir/old-stats"
+printf 'strategy,chunk_unit,chunk_size,threads,run,workload,partition_wise,pk_columns,total_plans,total_plan_time,total_calls,chunk_plans,chunk_plan_time,chunk_calls,wal_records,wal_bytes,wal_sync,max_xmin_age\n' \
+    > "$results_dir/old-stats/benchmark-stats.csv"
+if BENCH_PARTITION_WISE=0 BENCH_CHUNK_BY=primary_key BENCH_COLLECT_STATS=1 \
+    BENCH_RESULTS_DIR="$BENCH_RESULTS_DIR/old-stats" BENCH_CSV="old.csv" \
+    "$here/run.sh" >"$results_dir/old-stats/run.log" 2>&1; then
+    echo "run.sh appended to an incompatible stats CSV header" >&2
+    exit 1
+fi
+grep -q 'incompatible header' "$results_dir/old-stats/run.log"
 
 # The report must keep the partition-wise rows in their own group and keep every
 # thread value (the CSV grouping keys on the flag and the thread count).

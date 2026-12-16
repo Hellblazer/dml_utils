@@ -60,6 +60,11 @@ GRANT SELECT ON dml_utils_data.migration_error TO dml_utils_caller;
 REVOKE ALL ON dml_utils_data.migration_run_leaf FROM public;
 REVOKE ALL ON dml_utils_data.migration_run_leaf FROM dml_utils_caller;
 GRANT SELECT ON dml_utils_data.migration_run_leaf TO dml_utils_caller;
+-- Progress shards are read by the SECURITY INVOKER progress/summary helpers;
+-- only the owner-owned completion/finalization helpers write them.
+REVOKE ALL ON dml_utils_data.migration_run_worker_progress FROM public;
+REVOKE ALL ON dml_utils_data.migration_run_worker_progress FROM dml_utils_caller;
+GRANT SELECT ON dml_utils_data.migration_run_worker_progress TO dml_utils_caller;
 
 -- Table row types are part of the public API (for example
 -- resume_migration_run(dml_utils_data.migration_run, ...)), so revoke their
@@ -72,6 +77,8 @@ REVOKE USAGE ON TYPE dml_utils_data.migration_error FROM public;
 GRANT USAGE ON TYPE dml_utils_data.migration_error TO dml_utils_caller;
 REVOKE USAGE ON TYPE dml_utils_data.migration_run_leaf FROM public;
 GRANT USAGE ON TYPE dml_utils_data.migration_run_leaf TO dml_utils_caller;
+REVOKE USAGE ON TYPE dml_utils_data.migration_run_worker_progress FROM public;
+GRANT USAGE ON TYPE dml_utils_data.migration_run_worker_progress TO dml_utils_caller;
 
 -- Metadata write helpers called by the invoker-owned coordinator/worker.
 -- Note: these are callable by the caller because the same role runs the
@@ -135,6 +142,12 @@ GRANT EXECUTE ON FUNCTION dml_utils_lib.complete_migration_boundary(
     ) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.complete_migration_run(dml_utils_data.non_null_bigint) FROM public;
 GRANT EXECUTE ON FUNCTION dml_utils_lib.complete_migration_run(dml_utils_data.non_null_bigint) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.reconcile_migration_run_progress(
+    dml_utils_data.non_null_bigint
+    ) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.reconcile_migration_run_progress(
+    dml_utils_data.non_null_bigint
+    ) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.mark_migration_run_cancelled(
     dml_utils_data.non_null_bigint
     ) FROM public;

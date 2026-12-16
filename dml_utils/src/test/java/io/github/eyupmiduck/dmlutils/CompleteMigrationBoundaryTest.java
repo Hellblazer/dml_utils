@@ -11,15 +11,15 @@ import java.time.OffsetDateTime;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies {@code dml_utils_lib.complete_migration_boundary}: it validates the
- * start timestamp and row count, records the boundary completion and advances
- * the run counters, and clamps a caller-supplied future timestamp so it cannot
- * violate the boundary's time-order check and roll back an already-executed
- * chunk.
+ * start timestamp and row count, records the boundary completion and increments
+ * the current worker's progress shard, leaves the shared migration_run row
+ * untouched per chunk, and clamps a caller-supplied future timestamp so it
+ * cannot violate the boundary's time-order check and roll back an
+ * already-executed chunk.
  */
 class CompleteMigrationBoundaryTest extends PostgresTestBase {
 
@@ -86,7 +86,7 @@ class CompleteMigrationBoundaryTest extends PostgresTestBase {
 
     /**
      * Completing a boundary that was cancelled is the same completion-protocol
-     * failure as completing one twice, and does not advance the counters.
+     * failure as completing one twice, and does not change any progress shard.
      */
     @Test
     void rejectsACompletedCancelledBoundary() {
@@ -101,21 +101,28 @@ class CompleteMigrationBoundaryTest extends PostgresTestBase {
         assertSqlState("P0C02", () -> Routines.completeMigrationBoundary(
                 dsl.configuration(), runId, 0L, OffsetDateTime.now(), 0L));
 
-        assertEquals(0L, dsl.select(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED)
-                        .from(MIGRATION_RUN)
-                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                        .fetchOne(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED),
-                "a cancelled boundary does not advance the counter");
+        ShardTotals shards = shardTotals(runId);
+        assertTrue(shards.hasBaseline(), "the run keeps its baseline shard");
+        assertEquals(1L, shards.shardCount(),
+                "a cancelled boundary does not create a worker shard");
+        assertEquals(0L, shards.completedChunks(),
+                "a cancelled boundary does not increment a progress shard");
+        assertEquals(0L, shards.rowsAffected(),
+                "a cancelled boundary does not record rows in a progress shard");
     }
 
     /**
      * A future started_at is clamped to the completion timestamp, so the
-     * boundary completes and the run counters advance.
+     * boundary completes, only the worker's own progress shard advances, and the
+     * shared migration_run counters stay untouched until finalization.
      */
     @Test
     void clampsAFutureStartedAtToTheCompletionTime() {
         seedBigint(1, 2, 3);
         long runId = populate();
+        ShardTotals before = shardTotals(runId);
+        assertTrue(before.hasBaseline(), "a new run starts with its baseline shard");
+        assertEquals(0L, before.rowsAffected());
 
         Routines.completeMigrationBoundary(dsl.configuration(), runId, 0L,
                 OffsetDateTime.now().plusHours(1), 3L);
@@ -130,14 +137,23 @@ class CompleteMigrationBoundaryTest extends PostgresTestBase {
                 "a future started_at is clamped to the completion time");
         assertEquals(3L, boundary.getRowsAffected(), "the row count is recorded");
 
-        assertEquals(1L, dsl.select(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED)
-                .from(MIGRATION_RUN)
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .fetchOne(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED));
-        assertEquals(3L, dsl.select(MIGRATION_RUN.TOTAL_ROWS_AFFECTED)
-                .from(MIGRATION_RUN)
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .fetchOne(MIGRATION_RUN.TOTAL_ROWS_AFFECTED));
+        ShardTotals shards = shardTotals(runId);
+        assertTrue(shards.hasBaseline(), "the baseline shard stays");
+        assertEquals(1L, shards.completedChunks(),
+                "the completion increments the current worker's shard");
+        assertEquals(3L, shards.rowsAffected(),
+                "the shard records the completed chunk's rows");
+
+        assertEquals(0L, dsl.select(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED)
+                        .from(MIGRATION_RUN)
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .fetchOne(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED),
+                "chunk completion must not update the shared run counter");
+        assertEquals(0L, dsl.select(MIGRATION_RUN.TOTAL_ROWS_AFFECTED)
+                        .from(MIGRATION_RUN)
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .fetchOne(MIGRATION_RUN.TOTAL_ROWS_AFFECTED),
+                "chunk completion must not update the shared run row count");
     }
 
     private long populate() {

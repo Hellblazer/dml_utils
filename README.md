@@ -198,8 +198,8 @@ a stop condition remains:
    `FOR NO KEY UPDATE ... SKIP LOCKED`, so concurrent workers take disjoint
    chunks without waiting on each other;
 3. render the chunk SQL literally from the prepared context and execute it;
-4. mark the boundary complete with its `ROW_COUNT` and advance the run counters
-   in the same transaction, then `COMMIT`;
+4. mark the boundary complete with its `ROW_COUNT` and increment the current
+   worker's progress shard in the same transaction, then `COMMIT`;
 5. throttle (or wait out a transient-retry backoff) in 100 ms slices that commit
    between slices and re-check the stop signals.
 
@@ -225,6 +225,13 @@ and a run that is already complete is a no-op. To change the SQL of an existing 
 `dml_utils.migration_run_summary`, `dml_utils.migration_run_progress` and
 `dml_utils.migration_boundaries` (see
 [Inspecting, pausing and restarting a run](#inspecting-pausing-and-restarting-a-run)).
+
+Completion progress is boundary-authoritative: completed chunk-start
+boundaries in `dml_utils_data.migration_boundary` are the source of truth, each
+worker atomically increments its own row in
+`dml_utils_data.migration_run_worker_progress`, and the shared `migration_run`
+row is only finalized when the run completes. See
+[ADR 0008](docs/adr/0008-boundary-authoritative-progress.md).
 
 ### Choosing a chunk size
 
@@ -289,8 +296,13 @@ FROM pg_stat_activity
 WHERE application_name LIKE 'dml_utils run 42 worker %';
 
 -- Run-level progress, rows and ETA:
-SELECT status, completed_chunks, total_chunks, percent_complete,
-       total_rows_affected, chunks_per_second, estimated_remaining_ms
+SELECT status,
+       completed_chunks,
+       total_chunks,
+       percent_complete,
+       total_rows_affected,
+       chunks_per_second,
+       estimated_remaining_ms
 FROM dml_utils.migration_run_progress(i_run_id => 42);
 ```
 
@@ -701,8 +713,8 @@ function with `dml_utils.set_migration_run_function`. See
   columns.
 - Metadata writes are delegated to owner-owned `SECURITY DEFINER` helpers (`claim_next_migration_boundary`,
   `complete_migration_boundary`,
-  `complete_migration_run`, `mark_migration_run_cancelled`, and
-  `record_migration_error`) so the invoker-owned worker does not need direct DML
+  `complete_migration_run`, `reconcile_migration_run_progress`,
+  `mark_migration_run_cancelled`, and `record_migration_error`) so the invoker-owned worker does not need direct DML
   on `dml_utils_data`. Those helpers are callable by the caller because the
   same role runs the invoker-owned SQL; this centralizes writes and prevents
   accidental direct metadata DML, but it is **not a hard authorization boundary
@@ -733,10 +745,12 @@ function with `dml_utils.set_migration_run_function`. See
   (`query_canceled`), is recorded immediately. A recovered retry leaves no error
   row and counts the chunk once.
 - Each completed boundary records the statement's `ROW_COUNT` as
-  `rows_affected` (0 for a productive chunk that matched no rows) and advances
-  the run's `total_rows_affected` in the same transaction. Failed chunks roll
-  back both, so a retry cannot double-count. For a `run_function_over_table`
-  template, `ROW_COUNT` is the number of rows passed to the function.
+  `rows_affected` (0 for a productive chunk that matched no rows) and increments
+  the current worker's progress shard in the same transaction; the shared
+  `migration_run` totals are finalized from completed boundaries when the run
+  completes. Failed chunks roll all of it back, so a retry cannot double-count.
+  For a `run_function_over_table` template, `ROW_COUNT` is the number of rows
+  passed to the function.
 
 ### Inspecting, pausing and restarting a run
 

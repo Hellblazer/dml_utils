@@ -56,12 +56,42 @@ SELECT r.run_id,
         WHERE e.run_id = r.run_id)::bigint AS error_count,
        r.partition_wise,
        r.total_chunks,
-       r.total_chunks_completed,
+       CASE
+           WHEN progress.trusts_shards THEN progress.completed_chunks
+           ELSE (SELECT pg_catalog.count(*)::bigint
+                 FROM dml_utils_data.migration_boundary AS boundary
+                 WHERE boundary.run_id = r.run_id
+                   AND boundary.completed_at IS NOT NULL
+                   AND EXISTS (SELECT 1
+                               FROM dml_utils_data.migration_boundary AS next
+                               WHERE next.run_id = boundary.run_id
+                                 AND next.boundary_no = boundary.boundary_no + 1))
+           END                             AS total_chunks_completed,
        leaf.leaf_count,
        leaf.leaves_calculated,
        leaf.leaves_failed,
        leaf.leaves_pending
 FROM dml_utils_data.migration_run AS r
+         LEFT JOIN LATERAL (
+    SELECT CASE
+               WHEN coalesce(shard.has_reconciliation_shard, FALSE)
+                   AND coalesce(shard.completed_chunks, 0)
+                        BETWEEN 0 AND r.total_chunks
+                   AND (r.completed_at IS NULL
+                       OR (coalesce(shard.completed_chunks, 0)
+                               = r.total_chunks_completed
+                           AND coalesce(shard.rows_affected, 0)
+                               = r.total_rows_affected))
+                   THEN TRUE
+               ELSE FALSE
+               END                                     AS trusts_shards,
+           coalesce(shard.completed_chunks, 0)::bigint AS completed_chunks
+    FROM (SELECT pg_catalog.bool_or(progress.worker_pid = 0)       AS has_reconciliation_shard,
+                 pg_catalog.sum(progress.completed_chunks)::bigint AS completed_chunks,
+                 pg_catalog.sum(progress.rows_affected)::bigint    AS rows_affected
+          FROM dml_utils_data.migration_run_worker_progress AS progress
+          WHERE progress.run_id = r.run_id) AS shard
+    ) AS progress ON TRUE
          LEFT JOIN dml_utils_data.migration_boundary AS b ON b.run_id = r.run_id
          LEFT JOIN LATERAL (
     SELECT pg_catalog.count(*)                                                      AS leaf_count,
@@ -72,12 +102,17 @@ FROM dml_utils_data.migration_run AS r
     WHERE l.run_id = r.run_id
     ) AS leaf ON TRUE
 WHERE r.label = i_label
-GROUP BY r.run_id, leaf.leaf_count, leaf.leaves_calculated, leaf.leaves_failed, leaf.leaves_pending
+GROUP BY r.run_id, progress.trusts_shards, progress.completed_chunks,
+         leaf.leaf_count, leaf.leaves_calculated, leaf.leaves_failed, leaf.leaves_pending
 ORDER BY r.run_id;
 $$;
 
 COMMENT ON FUNCTION dml_utils.migration_run_summary IS
     'Returns one high-level row per run for the label, with its boundary and '
         'error counts, whether the run is partition-wise, the stored chunk '
-        'totals, and the leaf counts. leaves_pending includes the leaves still '
-        'to calculate and any claim left behind by a failed worker.';
+        'totals, and the leaf counts. total_chunks_completed comes from the summed '
+        'per-worker progress shards when the run has its reconciliation/baseline '
+        'shard (and, once completed, finalized run totals agree with it) and is '
+        'otherwise derived read-only from authoritative completed chunk-start '
+        'boundaries. leaves_pending includes the leaves still to calculate and '
+        'any claim left behind by a failed worker.';

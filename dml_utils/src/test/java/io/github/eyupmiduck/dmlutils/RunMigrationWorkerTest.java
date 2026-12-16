@@ -312,8 +312,12 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                 "worker block chunks copy every source row exactly once");
         MigrationRunRecord run = migrationRun(runId);
         long workerChunks = run.getTotalChunks();
-        assertEquals(workerChunks, run.getTotalChunksCompleted());
-        assertEquals(500L, run.getTotalRowsAffected());
+        assertEquals(workerChunks, completedChunkStarts(runId),
+                "the worker completed every chunk boundary");
+        assertEquals(500L, completedChunkStartRows(runId),
+                "the worker recorded the source row count on the boundaries");
+        assertEquals(0L, run.getTotalChunksCompleted(),
+                "a direct worker call leaves finalization to the coordinator");
         assertEquals(workerChunks, completedBoundaries(runId));
         for (long boundaryNo = 0; boundaryNo < workerChunks; boundaryNo++) {
             assertTrue(boundaryCompleted(runId, boundaryNo),
@@ -363,8 +367,10 @@ class RunMigrationWorkerTest extends PartitionTestBase {
 
         MigrationRunRecord run = migrationRun(runId);
         assertEquals(20L, run.getTotalChunks());
-        assertEquals(20L, run.getTotalChunksCompleted());
-        assertEquals(20L, run.getTotalRowsAffected());
+        assertEquals(20L, completedChunkStarts(runId),
+                "both workers completed all 20 chunk boundaries");
+        assertEquals(20L, completedChunkStartRows(runId),
+                "the completed boundaries record all 20 rows");
         assertEquals(20, completedBoundaries(runId));
         assertEquals(20L, dsl.select(DSL.sum(MIGRATION_BOUNDARY.ROWS_AFFECTED))
                 .from(MIGRATION_BOUNDARY)
@@ -482,8 +488,8 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                     "only chunks committed since the oldest sampled snapshot may remain pinned: "
                             + vacuum + " (snapshot started at completed=" + oldestSnapshotChunks
                             + ", chunksAfter=" + chunksAfter + ")");
-            MigrationRunRecord run = migrationRun(runId);
-            assertEquals(20L, run.getTotalChunksCompleted());
+            migrationRun(runId);
+            assertEquals(20L, completedChunkStarts(runId));
             assertEquals(rows, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("done")));
         } finally {
             executeAsOwner("ALTER TABLE " + schema(TEST_BIGINT) + "." + name(TEST_BIGINT)
@@ -560,7 +566,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                 WorkerResult result = runWorkerOnce(runId, dbNow());
                 assertWorkerSucceeded(result);
                 assertEquals(4, completedBoundaries(runId));
-                assertEquals(4L, migrationRun(runId).getTotalChunksCompleted());
+                assertEquals(4L, completedChunkStarts(runId));
             } finally {
                 statement.execute("ALTER ROLE " + TEST_USER + " RESET statement_timeout");
             }
@@ -1089,8 +1095,10 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         assertTrue(workerChunks > 0, "the worker run has chunks");
         assertEquals(expectedChunks, workerChunks,
                 "the same data produces the same chunk count");
-        assertEquals(workerChunks, run.getTotalChunksCompleted());
-        assertEquals(expectedRows.size(), run.getTotalRowsAffected().longValue());
+        assertEquals(workerChunks, completedChunkStarts(runId),
+                "the worker completed every chunk boundary");
+        assertEquals(expectedRows.size(), completedChunkStartRows(runId),
+                "the worker recorded every processed row on the boundaries");
         assertEquals(workerChunks, completedBoundaries(runId));
         for (long boundaryNo = 0; boundaryNo < workerChunks; boundaryNo++) {
             assertTrue(boundaryCompleted(runId, boundaryNo),
@@ -1354,9 +1362,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
      * @return the completed count
      */
     private long completedChunks(long runId) {
-        Long completed = dsl.fetchValue(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED,
-                MIGRATION_RUN.RUN_ID.eq(runId));
-        return completed == null ? 0L : completed;
+        return completedChunkStarts(runId);
     }
 
     /**

@@ -125,14 +125,18 @@ BEGIN
             false);
 
     LOOP
-        -- One query per iteration: cheap stop checks and the run counters for the
-        -- progress estimate. After the COMMIT at the end of each iteration this
-        -- takes a fresh READ COMMITTED snapshot and sees committed pause, cancel,
-        -- error-latch and coordinator-loss state.
+        -- One query per iteration: cheap stop checks and the shard aggregate for
+        -- the progress estimate. After the COMMIT at the end of each iteration
+        -- this takes a fresh READ COMMITTED snapshot and sees committed pause,
+        -- cancel, error-latch and coordinator-loss state. The shared run counters
+        -- are finalized only at completion, so read the bounded shard sum.
         SELECT run.cancelled_at,
                run.paused_at,
                run.total_chunks,
-               run.total_chunks_completed,
+               (SELECT coalesce(
+                               pg_catalog.sum(progress.completed_chunks), 0)::bigint
+                FROM dml_utils_data.migration_run_worker_progress AS progress
+                WHERE progress.run_id = run.run_id),
                dml_utils_lib.migration_run_attempt_failed(
                        i_run_id => i_run_id,
                        i_attempt_started_at => i_attempt_started_at),

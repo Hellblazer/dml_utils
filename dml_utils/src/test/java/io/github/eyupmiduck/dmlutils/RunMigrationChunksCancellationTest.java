@@ -194,10 +194,8 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
      */
     private long awaitCompletedChunk(String label) throws InterruptedException {
         for (int attempt = 0; attempt < 200; attempt++) {
-            Long runId = dsl.fetchValue(MIGRATION_RUN.RUN_ID,
-                    MIGRATION_RUN.LABEL.eq(label)
-                            .and(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED.gt(0L)));
-            if (runId != null) {
+            Long runId = dsl.fetchValue(MIGRATION_RUN.RUN_ID, MIGRATION_RUN.LABEL.eq(label));
+            if (runId != null && completedChunkStarts(runId) > 0L) {
                 return runId;
             }
             Thread.sleep(50);
