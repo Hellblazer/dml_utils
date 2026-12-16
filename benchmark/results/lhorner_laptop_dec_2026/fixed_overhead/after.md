@@ -13,6 +13,58 @@ Post-implementation benchmark for the `dml-azl` worker-reuse redesign, measured 
 
 For `blocks`, the numeric chunk size is heap blocks, not rows: on this 100,000-row fixture (935 blocks), chunk sizes 100 / 1,000 / 10,000 produce 10 / 1 / 1 chunks per run. The one-chunk cells describe one full-run worker launch, not steady-state per-chunk overhead.
 
+## Conclusions
+
+- **The redesign achieves its primary goal: fixed per-chunk overhead fell about
+  4x at one thread.** `noop` 1,000-row chunks fell **18.48 -> 4.01 ms/chunk**
+  (-78%, 4.36x total time) and `insert` fell **18.32 -> 4.61 ms/chunk** (-75%,
+  3.80x total). The 100-row cells fell by a similar amount (4.48x noop / 4.12x
+  insert total). This confirms that cold backend startup and per-backend cache
+  warm-up, rather than plan reuse for the chunk SQL, were the dominant fixed
+  cost. The real-routine result is ~4 ms/chunk rather than the stripped probe's
+  ~2.4 ms because it includes real claim/render/completion bookkeeping and one
+  durable WAL-synced commit per chunk; it is still ~4x below the fresh-worker
+  design.
+- **Planning is no longer the bottleneck.** At one thread, total statements
+  planned per chunk fell 35 -> 7 at 100 rows and 40 -> 12 at 1,000 rows, and
+  total planning time fell 1.631 -> 0.403 ms and 1.836 -> 0.577 ms. The rendered
+  chunk statement itself fell to ~0.02 ms/chunk. Literal per-chunk rendering is
+  therefore cheap once the worker is warm and should stay. At 16 threads, total
+  plan counts per chunk can be higher because 16 workers each warm their own
+  plan cache once over fewer chunks each; the cold start is paid per worker per
+  run instead of per chunk.
+- **Parallel throughput improves, but the gains narrow at 16 threads.** For
+  1,000-row `insert`, total time improved 1.44x at 4 threads and 1.30x at 16
+  threads (3.80x at 1). The baseline was already parallel at those thread
+  counts, and the worker pool exposes completion-row contention as the new
+  scaling limit rather than cold-worker overhead.
+- **Durability behavior is unchanged.** 100/1,000-row cells still record about
+  one WAL sync per chunk, as expected with `synchronous_commit = on`. The gain
+  comes from removing backend start-up and cache warm-up per chunk, not from
+  weakening commit durability. The optional `synchronous_commit = off` setting
+  (`dml-azl.10`) is deferred and was not measured.
+- **No regression for substantive 10,000-row work.** `insert` / `primary_key`
+  total time improved 1.57x / 1.05x / 1.02x at 1/4/16 threads. The near-free
+  `noop` 10,000-row high-thread cells varied by tens of milliseconds over
+  10-chunk runs; those are short schedule-noise samples, not row-work
+  regressions. One-chunk `blocks` cells likewise measure a whole-run launch.
+- **The remaining problem is high-concurrency completion-row contention.**
+  At 16 threads, workers queue on the `migration_run` row updated by
+  `complete_migration_boundary` (tuple/transactionid waits) while holding a
+  chunk snapshot. That raises sampled `age(backend_xmin)` to 756 XIDs at
+  100-row `noop` chunks and narrows 16-thread gains. A wall-clock probe showed
+  bounded worker transaction durations (0.11-0.47 s, not growing linearly with
+  run length), so it is not a run-wide snapshot leak, but it misses the
+  one-chunk-plus-poll-interval horizon target. Follow-up **`dml-azl.13`** tracks
+  this contention and the criterion.
+
+Overall, the worker-pool redesign delivers the intended fixed-overhead reduction
+and real end-to-end speedups with no durability change or substantive 10,000-row
+regression. The next performance target is contention on shared run completion
+state at high thread counts, not cold workers or chunk-SQL planning.
+
+## Results by cell
+
 ### `primary_key` / `insert`
 
 | chunk size | threads | chunks/run | ms/chunk before -> after (reduction) | total s before -> after (speedup) | all plans/chunk before -> after | all plan ms/chunk before -> after | chunk plan ms/chunk before -> after | WAL syncs/chunk before -> after | max xmin age before -> after |
