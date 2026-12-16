@@ -31,13 +31,27 @@ commit.
 
 The real-routines baseline is recorded in
 [
-`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
+`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md),
+and the post-implementation sweep (`dml-azl.12`) in
+[
+`benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md).
 On 100,000 rows and a one-column primary key at one thread, `primary_key` took
 17.31 / 18.48 / 19.93 ms/chunk for `noop` chunks of 100 / 1,000 / 10,000 rows and
 17.06 / 18.32 / 26.58 ms/chunk for the `insert` workload. Fresh workers planned
 roughly 35–85 statements per chunk in total, while the rendered chunk statement
 itself needed only about 0.08–0.27 ms/chunk of planning. The fixed cost, not
 chunk-SQL planning, is the target.
+
+After the implementation, the same sweep measured 18.48 -> 4.01 ms/chunk
+(-78%) for 1-thread, 1,000-row `noop` chunks and 1.878 -> 0.431 s total (4.36x),
+and 18.32 -> 4.61 ms/chunk (-75%) with 1.862 -> 0.490 s total (3.80x) for
+`insert`. All planning/call counts fell similarly (40 -> 12 statements/chunk at
+1,000 rows, 1 thread). The 16-thread cells revealed a new miss on the vacuum
+horizon criterion: sampled `age(backend_xmin)` reached 756 XIDs at 100-row
+`noop` chunks (baseline 33), caused by 16 workers contending on the shared
+`migration_run` completion-row update while holding a chunk snapshot. A
+wall-clock probe measured worker transaction durations of 0.11–0.47 s, not
+growing linearly with run length; this contention is tracked in `dml-azl.13`.
 
 ## Decision
 
@@ -286,4 +300,7 @@ run-level view. Note that `pg_stat_activity.backend_type` for these workers is
   `finished_at`/outcome coherence is checked explicitly.
 - The benchmark baseline and raw per-run statistics are in
   [
-  `benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md).
+  `benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md);
+  the post-implementation results and raw statistics are in
+  [
+  `fixed_overhead/after/`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md).

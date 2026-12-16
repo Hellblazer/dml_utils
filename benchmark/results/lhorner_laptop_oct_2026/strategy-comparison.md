@@ -1,5 +1,13 @@
 # Chunking strategy comparison: `primary_key` vs `blocks`
 
+> **Historical note:** these absolute numbers predate ADR 0007's long-lived
+> worker-pool redesign (they use one fresh `pg_background` worker per chunk).
+> The relative strategy behavior remains useful, but do not compare the absolute
+> per-row times with post-redesign measurements. See the
+> [before baseline](../lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md)
+> and [after sweep](../lhorner_laptop_dec_2026/fixed_overhead/after.md) for the
+> fixed-overhead comparison.
+
 Compares the two chunking strategies across the two recorded runs:
 
 - `1_col_pk` — 1,000,000 rows / 9,346 blocks, key `k1`
