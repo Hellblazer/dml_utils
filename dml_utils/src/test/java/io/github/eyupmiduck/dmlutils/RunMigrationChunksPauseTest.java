@@ -315,9 +315,9 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
                     .fetch();
             String observed = observedRuns.isEmpty() ? "no runs"
                     : observedRuns.stream()
-                            .map(run -> run.getLabel() + ":"
-                                    + run.getTotalChunksCompleted() + ":" + run.getRunId())
-                            .collect(Collectors.joining(","));
+                    .map(run -> run.getLabel() + ":"
+                            + run.getTotalChunksCompleted() + ":" + run.getRunId())
+                    .collect(Collectors.joining(","));
             return fail("the chunk worker for " + label
                     + " did not take the advisory lock; observed " + observed);
         } catch (SQLException error) {
