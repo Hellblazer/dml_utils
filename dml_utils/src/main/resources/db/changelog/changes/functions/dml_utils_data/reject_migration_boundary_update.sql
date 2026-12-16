@@ -31,7 +31,8 @@ BEGIN
     -- completed_at is written exactly once by complete_migration_boundary.
     -- Clearing or moving it would make the partial pending index and the next
     -- chunk lookup treat the boundary as pending again, processing the same rows
-    -- twice while total_chunks_completed keeps its old value.
+    -- twice while the run's progress shard and finalized totals keep their old
+    -- value.
     IF OLD.completed_at IS NOT NULL
         AND NEW.completed_at IS DISTINCT FROM OLD.completed_at
     THEN

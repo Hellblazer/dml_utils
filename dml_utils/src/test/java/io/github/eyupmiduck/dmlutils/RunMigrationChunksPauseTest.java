@@ -233,9 +233,8 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
             for (int attempt = 0; attempt < 400; attempt++) {
                 Long runId = probe.fetchValue(MIGRATION_RUN.RUN_ID,
                         MIGRATION_RUN.LABEL.eq(label)
-                                .and(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED.gt(0L))
                                 .and(MIGRATION_RUN.COMPLETED_AT.isNull()));
-                if (runId != null
+                if (runId != null && completedChunkStarts(runId) > 0L
                         && Boolean.TRUE.equals(probe.fetchOne(
                                 "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity AS a"
                                         + " WHERE a.datname = pg_catalog.current_database()"
@@ -284,15 +283,8 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
             DSLContext probe = DSL.using(probeConnection, SQLDialect.POSTGRES);
             for (int attempt = 0; attempt < 200; attempt++) {
                 Long runId = probe.fetchValue(MIGRATION_RUN.RUN_ID,
-                        MIGRATION_RUN.LABEL.eq(label)
-                                .and(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED
-                                        .ge((long) completedAtLeast))
-                                .and(DSL.exists(
-                                        probe.selectOne()
-                                                .from(MIGRATION_BOUNDARY)
-                                                .where(MIGRATION_BOUNDARY.RUN_ID
-                                                        .eq(MIGRATION_RUN.RUN_ID)))));
-                if (runId != null) {
+                        MIGRATION_RUN.LABEL.eq(label));
+                if (runId != null && completedChunkStarts(runId) >= completedAtLeast) {
                     if (Boolean.TRUE.equals(probe.fetchOne(
                                     "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks AS l"
                                             + " JOIN pg_catalog.pg_stat_activity AS a ON a.pid = l.pid"

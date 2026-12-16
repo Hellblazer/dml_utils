@@ -79,6 +79,16 @@
         </rollback>
     </changeSet>
 
+    <changeSet id="trigger-dml_utils_data.migration_run_worker_progress_set_updated_at" author="lee.horner"
+               dbms="postgresql" runOnChange="true">
+        <sqlFile path="triggers/dml_utils_data/migration_run_worker_progress_set_updated_at.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="triggers-rollback/dml_utils_data/migration_run_worker_progress_set_updated_at-rollback.sql"
+                     relativeToChangelogFile="true" splitStatements="false"/>
+        </rollback>
+    </changeSet>
+
     <changeSet id="trigger-dml_utils_data.migration_boundary_leaf" author="lee.horner"
                dbms="postgresql" runOnChange="true">
         <sqlFile path="triggers/dml_utils_data/migration_boundary_leaf.sql"

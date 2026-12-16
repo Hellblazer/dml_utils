@@ -43,8 +43,10 @@ class MarkMigrationRunCancelledTest extends PostgresTestBase {
         MigrationRunRecord run = migrationRun(runId);
         assertNotNull(run.getCancelledAt());
         assertNull(run.getCompletedAt());
-        assertEquals(1L, run.getTotalChunksCompleted(),
-                "cancelling does not change the completed count");
+        assertEquals(1L, completedChunkStarts(runId),
+                "cancelling does not change the completed boundary count");
+        assertEquals(0L, run.getTotalChunksCompleted(),
+                "cancelling does not finalize the shared run counters");
 
         List<Long> cancelled = dsl.select(MIGRATION_BOUNDARY.BOUNDARY_NO)
                 .from(MIGRATION_BOUNDARY)

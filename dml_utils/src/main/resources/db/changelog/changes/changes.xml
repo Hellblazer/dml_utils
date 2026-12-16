@@ -327,6 +327,32 @@
         </rollback>
     </changeSet>
 
+    <!-- Per-worker progress shards for boundary-authoritative progress. The
+         table is created before the routines that upsert, aggregate and
+         reconcile it, so a failure here leaves no new routines installed
+         against a missing table. -->
+    <changeSet id="022-create-migration-run-worker-progress" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/022-create-migration-run-worker-progress.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/022-create-migration-run-worker-progress-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <!-- Documents that migration_run's progress columns are finalized summary
+         totals under the boundary-authoritative progress protocol. -->
+    <changeSet id="023-comment-boundary-authoritative-progress" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/023-comment-boundary-authoritative-progress.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/023-comment-boundary-authoritative-progress-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <!-- Stored routines: one changeset each, one file per routine. They run
          after the tables so routines may reference them. -->
     <include file="functions.xml" relativeToChangelogFile="true"/>

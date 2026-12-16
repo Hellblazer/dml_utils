@@ -145,9 +145,10 @@ class MigrationRunProgressTest extends PartitionTestBase {
     @Test
     void avoidsDivisionByZeroWhenElapsedIsZero() {
         // A hand-inserted run whose start, calculation and completion stamps are
-        // the same instant and whose counters agree: the view's zero-elapsed branch
-        // needs a valid state (a completed run cannot finish before its boundaries
-        // were calculated), so it cannot be reached from a populated run.
+        // the same instant and whose authoritative boundary has one completed
+        // chunk: the view's zero-elapsed branch needs a valid state (a completed
+        // run cannot finish before its boundaries were calculated), so it cannot
+        // be reached from a populated run.
         long runId = insertRun(uniqueLabel("progress-zero-elapsed"), TEST_BIGINT);
         OffsetDateTime instant = OffsetDateTime.parse("2020-01-01T00:00:00Z");
         dsl.update(MIGRATION_RUN)
@@ -157,6 +158,20 @@ class MigrationRunProgressTest extends PartitionTestBase {
                 .set(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED, 1L)
                 .set(MIGRATION_RUN.COMPLETED_AT, instant)
                 .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                .execute();
+        var key = new io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord(
+                new Long[]{7L}, null, null, null, null);
+        dsl.insertInto(MIGRATION_BOUNDARY)
+                .columns(MIGRATION_BOUNDARY.RUN_ID, MIGRATION_BOUNDARY.BOUNDARY_NO,
+                        MIGRATION_BOUNDARY.BOUNDARY_ID, MIGRATION_BOUNDARY.STARTED_AT,
+                        MIGRATION_BOUNDARY.COMPLETED_AT, MIGRATION_BOUNDARY.ROWS_AFFECTED)
+                .values(runId, 0L, key, instant, instant, 0L)
+                .execute();
+        dsl.insertInto(MIGRATION_BOUNDARY)
+                .columns(MIGRATION_BOUNDARY.RUN_ID, MIGRATION_BOUNDARY.BOUNDARY_NO,
+                        MIGRATION_BOUNDARY.BOUNDARY_ID)
+                .values(runId, 1L, new io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord(
+                        new Long[]{8L}, null, null, null, null))
                 .execute();
         assertNotNull(migrationRun(runId).getCompletedAt());
 

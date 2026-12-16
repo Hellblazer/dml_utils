@@ -40,6 +40,11 @@ BEGIN
         WHERE run_id = l_run_id;
     END IF;
 
+    -- Backfill a legacy run's progress baseline shard from its completed
+    -- boundaries so subsequent progress reads aggregate shards; runs under the
+    -- sharded protocol already have the baseline and this is a no-op.
+    PERFORM dml_utils_lib.reconcile_migration_run_progress(i_run_id => l_run_id);
+
     RETURN l_run_id;
 END;
 $$;
@@ -47,7 +52,9 @@ $$;
 COMMENT ON FUNCTION dml_utils.resume_migration_run IS
     'Resumes the active (not archived, unfinished, not cancelled) migration run '
         'for the label, if any: clears paused_at so the next run_migration_chunks '
-        'call continues at the first pending boundary. Resuming a run that is not '
-        'paused is a no-op. The active run is read FOR NO KEY UPDATE, so a concurrent '
-        'pause cannot commit between the decision and the result. Returns the '
-        'run_id, or NULL when there was no active unfinished run.';
+        'call continues at the first pending boundary. Backfills the legacy '
+        'progress baseline shard from completed boundaries when the run predates '
+        'the sharded progress protocol. Resuming a run that is not paused is a '
+        'no-op. The active run is read FOR NO KEY UPDATE, so a concurrent pause '
+        'cannot commit between the decision and the result. Returns the run_id, '
+        'or NULL when there was no active unfinished run.';

@@ -124,6 +124,14 @@ BEGIN
     RETURNING run_id
         INTO l_run_id;
 
+    -- Mark this run as using the boundary-authoritative shard protocol. The
+    -- zero-valued reconciliation/baseline shard is written in the same
+    -- transaction as the run, so a rollback leaves no marker and progress reads
+    -- for legacy rows without one derive from completed boundaries instead.
+    INSERT INTO dml_utils_data.migration_run_worker_progress
+        (run_id, worker_pid, completed_chunks, rows_affected)
+    VALUES (l_run_id, 0, 0, 0);
+
     IF i_partition_wise::boolean THEN
         -- Phase 1 only: snapshot the deterministic leaf manifest. The boundaries
         -- are calculated later, one leaf per committed transaction.
@@ -160,6 +168,7 @@ COMMENT ON FUNCTION dml_utils_lib.populate_migration_boundaries IS
         'leaf manifest and returns without boundaries or a boundaries_calculated_at '
         'milestone, so calculation can resume one leaf per transaction. The run '
         'stores max_retries and retry_backoff_ms for the coordinator transient-retry '
-        'policy. SECURITY '
+        'policy and writes the zero baseline progress shard (worker_pid = 0) in '
+        'the run''s creation transaction. SECURITY '
         'DEFINER so the metadata writes run as the owner, with an explicit '
         'effective-caller SELECT check on the parent and every leaf.';

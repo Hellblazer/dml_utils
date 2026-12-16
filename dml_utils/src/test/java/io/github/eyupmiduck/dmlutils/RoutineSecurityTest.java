@@ -42,6 +42,7 @@ class RoutineSecurityTest extends RoutineSecurityContract {
                 "dml_utils_lib.finalize_migration_boundaries",
                 "dml_utils_lib.mark_migration_run_cancelled",
                 "dml_utils_lib.populate_migration_boundaries",
+                "dml_utils_lib.reconcile_migration_run_progress",
                 "dml_utils_lib.record_migration_boundary_retry",
                 "dml_utils_lib.record_migration_error",
                 "dml_utils_lib.record_migration_leaf_error",

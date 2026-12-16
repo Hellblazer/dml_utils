@@ -231,7 +231,7 @@ class BaselineUpgradeTest extends UpgradeContract {
                         .get(0, Integer.class),
                 "the upgraded database should have the dml_utils schemas");
 
-        // One input signature per changed routine: counting all 13 rows together
+        // One input signature per changed routine: counting all rows together
         // cannot prove that (they could be distributed unevenly).
         var signatures = upgradeDsl().fetch(
                 "SELECT n.nspname, p.proname, count(*) AS signatures"
@@ -245,9 +245,18 @@ class BaselineUpgradeTest extends UpgradeContract {
                         + "                        'explain_migration_run_chunk',"
                         + "                        'migration_run_summary', 'migration_boundaries'))"
                         + " OR (n.nspname = 'dml_utils_lib'"
-                        + "   AND p.proname IN ('resolve_migration_run', 'populate_migration_boundaries'))"
+                        + "   AND p.proname IN ('resolve_migration_run', 'populate_migration_boundaries',"
+                        + "                        'complete_migration_boundary', 'complete_migration_run',"
+                        + "                        'reconcile_migration_run_progress'))"
                         + " GROUP BY n.nspname, p.proname");
-        assertEquals(13, signatures.size(), "every changed routine is present after upgrade");
+        assertEquals(16, signatures.size(), "every changed routine is present after upgrade");
+        assertEquals(1, upgradeDsl().fetchOne(
+                        "SELECT count(*) FROM pg_catalog.pg_class AS c"
+                                + " JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace"
+                                + " WHERE n.nspname = 'dml_utils_data'"
+                                + "   AND c.relname = 'migration_run_worker_progress'"
+                                + "   AND c.relkind = 'r'")
+                .get(0, Integer.class), "the progress shard table exists after upgrade");
         for (org.jooq.Record signature : signatures) {
             assertEquals(1, signature.get("signatures", Integer.class),
                     () -> "the changed routine " + signature.get("nspname", String.class)
@@ -325,6 +334,38 @@ class BaselineUpgradeTest extends UpgradeContract {
 
                 PostgresTestBase.applyChangelog(owner, new ClassLoaderResourceAccessor());
                 assertEquals(5, keyAttributes(owner), "the current key has the bytea attribute");
+                long completedBeforeResume = scalar(owner,
+                        "SELECT count(*) FROM dml_utils_data.migration_boundary AS b"
+                                + " WHERE b.run_id = " + runId
+                                + "   AND b.completed_at IS NOT NULL"
+                                + "   AND EXISTS (SELECT 1 FROM dml_utils_data.migration_boundary AS next"
+                                + "               WHERE next.run_id = b.run_id"
+                                + "                 AND next.boundary_no = b.boundary_no + 1)");
+                assertTrue(completedBeforeResume >= 1,
+                        "the previous release completed at least one chunk start");
+                long rowsBeforeResume = scalar(owner,
+                        "SELECT coalesce(sum(b.rows_affected), 0)::bigint"
+                                + " FROM dml_utils_data.migration_boundary AS b"
+                                + " WHERE b.run_id = " + runId
+                                + "   AND b.completed_at IS NOT NULL"
+                                + "   AND EXISTS (SELECT 1 FROM dml_utils_data.migration_boundary AS next"
+                                + "               WHERE next.run_id = b.run_id"
+                                + "                 AND next.boundary_no = b.boundary_no + 1)");
+                assertEquals(0, scalar(owner,
+                                "SELECT count(*) FROM dml_utils_data.migration_run_worker_progress"
+                                        + " WHERE run_id = " + runId),
+                        "the previous-release run has no shard rows before resume");
+                DSLContext upgradedOwner = DSL.using(owner, SQLDialect.POSTGRES);
+                var progressBefore = Routines.migrationRunProgress(
+                        upgradedOwner.configuration(), runId).getFirst();
+                assertEquals(completedBeforeResume, progressBefore.getCompletedChunks(),
+                        "upgraded legacy progress derives completed chunks from boundaries");
+                assertEquals(rowsBeforeResume, progressBefore.getTotalRowsAffected(),
+                        "upgraded legacy progress derives rows from boundaries");
+                assertEquals(completedBeforeResume, Routines.migrationRunSummary(
+                                upgradedOwner.configuration(), label).getFirst()
+                        .getTotalChunksCompleted(),
+                        "upgraded legacy summary derives completed chunks from boundaries");
                 assertEquals(2, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run_leaf"
                                 + " WHERE (terminal_boundary_id).bigint_values IS NOT NULL"
                                 + " AND (terminal_boundary_id).bytea_values IS NULL"),
@@ -351,12 +392,49 @@ class BaselineUpgradeTest extends UpgradeContract {
                 }
                 assertEquals(6, scalar(owner, "SELECT count(*) FROM public.upg_src WHERE payload = 'x'"),
                         "every row is processed exactly once across the upgrade");
+                long completedAfter = scalar(owner,
+                        "SELECT count(*) FROM dml_utils_data.migration_boundary AS b"
+                                + " WHERE b.run_id = " + runId
+                                + "   AND b.completed_at IS NOT NULL"
+                                + "   AND EXISTS (SELECT 1 FROM dml_utils_data.migration_boundary AS next"
+                                + "               WHERE next.run_id = b.run_id"
+                                + "                 AND next.boundary_no = b.boundary_no + 1)");
+                long rowsAfter = scalar(owner,
+                        "SELECT coalesce(sum(b.rows_affected), 0)::bigint"
+                                + " FROM dml_utils_data.migration_boundary AS b"
+                                + " WHERE b.run_id = " + runId
+                                + "   AND b.completed_at IS NOT NULL"
+                                + "   AND EXISTS (SELECT 1 FROM dml_utils_data.migration_boundary AS next"
+                                + "               WHERE next.run_id = b.run_id"
+                                + "                 AND next.boundary_no = b.boundary_no + 1)");
                 assertEquals(1, DSL.using(owner, SQLDialect.POSTGRES).fetchCount(MIGRATION_RUN,
                                 MIGRATION_RUN.RUN_ID.eq(runId)
                                         .and(MIGRATION_RUN.COMPLETED_AT.isNotNull())
                                         .and(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED
-                                                .eq(MIGRATION_RUN.TOTAL_CHUNKS))),
-                        "the resumed run completes");
+                                                .eq(MIGRATION_RUN.TOTAL_CHUNKS))
+                                        .and(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED
+                                                .eq(completedAfter))
+                                        .and(MIGRATION_RUN.TOTAL_ROWS_AFFECTED
+                                                .eq(rowsAfter))),
+                        "the resumed run completes with exact boundary-derived totals");
+                DSLContext finalOwnerDsl = DSL.using(owner, SQLDialect.POSTGRES);
+                var progressAfter = Routines.migrationRunProgress(
+                        finalOwnerDsl.configuration(), runId).getFirst();
+                assertEquals(completedAfter, progressAfter.getCompletedChunks(),
+                        "finalized progress reports every completed chunk");
+                assertEquals(rowsAfter, progressAfter.getTotalRowsAffected(),
+                        "finalized progress reports every completed row");
+                assertEquals(completedAfter, Routines.migrationRunSummary(
+                                finalOwnerDsl.configuration(), label).getFirst()
+                        .getTotalChunksCompleted(),
+                        "finalized summary reports every completed chunk");
+                assertEquals(1, scalar(owner,
+                                "SELECT count(*) FROM dml_utils_data.migration_run_worker_progress"
+                                        + " WHERE run_id = " + runId
+                                        + "   AND worker_pid = 0"
+                                        + "   AND completed_chunks = " + completedAfter
+                                        + "   AND rows_affected = " + rowsAfter),
+                        "finalization leaves one exact reconciliation shard");
             }
         } finally {
             dropDatabase(database);

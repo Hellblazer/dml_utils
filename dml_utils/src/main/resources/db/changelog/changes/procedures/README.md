@@ -177,8 +177,10 @@ worker completions promptly; a larger value polls less often, cutting coordinato
 CPU for long-running chunks at the cost of added detection latency. It must be
 positive: `0` is rejected because `pg_background_wait_any` treats a non-positive
 timeout as wait-forever. Each completed boundary records the statement's
-`ROW_COUNT` in `migration_boundary.rows_affected` and advances
-`migration_run.total_rows_affected` in the same transaction.
+`ROW_COUNT` in `migration_boundary.rows_affected` and increments the current
+worker's `migration_run_worker_progress` shard in the same transaction; the
+shared `migration_run` totals are finalized from completed boundaries by
+`complete_migration_run`.
 
 Because the procedure `COMMIT`s, it must be `CALL`ed at top level: not inside an
 explicit transaction block (`BEGIN ... COMMIT`), not from a function, and not

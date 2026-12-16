@@ -292,10 +292,8 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
      * @return the completed chunk count
      */
     private long completedChunks(String label) {
-        Long completed = dsl.select(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED).from(MIGRATION_RUN)
-                .where(MIGRATION_RUN.LABEL.eq(label))
-                .fetchOne(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED);
-        return completed == null ? 0 : completed;
+        Long runId = dsl.fetchValue(MIGRATION_RUN.RUN_ID, MIGRATION_RUN.LABEL.eq(label));
+        return runId == null ? 0L : completedChunkStarts(runId);
     }
 
     /**

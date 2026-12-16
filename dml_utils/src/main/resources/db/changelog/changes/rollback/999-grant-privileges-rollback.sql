@@ -25,7 +25,7 @@ REVOKE USAGE ON DOMAIN dml_utils_data.non_null_element_text_array FROM dml_utils
 REVOKE USAGE ON DOMAIN dml_utils_data.non_null_element_name_array FROM dml_utils_caller;
 REVOKE USAGE ON TYPE dml_utils_data.migration_key FROM dml_utils_caller;
 REVOKE USAGE ON TYPE dml_utils_data.chunking_strategy FROM dml_utils_caller;
--- The four migration table row types are the exception: PostgreSQL does not apply
+-- The five migration table row types are the exception: PostgreSQL does not apply
 -- default ACLs to the implicit composite type of a table, so PUBLIC really does
 -- have the built-in USAGE before 999. Restore it here, alongside the caller
 -- revoke.
@@ -37,10 +37,13 @@ GRANT USAGE ON TYPE dml_utils_data.migration_error TO public;
 REVOKE USAGE ON TYPE dml_utils_data.migration_error FROM dml_utils_caller;
 GRANT USAGE ON TYPE dml_utils_data.migration_run_leaf TO public;
 REVOKE USAGE ON TYPE dml_utils_data.migration_run_leaf FROM dml_utils_caller;
+GRANT USAGE ON TYPE dml_utils_data.migration_run_worker_progress TO public;
+REVOKE USAGE ON TYPE dml_utils_data.migration_run_worker_progress FROM dml_utils_caller;
 REVOKE SELECT, INSERT, UPDATE, DELETE ON dml_utils_data.migration_run FROM dml_utils_caller;
 REVOKE SELECT, INSERT, UPDATE, DELETE ON dml_utils_data.migration_boundary FROM dml_utils_caller;
 REVOKE SELECT, INSERT, UPDATE, DELETE ON dml_utils_data.migration_error FROM dml_utils_caller;
 REVOKE SELECT, INSERT, UPDATE, DELETE ON dml_utils_data.migration_run_leaf FROM dml_utils_caller;
+REVOKE SELECT, INSERT, UPDATE, DELETE ON dml_utils_data.migration_run_worker_progress FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.migration_chunk_render_inputs(
     dml_utils_data.non_null_bigint,
     dml_utils_data.non_negative_bigint,
@@ -70,6 +73,9 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.complete_migration_boundary(
     dml_utils_data.non_negative_bigint
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.complete_migration_run(dml_utils_data.non_null_bigint) FROM dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.reconcile_migration_run_progress(
+    dml_utils_data.non_null_bigint
+    ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.mark_migration_run_cancelled(
     dml_utils_data.non_null_bigint
     ) FROM dml_utils_caller;

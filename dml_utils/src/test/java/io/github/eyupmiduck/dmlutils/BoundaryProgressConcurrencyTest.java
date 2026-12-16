@@ -1,0 +1,373 @@
+package io.github.eyupmiduck.dmlutils;
+
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationRunProgressRecord;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationRunSummaryRecord;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.sql.Connection;
+import java.sql.Statement;
+import java.time.OffsetDateTime;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunWorkerProgress.MIGRATION_RUN_WORKER_PROGRESS;
+import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+/**
+ * Verifies deterministic high-concurrency progress behavior: completing a chunk
+ * never waits on the shared {@code migration_run} row, multi-worker shard rows
+ * aggregate exactly to the authoritative completed boundaries before and after
+ * finalization, paused runs stay consistent, and failed runs leave no orphan
+ * shard state.
+ */
+class BoundaryProgressConcurrencyTest extends PostgresTestBase {
+
+    private static final String DONE_TEMPLATE =
+            "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>";
+
+    /**
+     * Resets the migration metadata and bigint fixture between tests.
+     */
+    @BeforeEach
+    void reset() {
+        resetRunsAndBigint();
+    }
+
+    /**
+     * A packed-looking server may cap background workers below 16; exercise the
+     * requested thread count up to the live {@code max_worker_processes}.
+     */
+    private int threadsUpTo(int requested) {
+        int max = dsl.fetchOne("SELECT current_setting('max_worker_processes')::int")
+                .get(0, Integer.class);
+        return Math.min(requested, max);
+    }
+
+    /**
+     * Holding the shared migration_run row {@code FOR UPDATE} does not stop an
+     * existing worker shard from completing further boundaries: the boundary and
+     * shard update under a short lock_timeout, the run row stays locked and
+     * untouched, and finalization succeeds only after the lock is released.
+     *
+     * @throws Exception if a connection or assertion fails
+     */
+    @Test
+    void boundaryCompletionDoesNotWaitOnALockedMigrationRunRow() throws Exception {
+        seedBigint(1, 2, 3, 4);
+        String label = uniqueLabel("lock-run-row");
+        long runId = populateSingleRelation(label, DONE_TEMPLATE, 1);
+
+        try (Connection worker = openTestConnection();
+             Connection blocker = openTestConnection()) {
+            worker.setAutoCommit(true);
+            blocker.setAutoCommit(false);
+            int workerPid = backendPid(worker);
+
+            // Create this worker's own shard first (the first completion also
+            // establishes the FK reference); subsequent per-chunk completions must
+            // only touch that shard row, not the shared run row.
+            completeBoundaryOn(worker, runId, 0L, 2L);
+            OffsetDateTime runUpdatedAt = migrationRun(runId).getUpdatedAt();
+            assertEquals(1L, shardCompletedChunks(runId, workerPid));
+
+            DSL.using(blocker, SQLDialect.POSTGRES).selectOne()
+                    .from(MIGRATION_RUN)
+                    .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                    .forUpdate()
+                    .execute();
+            try (Connection probe = openTestConnection()) {
+                // The blocker owns the row; a non-blocking FOR UPDATE NOWAIT from
+                // another session must fail, proving the lock is still held.
+                assertThrows(org.jooq.exception.DataAccessException.class, () ->
+                        DSL.using(probe, SQLDialect.POSTGRES).selectOne()
+                                .from(MIGRATION_RUN)
+                                .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                                .forUpdate()
+                                .noWait()
+                                .execute());
+            }
+
+            try (Statement timeout = worker.createStatement()) {
+                timeout.execute("SET lock_timeout = '250ms'");
+                timeout.execute("SET statement_timeout = '2s'");
+            }
+            completeBoundaryOn(worker, runId, 1L, 3L);
+            completeBoundaryOn(worker, runId, 2L, 4L);
+
+            assertEquals(3L, shardCompletedChunks(runId, workerPid),
+                    "the locked run row did not block the worker's second/third completions");
+            assertEquals(9L, shardRowsAffected(runId, workerPid));
+            assertTrue(boundaryCompleted(runId, 1L));
+            assertTrue(boundaryCompleted(runId, 2L));
+            MigrationRunRecord lockedRun = migrationRun(runId);
+            assertEquals(runUpdatedAt, lockedRun.getUpdatedAt(),
+                    "chunk completion did not update the shared run row");
+            assertEquals(0L, lockedRun.getTotalChunksCompleted());
+            assertEquals(0L, lockedRun.getTotalRowsAffected());
+
+            blocker.rollback();
+        }
+
+        // Finalization legitimately needs the run row and completes after the lock
+        // is released, deriving exact totals from all four chunk starts.
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .completeMigrationBoundary(dsl.configuration(), runId, 3L,
+                        OffsetDateTime.now(), 5L);
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .completeMigrationRun(dsl.configuration(), runId);
+        MigrationRunRecord run = migrationRun(runId);
+        assertNotNull(run.getCompletedAt());
+        assertEquals(4L, run.getTotalChunksCompleted());
+        assertEquals(14L, run.getTotalRowsAffected());
+        assertEquals(4L, progress(runId).getCompletedChunks());
+        assertEquals(14L, progress(runId).getTotalRowsAffected());
+    }
+
+    /**
+     * Multi-worker runs at 4 threads and at the highest available count up to 16
+     * complete every boundary exactly once, collapse to one exact reconciliation
+     * shard on finalization, and keep progress and summary consistent.
+     *
+     * @throws Exception if the run fails
+     */
+    @Test
+    void highThreadRunAggregatesShardsAndCompletesExactlyOnce() throws Exception {
+        int maxWorkers = dsl.fetchOne("SELECT current_setting('max_worker_processes')::int")
+                .get(0, Integer.class);
+        assertTrue(maxWorkers >= 4, "the test container must allow four workers");
+        Set<Integer> threadCounts = new LinkedHashSet<>();
+        threadCounts.add(4);
+        threadCounts.add(Math.min(16, maxWorkers));
+
+        String template = "UPDATE <driving_table>"
+                + " SET payload = (SELECT 'done' FROM pg_sleep(0.01))"
+                + " WHERE <chunking_clause>";
+        for (int threads : threadCounts) {
+            dsl.deleteFrom(MIGRATION_RUN).execute();
+            dsl.truncate(TEST_BIGINT).execute();
+            dsl.execute("INSERT INTO dml_utils_fixtures.test_bigint (id)"
+                    + " SELECT g FROM generate_series(1, 64) AS g");
+            String label = uniqueLabel("threads-" + threads);
+
+            Routines.runMigrationChunks(dsl.configuration(), template,
+                    TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
+                    1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+
+            long runId = runId(label);
+            MigrationRunRecord run = migrationRun(runId);
+            assertNotNull(run.getCompletedAt(), "the run completes at " + threads + " threads");
+            assertEquals(64L, run.getTotalChunks(), "64 chunks for 64 rows at chunk size 1");
+            assertEquals(64L, run.getTotalChunksCompleted(),
+                    "every chunk is finalized exactly once at " + threads + " threads");
+            assertEquals(64L, run.getTotalRowsAffected());
+            assertEquals(64L, completedChunkStarts(runId),
+                    "all 64 chunk-start boundaries are completed");
+            assertEquals(64L, completedChunkStartRows(runId));
+            assertEquals(64, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("done")),
+                    "every row was processed exactly once");
+
+            ShardTotals shards = shardTotals(runId);
+            assertTrue(shards.hasBaseline());
+            assertEquals(1L, shards.shardCount(),
+                    "finalization replaces per-worker shards with one exact baseline");
+            assertEquals(64L, shards.completedChunks());
+            assertEquals(64L, shards.rowsAffected());
+
+            MigrationRunProgressRecord progress = progress(runId);
+            assertEquals("completed", progress.getStatus());
+            assertEquals(64L, progress.getCompletedChunks());
+            assertEquals(64L, progress.getTotalRowsAffected());
+            assertEquals(100.0, progress.getPercentComplete(), 0.001);
+            MigrationRunSummaryRecord summary = Routines.migrationRunSummary(
+                    dsl.configuration(), label).getFirst();
+            assertEquals(64L, summary.getTotalChunksCompleted());
+            assertRunConsistent(runId);
+        }
+    }
+
+    /**
+     * During a paused multi-worker run the per-worker shard rows sum to the
+     * authoritative completed chunk-start boundaries, pause leaves the run
+     * resumable, and resuming completes and finalizes exactly.
+     *
+     * @throws Exception if the asynchronous run fails
+     */
+    @Test
+    void pausedMultiWorkerRunShardsAggregateToCompletedBoundaries() throws Exception {
+        int threads = threadsUpTo(4);
+        dsl.execute("INSERT INTO dml_utils_fixtures.test_bigint (id)"
+                + " SELECT g FROM generate_series(1, 24) AS g");
+        String template = "UPDATE <driving_table>"
+                + " SET payload = (SELECT 'done' FROM pg_sleep(0.05))"
+                + " WHERE <chunking_clause>";
+        String label = uniqueLabel("paused-shards");
+        CompletableFuture<Void> run = startCallAsync(context ->
+                Routines.runMigrationChunks(context.configuration(), template,
+                        TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
+                        1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+
+        long runId;
+        try {
+            runId = awaitRun(label);
+            for (int attempt = 0; attempt < 400; attempt++) {
+                if (run.isDone()) {
+                    break;
+                }
+                if (completedChunkStarts(runId) >= 2L) {
+                    break;
+                }
+                Thread.sleep(10);
+            }
+            assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
+            run.get(30, TimeUnit.SECONDS);
+
+            MigrationRunRecord paused = migrationRun(runId);
+            assertNotNull(paused.getPausedAt(), "the run is paused");
+            assertNull(paused.getCompletedAt(), "the paused run is incomplete");
+            long completed = completedChunkStarts(runId);
+            assertTrue(completed > 0, "at least one chunk completed before the pause");
+            assertTrue(completed < 24, "the pause leaves later chunks pending");
+
+            ShardTotals shards = shardTotals(runId);
+            assertTrue(shards.hasBaseline());
+            assertTrue(shards.shardCount() >= 2,
+                    "worker shard rows coexist with the baseline during the run");
+            assertEquals(completed, shards.completedChunks(),
+                    "paused shard chunks sum to completed chunk-start boundaries");
+            assertEquals(completedChunkStartRows(runId), shards.rowsAffected(),
+                    "paused shard rows sum to boundary rows_affected");
+            MigrationRunProgressRecord progress = progress(runId);
+            assertEquals("paused", progress.getStatus());
+            assertEquals(completed, progress.getCompletedChunks());
+            assertEquals(completedChunkStartRows(runId), progress.getTotalRowsAffected());
+            assertEquals(completed, Routines.migrationRunSummary(dsl.configuration(), label)
+                    .getFirst().getTotalChunksCompleted());
+        } finally {
+            // Ensure a failed assertion cannot leave an asynchronous coordinator
+            // running into the next test.
+            cleanUpRunCall(label, run);
+        }
+
+        Routines.resumeMigrationRun(dsl.configuration(), label);
+        Routines.runMigrationChunks(dsl.configuration(), template,
+                TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
+                1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+
+        MigrationRunRecord completed = migrationRun(runId);
+        assertNotNull(completed.getCompletedAt());
+        assertEquals(24L, completed.getTotalChunksCompleted());
+        assertEquals(24L, completed.getTotalRowsAffected());
+        assertEquals(1L, shardTotals(runId).shardCount(),
+                "finalization replaces the paused worker shards with one baseline");
+        assertRunConsistent(runId);
+    }
+
+    /**
+     * A failed multi-worker run keeps progress equal to its completed boundaries
+     * and shard aggregate, records the error, and leaves no worker lock or shard
+     * orphan behind after archive/delete cleanup.
+     *
+     * @throws Exception if setup or cleanup fails
+     */
+    @Test
+    void failedRunLeavesConsistentProgressAndCleansUpShards() throws Exception {
+        int threads = threadsUpTo(4);
+        dsl.execute("INSERT INTO dml_utils_fixtures.test_bigint (id)"
+                + " SELECT g FROM generate_series(1, 16) AS g");
+        String template = "UPDATE <driving_table> SET payload = CASE"
+                + " WHEN id = 9 THEN (id / 0)::text ELSE 'done' END"
+                + " WHERE <chunking_clause>";
+        String label = uniqueLabel("failed-shards");
+
+        assertSqlState("22012", () -> Routines.runMigrationChunks(dsl.configuration(),
+                template, TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
+                1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+
+        long runId = runId(label);
+        MigrationRunRecord failed = migrationRun(runId);
+        assertNull(failed.getCompletedAt(), "the failed run is incomplete");
+        long completed = completedChunkStarts(runId);
+        assertTrue(completed > 0 && completed < 16,
+                "some chunks committed before the failure");
+        ShardTotals shards = shardTotals(runId);
+        assertTrue(shards.hasBaseline());
+        assertEquals(completed, shards.completedChunks(),
+                "failed run shard chunks equal completed chunk starts");
+        assertEquals(completedChunkStartRows(runId), shards.rowsAffected());
+        MigrationRunProgressRecord progress = progress(runId);
+        assertEquals(completed, progress.getCompletedChunks());
+        assertEquals(completedChunkStartRows(runId), progress.getTotalRowsAffected());
+        assertEquals(completed, Routines.migrationRunSummary(dsl.configuration(), label)
+                .getFirst().getTotalChunksCompleted());
+        assertEquals(0, dsl.fetchCount(TEST_BIGINT,
+                        TEST_BIGINT.ID.eq(9L).and(TEST_BIGINT.PAYLOAD.eq("done"))),
+                "the failing row was not processed");
+        assertTrue(shards.shardCount() >= 2,
+                "the failed run retains its baseline and worker shard rows until cleanup");
+
+        Routines.cancelMigrationRun(dsl.configuration(), label);
+        assertEquals("cancelled", progress(runId).getStatus());
+        assertEquals(completed, progress(runId).getCompletedChunks());
+        Routines.archiveMigrationRun(dsl.configuration(), label);
+        assertEquals(1L, Routines.deleteArchivedMigrationRuns(
+                dsl.configuration(), label, 1000));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN_WORKER_PROGRESS,
+                        MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId)),
+                "cleanup removes every shard row for the failed run");
+    }
+
+    /**
+     * Makes a direct call to complete_migration_boundary on a test connection.
+     *
+     * @param connection   the worker session
+     * @param runId        the run id
+     * @param boundaryNo   the boundary number
+     * @param rowsAffected the row count
+     */
+    private void completeBoundaryOn(Connection connection, long runId,
+                                    long boundaryNo, long rowsAffected) {
+        DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .completeMigrationBoundary(context.configuration(), runId, boundaryNo,
+                        OffsetDateTime.now(), rowsAffected);
+    }
+
+    private long shardCompletedChunks(long runId, int workerPid) {
+        Long value = dsl.select(MIGRATION_RUN_WORKER_PROGRESS.COMPLETED_CHUNKS)
+                .from(MIGRATION_RUN_WORKER_PROGRESS)
+                .where(MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId))
+                .and(MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID.eq(workerPid))
+                .fetchOne(MIGRATION_RUN_WORKER_PROGRESS.COMPLETED_CHUNKS);
+        return value == null ? 0L : value;
+    }
+
+    private long shardRowsAffected(long runId, int workerPid) {
+        Long value = dsl.select(MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED)
+                .from(MIGRATION_RUN_WORKER_PROGRESS)
+                .where(MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId))
+                .and(MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID.eq(workerPid))
+                .fetchOne(MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED);
+        return value == null ? 0L : value;
+    }
+
+    private MigrationRunProgressRecord progress(long runId) {
+        return Routines.migrationRunProgress(dsl.configuration(), runId).getFirst();
+    }
+}

@@ -72,7 +72,8 @@ class PrivilegeTest extends PrivilegeContract {
                 new TypeRef("dml_utils_data", "migration_run"),
                 new TypeRef("dml_utils_data", "migration_boundary"),
                 new TypeRef("dml_utils_data", "migration_error"),
-                new TypeRef("dml_utils_data", "migration_run_leaf"));
+                new TypeRef("dml_utils_data", "migration_run_leaf"),
+                new TypeRef("dml_utils_data", "migration_run_worker_progress"));
     }
 
     /**
@@ -92,7 +93,8 @@ class PrivilegeTest extends PrivilegeContract {
     @Test
     void callerCanSelectTheMigrationTables() {
         for (String table : List.of("migration_run", "migration_boundary",
-                "migration_error", "migration_run_leaf")) {
+                "migration_error", "migration_run_leaf",
+                "migration_run_worker_progress")) {
             assertEquals(Boolean.TRUE, dsl.fetchOne(
                                     "SELECT pg_catalog.has_table_privilege(?, ?, 'SELECT')",
                                     PostgresTestBase.TEST_USER, "dml_utils_data." + table)

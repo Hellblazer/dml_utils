@@ -50,19 +50,27 @@ BEGIN
             USING ERRCODE = 'P0C02';
     END IF;
 
-    -- Keep both counters in the same transaction as the boundary completion so
-    -- they cannot drift from the completed boundaries.
-    UPDATE dml_utils_data.migration_run
-    SET total_chunks_completed = total_chunks_completed + 1,
-        total_rows_affected    = total_rows_affected + i_rows_affected
-    WHERE run_id = i_run_id;
+    -- Keep the worker's own progress shard in the same transaction as the
+    -- boundary completion so they cannot drift, without touching the shared
+    -- migration_run row. The shard key is this backend's PID: live workers
+    -- cannot share it, and a later backend that reuses a finished PID updates
+    -- the same row cumulatively because a completed chunk is never un-completed.
+    -- The ON CONFLICT update is safe even for consecutive completions from the
+    -- same worker (each sees its committed row) and never loses an increment.
+    INSERT INTO dml_utils_data.migration_run_worker_progress AS progress
+        (run_id, worker_pid, completed_chunks, rows_affected)
+    VALUES (i_run_id, pg_catalog.pg_backend_pid(), 1, i_rows_affected)
+    ON CONFLICT (run_id, worker_pid) DO UPDATE
+        SET completed_chunks = progress.completed_chunks + 1,
+            rows_affected    = progress.rows_affected + EXCLUDED.rows_affected;
 END;
 $$;
 
 COMMENT ON FUNCTION dml_utils_lib.complete_migration_boundary IS
     'Records started_at/completed_at and rows_affected for one pending boundary '
-        'and advances the run''s completed-chunk and total-rows-affected counters '
-        'in the same transaction. The pending/cancelled guards make a second call '
-        'a P0C02 error without double-incrementing the counters. SECURITY DEFINER '
-        'because the caller-owned chunk worker intentionally has no metadata write '
-        'privileges.';
+        'and atomically increments the current worker''s progress shard '
+        '(migration_run_worker_progress keyed by pg_backend_pid()) in the same '
+        'transaction; the shared migration_run row is never updated per chunk. '
+        'The pending/cancelled guards make a second call a P0C02 error without '
+        'double-incrementing the shard. SECURITY DEFINER because the caller-owned '
+        'chunk worker intentionally has no metadata write privileges.';

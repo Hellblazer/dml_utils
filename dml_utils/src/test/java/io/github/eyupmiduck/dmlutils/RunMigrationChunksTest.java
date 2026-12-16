@@ -342,7 +342,7 @@ class RunMigrationChunksTest extends PostgresTestBase {
         long runId = runId(label);
         assertEquals(4L, totalChunks(runId), "four chunks for 4 rows at chunk size 1");
         // Rows 1 and 2 complete, then the chunk for row 3 fails and the run stops.
-        assertEquals(2L, totalChunksCompleted(runId),
+        assertEquals(2L, completedChunkStarts(runId),
                 "only the two chunks before the failure should be counted");
     }
 

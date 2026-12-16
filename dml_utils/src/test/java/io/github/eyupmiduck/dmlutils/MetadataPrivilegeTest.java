@@ -15,6 +15,7 @@ import java.time.OffsetDateTime;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunWorkerProgress.MIGRATION_RUN_WORKER_PROGRESS;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestNoPk.TEST_NO_PK;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestOrderedKey.TEST_ORDERED_KEY;
@@ -58,6 +59,11 @@ class MetadataPrivilegeTest extends PostgresTestBase {
                     .set(MIGRATION_RUN.LABEL, MIGRATION_RUN.LABEL)
                     .execute());
             assertSqlState("42501", () -> caller.deleteFrom(MIGRATION_BOUNDARY).execute());
+            assertSqlState("42501", () -> caller.update(MIGRATION_RUN_WORKER_PROGRESS)
+                    .set(MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED, 1L)
+                    .execute());
+            assertSqlState("42501", () -> caller.deleteFrom(MIGRATION_RUN_WORKER_PROGRESS)
+                    .execute());
         }
     }
 
@@ -159,7 +165,7 @@ class MetadataPrivilegeTest extends PostgresTestBase {
 
     /**
      * The completion helper is idempotent: a second direct call fails without
-     * incrementing either run counter twice.
+     * incrementing its worker progress shard or the run counters twice.
      */
     @Test
     void completeBoundaryDoesNotDoubleIncrement() {
@@ -169,15 +175,20 @@ class MetadataPrivilegeTest extends PostgresTestBase {
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.completeMigrationBoundary(
                 dsl.configuration(), runId, 0L, OffsetDateTime.now(), 3L);
-        assertEquals(1L, totalCompleted(runId));
-        assertEquals(3L, totalRowsAffected(runId));
+        ShardTotals first = shardTotals(runId);
+        assertEquals(1L, first.completedChunks());
+        assertEquals(3L, first.rowsAffected());
+        assertEquals(0L, totalCompleted(runId),
+                "chunk completion leaves the shared run counter to finalization");
         assertTrue(boundaryCompleted(runId, 0));
 
         assertSqlState("P0C02", () ->
                 io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.completeMigrationBoundary(
                         dsl.configuration(), runId, 0L, OffsetDateTime.now(), 7L));
-        assertEquals(1L, totalCompleted(runId), "the failed second completion must not count");
-        assertEquals(3L, totalRowsAffected(runId),
+        ShardTotals second = shardTotals(runId);
+        assertEquals(1L, second.completedChunks(),
+                "the failed second completion must not count");
+        assertEquals(3L, second.rowsAffected(),
                 "the failed second completion must not change the row count");
         assertEquals(3L, dsl.select(MIGRATION_BOUNDARY.ROWS_AFFECTED)
                         .from(MIGRATION_BOUNDARY)

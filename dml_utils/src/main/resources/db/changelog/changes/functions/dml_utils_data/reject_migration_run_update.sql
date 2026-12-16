@@ -44,8 +44,10 @@ BEGIN
     -- boundaries), so populate_migration_boundaries writes it in the same
     -- statement that sets boundaries_calculated_at. Freeze it from then on: the
     -- boundaries it counts are never recomputed, so a later change would
-    -- invalidate the completed <= total invariant. total_chunks_completed stays
-    -- mutable; the chunk workers advance it.
+    -- invalidate the completed <= total invariant. total_chunks_completed and
+    -- total_rows_affected stay mutable: chunk completion no longer advances
+    -- them, and complete_migration_run writes the exact boundary-derived final
+    -- totals atomically with completed_at.
     IF NEW.total_chunks IS DISTINCT FROM OLD.total_chunks
         AND OLD.boundaries_calculated_at IS NOT NULL
     THEN
@@ -158,4 +160,6 @@ COMMENT ON FUNCTION dml_utils_data.reject_migration_run_update IS
         'allows paused_at to be set or cleared on an unfinished, non-cancelled run, '
         'rejects pausing a terminal run, rejects a paused run that is also archived, '
         'and rejects rewriting a non-NULL paused_at; '
-        'migration_run.total_chunks_completed stays mutable.';
+        'migration_run.total_chunks_completed and '
+        'migration_run.total_rows_affected stay mutable because finalization '
+        'writes their exact boundary-derived values with completed_at.';

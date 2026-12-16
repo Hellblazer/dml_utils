@@ -190,9 +190,7 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
      * @return the completed chunk count
      */
     private long completedChunks(long runId) {
-        Long completed = dsl.fetchValue(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED,
-                MIGRATION_RUN.RUN_ID.eq(runId));
-        return completed == null ? 0L : completed;
+        return completedChunkStarts(runId);
     }
 
     /**

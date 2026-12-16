@@ -180,12 +180,32 @@ NULL is rejected (`23514`).
 
 `run_migration_worker` captures the executed statement's `ROW_COUNT` and
 `complete_migration_boundary` writes it to `migration_boundary.rows_affected`
-while advancing `migration_run.total_chunks_completed` and
-`migration_run.total_rows_affected` in the same transaction. A completed chunk
-that matched no rows records `0`; a failed chunk rolls the whole transaction
-back, so a retried chunk counts once. For a `run_function_over_table` template (`SELECT fn(...) FROM ...`), `ROW_COUNT`
+while atomically incrementing the current worker's shard row in
+`migration_run_worker_progress` (keyed by the run id and `pg_backend_pid()`) in
+the same transaction. It does **not** update the shared `migration_run` row per
+chunk. `migration_boundary` is the authoritative completion record; completed
+chunk starts (boundaries with a following boundary; the terminal high-water
+boundary is not a chunk) determine the exact totals. A completed chunk that
+matched no rows records `0`; a failed chunk rolls the whole transaction back,
+so a retried chunk counts once and neither the boundary nor its shard advances.
+For a `run_function_over_table` template (`SELECT fn(...) FROM ...`), `ROW_COUNT`
 is the number of rows returned by the
 SELECT, i.e. the number passed to the function.
+
+`migration_run_progress` and `migration_run_summary` read the sum of a run's
+progress shards as a bounded-size fast path when the run carries its reserved
+reconciliation/baseline shard (`worker_pid = 0`). A new run receives a zero
+baseline row in its creation transaction; a legacy run without one (or a run
+whose shards are missing/stale) falls back read-only to exact counts and rows
+derived from completed chunk-start boundaries. `reconcile_migration_run_progress`
+backfills a legacy run's baseline from those boundaries at resume or before the
+coordinator launches workers, discarding any partial shard rows.
+`complete_migration_run` recomputes exact totals from the boundaries, writes
+them to `migration_run.total_chunks_completed`, `migration_run.total_rows_affected`
+and `completed_at` atomically, and replaces every shard with one exact baseline
+row, so progress and summary agree with the finalized counters after completion.
+`migration_run`'s progress counter columns are therefore finalized summary
+state, not updated per chunk.
 
 `dml_utils.migration_run_progress(i_run_id)` derives `status`
 (`archived`/`cancelled`/`completed`/`paused`/`calculating`/`active`), percent
@@ -559,9 +579,10 @@ RETURNS bigint
 ```
 
 `SECURITY DEFINER`. Clears `paused_at` on the active unfinished, non-cancelled
-run for the label, if any, and returns its `run_id`. Resuming a run that is not
-paused is a no-op that still returns its id; a terminal or absent run returns
-NULL. Like pause, it reads the active run `FOR NO KEY UPDATE`, so a concurrent pause
+run for the label, if any, and returns its `run_id`; backfills a legacy run's
+reconciliation/baseline progress shard from completed boundaries when needed.
+Resuming a run that is not paused is a no-op that still returns its id; a
+terminal or absent run returns NULL. Like pause, it reads the active run `FOR NO KEY UPDATE`, so a concurrent pause
 cannot commit between the decision and the result. Call `run_migration_chunks` again with the same label to continue; a
 partition-wise run resumes at its first `pending`/`failed` leaf and an
 already-calculated leaf is never recalculated.
@@ -645,8 +666,13 @@ number of boundaries (chunk starts plus
 the terminal boundary), how many are completed, and the number of recorded
 errors. Use `migration_errors` to list the errors themselves.
 
+`total_chunks_completed` comes from the summed per-worker progress shards when
+the run has its reconciliation/baseline shard (and, once completed, the
+finalized run totals agree with it), otherwise from authoritative completed
+chunk-start boundaries, matching `migration_run_progress`.
+
 For a partition-wise run it also reports the stored `partition_wise` flag, the
-run's `total_chunks`/`total_chunks_completed` counters, and the manifest leaf
+run's `total_chunks`/`total_chunks_completed` totals, and the manifest leaf
 counts: `leaf_count`, `leaves_calculated`, `leaves_failed` and
 `leaves_pending` (the latter includes leaves left `calculating` by a failed
 worker). A non-partition-wise run has no manifest, so its leaf counts are zero.
@@ -688,6 +714,14 @@ RETURNS TABLE
 the derived run state, with this precedence: `archived`, `cancelled`,
 `completed`, `paused`, `calculating` (boundaries not yet finalized) and
 `active`.
+
+`completed_chunks` and `total_rows_affected` are summed from the run's progress
+shards when its reconciliation/baseline shard is present (and, for a completed
+run, the finalized `migration_run` totals agree with the shard sum); otherwise
+they are derived read-only from authoritative completed chunk-start boundaries,
+so legacy runs, missing/stale shards and inconsistent finalized metadata still
+report exact totals. Progress functions never lock or update the run or shard
+rows.
 
 `percent_complete` is the completed fraction of `total_chunks`: an empty run
 whose boundaries are calculated reports `100`, and a run whose boundaries are
@@ -780,16 +814,44 @@ leaf or terminal snapshot raises `55000`.
 
 ### `dml_utils_lib.complete_migration_boundary(i_run_id, i_boundary_no, i_started_at, i_rows_affected)`
 
-`SECURITY DEFINER`. Marks a claimed boundary complete with its row count,
-refusing a second completion.
+`SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`. Marks a claimed
+boundary complete with its row count, refusing a second completion with `P0C02`
+without changing the boundary or shard. In the same transaction it upserts only
+the current backend's progress shard (`worker_pid = pg_backend_pid()`) with
+`completed_chunks + 1` and `rows_affected + i_rows_affected`; the shared
+`migration_run` row is not touched. A failed chunk rolls boundary, shard and
+chunk DML back together; sequential PID reuse updates the same shard
+cumulatively because completed chunks are never un-completed.
 
 ### `dml_utils_lib.complete_migration_run(i_run_id)`
 
-`SECURITY DEFINER`. Completes a run only when `boundaries_calculated_at` is set,
-the counters cover `total_chunks`, and no chunk-start boundary (a pending
-boundary with a following boundary) remains incomplete; clears any pause in the
-same update. The terminal high-water boundary is not a chunk and does not veto
-completion.
+`SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`. Completes a run only
+when `boundaries_calculated_at` is set, the number of completed chunk-start
+boundaries equals `total_chunks`, and no chunk-start boundary (a pending boundary
+with a following boundary) remains incomplete; clears any pause in the same
+update. It derives the exact completed-chunk and rows-affected totals from the
+completed chunk-start `migration_boundary` rows (the terminal high-water boundary
+is not a chunk), writes them to `migration_run` atomically with `completed_at`,
+and replaces every progress shard with one exact reconciliation shard
+(`worker_pid = 0`). Idempotent, leaves a cancelled run unchanged.
+
+### `dml_utils_lib.reconcile_migration_run_progress(i_run_id)`
+
+```sql
+i_run_id dml_utils_data.non_null_bigint
+RETURNS void
+```
+
+`SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`. Backfills the
+reserved reconciliation/baseline progress shard (`worker_pid = 0`) of a run that
+has none with exact completed-chunk and rows-affected totals derived from
+completed chunk-start `migration_boundary` rows, discarding any stale or partial
+progress shards in the same transaction. A run created under the sharded
+protocol already has its zero baseline row, so this is a no-op; concurrent calls
+serialize on the `migration_run` row and only one writes. Called when resuming a
+run and by the coordinator before launching workers, so an upgraded legacy run
+becomes shard-backed without double counting across attempts, thread changes or
+PID reuse.
 
 ### `dml_utils_lib.mark_migration_run_cancelled(i_run_id)`
 
@@ -2842,8 +2904,7 @@ granted to no one). The `BEFORE UPDATE ... FOR EACH ROW` trigger on
 filepath) when its boundaries are computed. It also freezes `started_at` once
 set, and `total_chunks` once `boundaries_calculated_at` is set (the two are
 written together);
-`total_chunks_completed` and `total_rows_affected` stay mutable for the chunk
-workers. It allows `paused_at` to be set or cleared on an unfinished,
+`total_chunks_completed` and `total_rows_affected` remain mutable because finalization writes their exact boundary-derived values atomically with `completed_at`. It allows `paused_at` to be set or cleared on an unfinished,
 non-cancelled run, rejects pausing a terminal run, rejects a paused run that is
 also archived, and rejects rewriting a non-NULL `paused_at`. `cancelled_at`,
 `completed_at` and `archived_at` are set once: rewriting or clearing any of them

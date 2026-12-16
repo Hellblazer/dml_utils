@@ -405,6 +405,9 @@ The baseline (before implementation) is recorded in
 the post-implementation sweep (`dml-azl.12`) is in
 [`after.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md).
 The design probe numbers are in [ADR 0007](../adr/0007-chunk-execution-in-long-lived-workers.md).
+The follow-up fix for the shared completion-row contention measured in the
+post-implementation sweep is recorded in
+[ADR 0008: Boundary-authoritative progress with sharded worker counters](../adr/0008-boundary-authoritative-progress.md).
 
 ## Suggested work items
 
