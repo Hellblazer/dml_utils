@@ -198,9 +198,13 @@ reconciliation and finalization helpers whose `search_path` is pinned to
 - Chunk completion updates one boundary row and one per-worker shard row in the
   chunk transaction; the shared `migration_run` row is untouched per chunk.
   Workers no longer queue on the same tuple/transactionid while holding a chunk
-  snapshot, which is expected to bound high-thread `backend_xmin` age and
-  snapshot duration. The post-fix benchmark sweep (`dml-kwh.8`/`dml-kwh.9`)
-  measures this and checks no regression at 1/4 threads and 10,000-row chunks.
+  snapshot. The post-fix sweep (`dml-kwh.9`, see
+  [`worker-progress-shards.md`](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md))
+  measured zero sampled lock waiters (including `migration_run` tuple and
+  transactionid waits) in all 180 runs, bounded worker snapshot durations
+  (max 41.3 ms overall; 9.9 ms at 16 threads), and 16-thread `primary_key` total
+  speedups of 1.21x-5.39x over the first after sweep with no regression at
+  1-thread fixed overhead or 10,000-row `insert`.
 - Schema changes are additive: new table, comments, set_updated_at trigger,
   grants and rollback files; existing public API signatures and output columns
   are unchanged except internal metadata columns now hold finalized totals.
@@ -211,12 +215,13 @@ reconciliation and finalization helpers whose `search_path` is pinned to
   delete filter; no orphan shards remain after deletion.
 - The `dml-kwh.8` benchmark metrics add worker snapshot-duration and
   migration-run lock-wait fields to `benchmark-stats.csv` while preserving old
-  CSVs; `dml-kwh.9` runs the post-fix sweep against the existing benchmark
-  harness with a non-overwriting results directory.
+  CSVs; `dml-kwh.9` ran the post-fix sweep against the existing benchmark
+  harness with a non-overwriting results directory. Its remaining one-chunk
+  `blocks`/`noop` planning-overhead limitation is tracked in `dml-kwh.11`.
 
 ## Related
 
 - [ADR 0007: Chunk execution in long-lived `pg_background` workers](0007-chunk-execution-in-long-lived-workers.md)
-- [
-  `benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md`](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md)
-- Beads `dml-kwh` and `dml-azl.13`
+- [PR #297 after sweep](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md)
+- [Post-fix sweep (`dml-kwh.9`)](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
+- Beads `dml-kwh`, `dml-azl.13` and `dml-kwh.11`
