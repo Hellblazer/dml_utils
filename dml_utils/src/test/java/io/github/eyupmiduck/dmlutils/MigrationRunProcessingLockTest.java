@@ -175,6 +175,10 @@ class MigrationRunProcessingLockTest extends PostgresTestBase {
             assertTrue(Routines.migrationRunCoordinatorAlive(
                     dsl.configuration(), runId, oldPid));
         }
+        // JDBC close sends Terminate and returns before the server backend has
+        // necessarily exited; wait for it to leave pg_stat_activity so the lock
+        // release observation is not racing the backend teardown.
+        awaitWorkerGone(oldPid, 5000);
 
         assertFalse(Routines.migrationRunCoordinatorAlive(
                 dsl.configuration(), runId, oldPid), "a closed holder is not alive");
