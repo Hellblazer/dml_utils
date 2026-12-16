@@ -3,6 +3,7 @@ package io.github.eyupmiduck.dmlutils;
 import io.github.eyupmiduck.changelogvalidator.testing.ChangelogTestSupport;
 import io.github.eyupmiduck.changelogvalidator.testing.ProjectProfile;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationRunProgressRecord;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationRunSummaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationBoundaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.*;
@@ -32,6 +34,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
@@ -39,8 +43,7 @@ import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.Migration
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestCompositeMixed.TEST_COMPOSITE_MIXED;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestOrderedKey.TEST_ORDERED_KEY;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * dml_utils' PostgreSQL test base: the shared
@@ -106,7 +109,6 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
             POSTGRES_IMAGE, ChangelogTestSupport.MASTER_RESOURCE,
             DATABASE_CHANGELOG_TABLE, DATABASE_CHANGELOG_LOCK_TABLE, FIXTURES_RESOURCE,
             PostgresTestBase::installProjectExtensionsAndDdlUtils);
-
     /**
      * The one project profile, shared by this base and every contract so a
      * schema, role or directory rename cannot drift between them. The managed
@@ -129,7 +131,6 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
                     "dml_utils_fixtures", "ddl_utils", "ddl_utils_lib")
             .baselineChangelogs("db/changelog-install/ddl-utils/db/changelog/db.changelog-master.xml")
             .build();
-
     /**
      * The profile for the previous-release upgrade test: the plain dml_utils
      * master (not the install changelog) so it compares dml_utils with its own
@@ -140,6 +141,8 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
             .routineSchemas(TestSchemas.APPLICATION)
             .callerRole("dml_utils_caller")
             .build();
+    private static final Pattern VACUUM_TUPLES = Pattern.compile(
+            "tuples: (\\d+) removed, (\\d+) remain, (\\d+) are dead but not yet removable");
 
     /**
      * Installs the extensions the changelog's routines need into a database,
@@ -383,6 +386,18 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
                 "timestamptz position");
         assertEquals(id, boundary.getBoundaryId().getBigintValues()[1].longValue(),
                 "bigint position");
+    }
+
+    /**
+     * Returns a sorted copy of the values.
+     *
+     * @param values the values to sort
+     * @return the sorted copy
+     */
+    protected static List<String> sorted(List<String> values) {
+        List<String> copy = new ArrayList<>(values);
+        Collections.sort(copy);
+        return copy;
     }
 
     /**
@@ -736,6 +751,58 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
                 .fetchOne();
         assertNotNull(row, () -> "no migration run " + runId);
         return row;
+    }
+
+    /**
+     * Reads a run row by its label, failing when it is missing.
+     *
+     * @param label the run label
+     * @return the run record
+     */
+    protected MigrationRunRecord migrationRun(String label) {
+        MigrationRunRecord row = dsl.selectFrom(MIGRATION_RUN)
+                .where(MIGRATION_RUN.LABEL.eq(label))
+                .fetchOne();
+        assertNotNull(row, () -> "no migration run for label " + label);
+        return row;
+    }
+
+    /**
+     * Reads the single summary row for a label.
+     *
+     * @param label the run label
+     * @return the summary row
+     */
+    protected MigrationRunSummaryRecord runSummary(String label) {
+        List<MigrationRunSummaryRecord> summaries =
+                io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines
+                        .migrationRunSummary(dsl.configuration(), label);
+        assertEquals(1, summaries.size(), "the label has exactly one run");
+        return summaries.getFirst();
+    }
+
+    /**
+     * VACUUMs a fixture table as its owner and reads the tuple counts from the
+     * verbose output.
+     *
+     * @param table the table to vacuum
+     * @return the tuple counts
+     * @throws SQLException if the VACUUM fails
+     */
+    protected VacuumReading vacuumTable(Table<?> table) throws SQLException {
+        try (Connection owner = openOwnerConnection();
+             Statement statement = owner.createStatement()) {
+            statement.execute("VACUUM (VERBOSE) " + schema(table) + "." + name(table));
+            for (SQLWarning warning = statement.getWarnings(); warning != null;
+                 warning = warning.getNextWarning()) {
+                Matcher matcher = VACUUM_TUPLES.matcher(warning.getMessage());
+                if (warning.getMessage().contains(name(table) + "\"") && matcher.find()) {
+                    return new VacuumReading(Long.parseLong(matcher.group(1)),
+                            Long.parseLong(matcher.group(3)));
+                }
+            }
+        }
+        return fail("VACUUM (VERBOSE) printed no tuple counts for the driving table");
     }
 
     /**
@@ -1307,6 +1374,15 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         } catch (Exception ignored) {
             call.cancel(true);
         }
+    }
+
+    /**
+     * The tuple counts printed by one VACUUM.
+     *
+     * @param removed         dead rows removed
+     * @param notYetRemovable dead rows the VACUUM could not remove
+     */
+    protected record VacuumReading(long removed, long notYetRemovable) {
     }
 
     /**

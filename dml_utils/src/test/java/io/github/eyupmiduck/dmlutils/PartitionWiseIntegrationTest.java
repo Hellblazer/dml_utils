@@ -13,7 +13,6 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
-import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedHash.TEST_PARTITIONED_HASH;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedList.TEST_PARTITIONED_LIST;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedMulti.TEST_PARTITIONED_MULTI;
@@ -56,7 +55,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
 
         run("test_partitioned_empty", label, 2, 1, ChunkingStrategy.primary_key, null);
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertNotNull(run.getManifestSnapshottedAt(), "the empty manifest is snapshotted");
         assertNotNull(run.getBoundariesCalculatedAt(), "the run is finalized");
         assertNotNull(run.getCompletedAt(), "the zero-chunk run is complete");
@@ -90,7 +89,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
 
         run(HASH, label, 2, 1, ChunkingStrategy.primary_key, null);
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertNotNull(run.getCompletedAt());
         assertEquals(0L, run.getTotalChunks());
         assertEquals(2, leaves(run.getRunId()).size());
@@ -115,7 +114,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
 
         run(HASH, label, 2, 1, ChunkingStrategy.primary_key, null);
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertNotNull(run.getCompletedAt());
         assertTrue(run.getTotalChunks() > 0);
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_HASH,
@@ -138,7 +137,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
 
         run(LIST, label, 2, 1, ChunkingStrategy.primary_key, null);
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertNotNull(run.getCompletedAt());
         // leaf [1,2] has one start; leaf [3] has one start; plus the terminal.
         assertEquals(2L, run.getTotalChunks());
@@ -164,7 +163,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
 
         run(MULTI, label, 2, 1, ChunkingStrategy.primary_key, null);
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertNotNull(run.getCompletedAt());
         assertEquals(leaves(run.getRunId()).stream()
                         .mapToLong(MigrationRunLeafRecord::getBoundaryCount).sum(),
@@ -192,7 +191,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
 
         run(HASH, label, 1, 1, ChunkingStrategy.blocks, null);
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertNotNull(run.getCompletedAt());
         assertNull(run.getDrivingTableRelationFilepath());
         assertTrue(run.getTotalChunks() > 0);
@@ -221,7 +220,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
 
         run(PARTITIONED_RANGE, label, 3, 4, ChunkingStrategy.primary_key, null);
 
-        MigrationRunRecord run = run(label);
+        MigrationRunRecord run = migrationRun(label);
         assertNotNull(run.getCompletedAt());
         // 20 rows per leaf, chunk 3 -> 7 starts per leaf, plus the terminal.
         assertEquals(21L, run.getTotalChunks());
@@ -246,7 +245,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
                 .execute();
         String firstLabel = uniqueLabel("integration-detach-first");
         run(PARTITIONED_RANGE, firstLabel, 2, 1, ChunkingStrategy.primary_key, null);
-        assertNotNull(run(firstLabel).getCompletedAt());
+        assertNotNull(migrationRun(firstLabel).getCompletedAt());
 
         executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
                 + " DETACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
@@ -265,7 +264,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
         String secondLabel = uniqueLabel("integration-detach-second");
         run(PARTITIONED_RANGE, secondLabel, 2, 1, ChunkingStrategy.primary_key, null);
 
-        assertNotNull(run(secondLabel).getCompletedAt());
+        assertNotNull(migrationRun(secondLabel).getCompletedAt());
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
                 TEST_PARTITIONED_RANGE.PAYLOAD.ne("done")));
     }
@@ -315,7 +314,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
         assertEquals("failed", leaves.get(1).getState());
         assertEquals("55000", leaves.get(1).getErrorSqlstate());
         assertEquals("pending", leaves.get(2).getState());
-        assertNull(run(label).getBoundariesCalculatedAt());
+        assertNull(migrationRun(label).getBoundariesCalculatedAt());
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
                 TEST_PARTITIONED_RANGE.PAYLOAD.eq("done")));
 
@@ -325,7 +324,7 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
                 "the calculated leaf must not be recomputed");
         assertEquals(firstCalculatedAt, leaves(runId).get(0).getCalculatedAt(),
                 "the calculated leaf keeps its calculation timestamp");
-        assertNotNull(run(label).getCompletedAt());
+        assertNotNull(migrationRun(label).getCompletedAt());
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
                 TEST_PARTITIONED_RANGE.PAYLOAD.ne("done")));
     }
@@ -398,12 +397,6 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
                 dsl.configuration(), TEMPLATE, PARTITION_SCHEMA, table, label,
                 chunkSize, threads, "t", chunkBy, 1, 0, boundaryKeyIndex, true, 3, 1000);
         assertRunConsistent(runId(label));
-    }
-
-    private MigrationRunRecord run(String label) {
-        return dsl.selectFrom(MIGRATION_RUN)
-                .where(MIGRATION_RUN.LABEL.eq(label))
-                .fetchOne();
     }
 
 

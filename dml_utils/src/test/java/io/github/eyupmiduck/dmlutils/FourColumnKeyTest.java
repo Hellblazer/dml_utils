@@ -7,8 +7,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 import static io.github.eyupmiduck.dmlutils.ChunksFixture.*;
@@ -49,12 +47,6 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
     private static final String ORDERED_COLUMNS = "embedding_model, tenant_id, collection, chash";
     private static final String[] MIDDLE_KINDS = {"text", "bytea", "text", "text"};
     private static final String MIDDLE_COLUMNS = "embedding_model, chash, tenant_id, collection";
-
-    private static List<String> sorted(List<String> values) {
-        List<String> copy = new ArrayList<>(values);
-        Collections.sort(copy);
-        return copy;
-    }
 
     /**
      * Seeds both fixtures, so a test works on a table with a known population.

@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -27,8 +26,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
@@ -56,8 +53,6 @@ class RunMigrationWorkerTest extends PartitionTestBase {
     private static final String UPDATE_TEMPLATE =
             "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>";
     private static final String PROBE_SEQUENCE = "public.worker_retry_probe_seq";
-    private static final Pattern VACUUM_TUPLES = Pattern.compile(
-            "tuples: (\\d+) removed, (\\d+) remain, (\\d+) are dead but not yet removable");
 
     /**
      * Builds a chunk template calling one of the retry probe functions.
@@ -431,7 +426,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                         if (System.nanoTime() > deadline) {
                             fail("the worker did not finish within 30s");
                         }
-                        long completed = completedChunks(runId);
+                        long completed = completedChunkStarts(runId);
                         Record sample = dsl.fetchOne(
                                 "SELECT backend_xmin::text AS xmin"
                                         + " FROM pg_catalog.pg_stat_activity WHERE pid = ?",
@@ -466,8 +461,8 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                             vacuumed = true;
                             oldestSnapshotChunks = currentXmin == null
                                     ? completed : completedWhenXminStarted;
-                            vacuum = vacuum();
-                            chunksAfter = completedChunks(runId);
+                            vacuum = vacuumTable(TEST_BIGINT);
+                            chunksAfter = completedChunkStarts(runId);
                         }
                         Thread.sleep(50);
                     }
@@ -953,7 +948,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                 CompletableFuture<WorkerResult> future =
                         launchWorkerAsync(runId, pid, attempt, 1);
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-                while (completedChunks(runId) < 1) {
+                while (completedChunkStarts(runId) < 1) {
                     if (System.nanoTime() > deadline) {
                         fail("the worker did not complete its first block chunk");
                     }
@@ -1356,41 +1351,6 @@ class RunMigrationWorkerTest extends PartitionTestBase {
     }
 
     /**
-     * Returns the run's completed chunk count, or 0 before the run row exists.
-     *
-     * @param runId the run id
-     * @return the completed count
-     */
-    private long completedChunks(long runId) {
-        return completedChunkStarts(runId);
-    }
-
-    /**
-     * VACUUMs the driving table as its owner and reads the tuple counts from the
-     * verbose output.
-     *
-     * @return the tuple counts
-     * @throws SQLException if the VACUUM fails
-     */
-    private VacuumReading vacuum() throws SQLException {
-        try (Connection owner = openOwnerConnection();
-             Statement statement = owner.createStatement()) {
-            statement.execute("VACUUM (VERBOSE) " + schema(TEST_BIGINT) + "."
-                    + name(TEST_BIGINT));
-            for (SQLWarning warning = statement.getWarnings(); warning != null;
-                 warning = warning.getNextWarning()) {
-                Matcher matcher = VACUUM_TUPLES.matcher(warning.getMessage());
-                if (warning.getMessage().contains(name(TEST_BIGINT) + "\"")
-                        && matcher.find()) {
-                    return new VacuumReading(Long.parseLong(matcher.group(1)),
-                            Long.parseLong(matcher.group(3)));
-                }
-            }
-        }
-        return fail("VACUUM (VERBOSE) printed no tuple counts for the driving table");
-    }
-
-    /**
      * Reads one boundary row.
      *
      * @param runId      the run id
@@ -1420,8 +1380,5 @@ class RunMigrationWorkerTest extends PartitionTestBase {
     }
 
     private record WorkerHandle(int pid, long cookie) {
-    }
-
-    private record VacuumReading(long removed, long notYetRemovable) {
     }
 }

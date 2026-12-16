@@ -173,9 +173,10 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
             assertEquals(64L, run.getTotalChunksCompleted(),
                     "every chunk is finalized exactly once at " + threads + " threads");
             assertEquals(64L, run.getTotalRowsAffected());
-            assertEquals(64L, completedChunkStarts(runId),
+            BoundaryProgress boundary = boundaryProgress(runId);
+            assertEquals(64L, boundary.completedChunkStarts(),
                     "all 64 chunk-start boundaries are completed");
-            assertEquals(64L, completedChunkStartRows(runId));
+            assertEquals(64L, boundary.completedRows());
             assertEquals(64, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("done")),
                     "every row was processed exactly once");
 
@@ -191,8 +192,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
             assertEquals(64L, progress.getCompletedChunks());
             assertEquals(64L, progress.getTotalRowsAffected());
             assertEquals(100.0, progress.getPercentComplete(), 0.001);
-            MigrationRunSummaryRecord summary = Routines.migrationRunSummary(
-                    dsl.configuration(), label).getFirst();
+            MigrationRunSummaryRecord summary = runSummary(label);
             assertEquals(64L, summary.getTotalChunksCompleted());
             assertRunConsistent(runId);
         }
@@ -248,7 +248,8 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
             MigrationRunRecord paused = migrationRun(runId);
             assertNotNull(paused.getPausedAt(), "the run is paused");
             assertNull(paused.getCompletedAt(), "the paused run is incomplete");
-            long completed = completedChunkStarts(runId);
+            BoundaryProgress boundary = boundaryProgress(runId);
+            long completed = boundary.completedChunkStarts();
             assertTrue(completed >= 4L, "at least the short chunks completed before the pause");
             assertTrue(completed < 24L, "the pause leaves later chunks pending");
 
@@ -258,14 +259,13 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
                     "worker shard rows coexist with the baseline during the run");
             assertEquals(completed, shards.completedChunks(),
                     "paused shard chunks sum to completed chunk-start boundaries");
-            assertEquals(completedChunkStartRows(runId), shards.rowsAffected(),
+            assertEquals(boundary.completedRows(), shards.rowsAffected(),
                     "paused shard rows sum to boundary rows_affected");
             MigrationRunProgressRecord progress = runProgress(runId);
             assertEquals("paused", progress.getStatus());
             assertEquals(completed, progress.getCompletedChunks());
-            assertEquals(completedChunkStartRows(runId), progress.getTotalRowsAffected());
-            assertEquals(completed, Routines.migrationRunSummary(dsl.configuration(), label)
-                    .getFirst().getTotalChunksCompleted());
+            assertEquals(boundary.completedRows(), progress.getTotalRowsAffected());
+            assertEquals(completed, runSummary(label).getTotalChunksCompleted());
         } finally {
             // Ensure a failed assertion cannot leave an asynchronous coordinator
             // running into the next test.
@@ -310,19 +310,19 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
         long runId = runId(label);
         MigrationRunRecord failed = migrationRun(runId);
         assertNull(failed.getCompletedAt(), "the failed run is incomplete");
-        long completed = completedChunkStarts(runId);
+        BoundaryProgress boundary = boundaryProgress(runId);
+        long completed = boundary.completedChunkStarts();
         assertTrue(completed > 0 && completed < 16,
                 "some chunks committed before the failure");
         ShardTotals shards = shardTotals(runId);
         assertTrue(shards.hasBaseline());
         assertEquals(completed, shards.completedChunks(),
                 "failed run shard chunks equal completed chunk starts");
-        assertEquals(completedChunkStartRows(runId), shards.rowsAffected());
+        assertEquals(boundary.completedRows(), shards.rowsAffected());
         MigrationRunProgressRecord progress = runProgress(runId);
         assertEquals(completed, progress.getCompletedChunks());
-        assertEquals(completedChunkStartRows(runId), progress.getTotalRowsAffected());
-        assertEquals(completed, Routines.migrationRunSummary(dsl.configuration(), label)
-                .getFirst().getTotalChunksCompleted());
+        assertEquals(boundary.completedRows(), progress.getTotalRowsAffected());
+        assertEquals(completed, runSummary(label).getTotalChunksCompleted());
         assertEquals(0, dsl.fetchCount(TEST_BIGINT,
                         TEST_BIGINT.ID.eq(9L).and(TEST_BIGINT.PAYLOAD.eq("done"))),
                 "the failing row was not processed");

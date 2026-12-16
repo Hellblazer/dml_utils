@@ -2,7 +2,6 @@ package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationRunProgressRecord;
-import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationRunSummaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
 import org.jooq.DSLContext;
@@ -150,7 +149,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
                 "progress sums the worker shards");
         assertEquals(1L, active.getRemainingChunks());
         assertEquals(6L, active.getTotalRowsAffected());
-        assertEquals(2L, summary(label).getTotalChunksCompleted(),
+        assertEquals(2L, runSummary(label).getTotalChunksCompleted(),
                 "summary sums the worker shards");
 
         // Remove the baseline and corrupt a worker shard: the run is now
@@ -177,7 +176,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
                 "progress ignores stale shards and derives from boundaries");
         assertEquals(6L, reconciled.getTotalRowsAffected(),
                 "progress derives exact rows from boundaries");
-        assertEquals(2L, summary(label).getTotalChunksCompleted(),
+        assertEquals(2L, runSummary(label).getTotalChunksCompleted(),
                 "summary derives exact completed chunks from boundaries");
 
         // Reconcile: the baseline shard is backfilled from boundaries and every
@@ -203,7 +202,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
         MigrationRunProgressRecord completedProgress = runProgress(runId);
         assertEquals(3L, completedProgress.getCompletedChunks());
         assertEquals(14L, completedProgress.getTotalRowsAffected());
-        assertEquals(3L, summary(label).getTotalChunksCompleted());
+        assertEquals(3L, runSummary(label).getTotalChunksCompleted());
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .completeMigrationRun(dsl.configuration(), runId);
@@ -219,7 +218,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
                 .execute();
         assertEquals(14L, runProgress(runId).getTotalRowsAffected(),
                 "progress ignores a finalized metadata counter that disagrees with shards");
-        assertEquals(3L, summary(label).getTotalChunksCompleted());
+        assertEquals(3L, runSummary(label).getTotalChunksCompleted());
     }
 
     /**
@@ -322,7 +321,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
         assertEquals(14L, shards.rowsAffected());
         assertEquals(4L, runProgress(runId).getCompletedChunks());
         assertEquals(14L, runProgress(runId).getTotalRowsAffected());
-        assertEquals(4L, summary(label).getTotalChunksCompleted());
+        assertEquals(4L, runSummary(label).getTotalChunksCompleted());
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .completeMigrationRun(dsl.configuration(), runId);
@@ -352,7 +351,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
         assertEquals("cancelled", cancelled.getStatus());
         assertEquals(1L, cancelled.getCompletedChunks());
         assertEquals(3L, cancelled.getTotalRowsAffected());
-        assertEquals(1L, summary(label).getTotalChunksCompleted());
+        assertEquals(1L, runSummary(label).getTotalChunksCompleted());
 
         assertEquals(runId, Routines.archiveMigrationRun(dsl.configuration(), label));
         assertEquals("archived", runProgress(runId).getStatus());
@@ -400,7 +399,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
         assertEquals(1L, runProgress(runId).getCompletedChunks(),
                 "legacy progress derives from completed boundaries");
         assertEquals(2L, runProgress(runId).getTotalRowsAffected());
-        assertEquals(1L, summary(label).getTotalChunksCompleted());
+        assertEquals(1L, runSummary(label).getTotalChunksCompleted());
 
         dsl.update(MIGRATION_RUN)
                 .set(MIGRATION_RUN.PAUSED_AT, OffsetDateTime.now())
@@ -477,9 +476,5 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
         assertNull(runProgress(runId).getPausedAt());
         assertEquals(2L, runProgress(runId).getCompletedChunks());
         assertRunConsistent(runId);
-    }
-
-    private MigrationRunSummaryRecord summary(String label) {
-        return Routines.migrationRunSummary(dsl.configuration(), label).getFirst();
     }
 }

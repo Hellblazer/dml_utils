@@ -11,14 +11,10 @@ import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.sql.SQLWarning;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
@@ -50,8 +46,6 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
     private static final String TEMPLATE =
             "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>";
     private static final String MARK_FUNCTION = "bloat_mark";
-    private static final Pattern VACUUM_TUPLES = Pattern.compile(
-            "tuples: (\\d+) removed, (\\d+) remain, (\\d+) are dead but not yet removable");
 
     /**
      * Seeds the driving table and turns its autovacuum off, so only the test's own
@@ -230,7 +224,7 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
                 fail("the run ended before " + CHUNKS_BEFORE_VACUUM + " chunks had committed");
             }
             before = completedChunks(label);
-            vacuum = vacuum();
+            vacuum = vacuumTable(TEST_BIGINT);
             after = completedChunks(label);
 
             // Keep sampling to the end of the run, bounded so a hung CALL fails the
@@ -297,29 +291,6 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
     }
 
     /**
-     * VACUUMs the driving table as its owner and reads the tuple counts from the
-     * verbose output.
-     *
-     * @return the tuple counts
-     * @throws SQLException if the VACUUM fails
-     */
-    private VacuumReading vacuum() throws SQLException {
-        try (Connection owner = openOwnerConnection();
-             Statement statement = owner.createStatement()) {
-            statement.execute("VACUUM (VERBOSE) dml_utils_fixtures.test_bigint");
-            for (SQLWarning warning = statement.getWarnings(); warning != null;
-                 warning = warning.getNextWarning()) {
-                Matcher matcher = VACUUM_TUPLES.matcher(warning.getMessage());
-                if (warning.getMessage().contains("test_bigint\"") && matcher.find()) {
-                    return new VacuumReading(Long.parseLong(matcher.group(1)),
-                            Long.parseLong(matcher.group(3)));
-                }
-            }
-        }
-        return fail("VACUUM (VERBOSE) printed no tuple counts for the driving table");
-    }
-
-    /**
      * The entry points measured by this test.
      */
     private enum EntryPoint {
@@ -358,15 +329,6 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
          * @param label   the run label
          */
         abstract void call(DSLContext context, String label);
-    }
-
-    /**
-     * The tuple counts printed by one VACUUM.
-     *
-     * @param removed         dead rows removed
-     * @param notYetRemovable dead rows the VACUUM could not remove
-     */
-    private record VacuumReading(long removed, long notYetRemovable) {
     }
 
     /**
