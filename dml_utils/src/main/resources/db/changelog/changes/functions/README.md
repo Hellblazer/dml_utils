@@ -2169,7 +2169,49 @@ quotes, comments, dollar quotes or a quoted semicolon template fall back to
 including the terminal one, uses a half-open range; the terminal end is the
 one-past-end block count. Rejects a reversed or empty range, an end block above
 `4294967295` (tid's block space) and a reserved substitution character (`22023`);
-the caller validates the template with `assert_chunking_template`.
+the caller validates the template with `assert_chunking_template`. This is the
+one-shot pair of `prepare_block_chunk_sql_render` and
+`render_prepared_block_chunk_sql`; the worker prepares once per worker so a
+literal-bearing blocks template is not re-masked for every chunk.
+
+### `dml_utils_lib.prepare_block_chunk_sql_render(i_sql_text)`
+
+```sql
+i_sql_text dml_utils_data.non_null_text
+RETURNS text
+```
+
+`STABLE`, `SECURITY INVOKER`, with `search_path` and
+`standard_conforming_strings = on` pinned. Replaces `<driving_table>` and
+`<chunking_clause>` in a blocks template with the control-character sentinels
+that `render_prepared_block_chunk_sql` expands, once per worker. Tokens inside
+comments, string literals, quoted identifiers and dollar-quoted bodies are
+preserved; simple and double-quoted-identifier templates use the inline fast
+paths, and other templates use `replace_sql_code_tokens` (and
+`mask_sql_non_code`) once. Rejects a reserved substitution character in the
+template with `22023`. The caller validates the template separately with
+`assert_chunking_template`; a tokenless template is returned unchanged.
+
+### `dml_utils_lib.render_prepared_block_chunk_sql(i_template, i_schema_name, i_table_name, i_table_alias, i_start_block, i_end_block)`
+
+```sql
+i_template     dml_utils_data.non_null_text
+i_schema_name  dml_utils_data.non_null_text
+i_table_name   dml_utils_data.non_null_text
+i_table_alias  dml_utils_data.non_null_text
+i_start_block  dml_utils_data.non_negative_bigint
+i_end_block    dml_utils_data.non_negative_bigint
+RETURNS text
+```
+
+`STABLE`, `SECURITY INVOKER`, with `search_path` and
+`standard_conforming_strings = on` pinned. Expands the sentinels of a template
+prepared by `prepare_block_chunk_sql_render` into the quoted
+schema/table/alias and the half-open ctid range `[i_start_block, i_end_block)`
+without re-scanning the template or reading the catalog. Rejects a reversed or
+empty range, an end block above `4294967295`, or a substituted identifier or
+clause containing a reserved substitution character (`22023`). A prepared
+context renders the same template against the parent or any leaf.
 
 ### `dml_utils_lib.relation_filepath(i_schema_name, i_table_name)`
 

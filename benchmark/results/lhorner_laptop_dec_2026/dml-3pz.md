@@ -84,3 +84,41 @@ host noise; `primary_key/insert/1000/4t` was also re-run for 10 runs after the
 cold-start interval and settled at a 0.2264 s median versus 0.2207 s baseline
 (+2.6%, no steady-state regression). `./mvnw verify` passed (1230 tests, 3
 skipped).
+
+## dml-3pz.2 — prepare literal-bearing blocks templates once per worker
+
+`prepare_block_chunk_sql_render` replaces both blocks tokens with the usual
+control-character sentinels once per worker (using the inline fast paths for
+simple/double-quoted templates and `replace_sql_code_tokens`/`mask_sql_non_code`
+once for literal/comment/dollar templates), and the worker renders each chunk
+through `render_prepared_block_chunk_sql`, which only validates the block range
+and expands the sentinels. The one-shot `render_block_chunk_sql` remains the
+same public wrapper.
+
+Default blocks cells (quoted insert / noop templates), `.1` -> `.2`:
+
+| cell | plans before -> after | plan ms before -> after | median total s before -> after |
+| --- | --- | --- | --- |
+| blocks/insert/100/1t | 537 -> 536 | 21.691 -> 21.675 | 0.1187 -> 0.1193 (+0.5%) |
+| blocks/insert/10000/1t | 419 -> 423 (+4 compile plans) | 16.939 -> 16.048 (-5.3%) | 0.0861 -> 0.0894 (+3.8%*) |
+| blocks/noop/10000/1t | 406 -> 410 (+4 compile plans) | 15.780 -> 16.415 | 0.0462 -> 0.0471 (+2.0%*) |
+| blocks/noop/100/1t | 519 -> 523 | 21.296 -> 21.310 | 0.0783 -> 0.0726 (-7.2%) |
+| primary_key/insert/1000/1t | 1362 -> 1362 | 63.188 -> 64.809 | 0.4813 -> 0.4822 (+0.2%) |
+| ordered_key/insert/1000/1t | 1344 -> 1344 | 60.499 -> 59.369 | 0.5131 -> 0.4740 (-7.6%) |
+
+\* Those one-chunk timing ratios are within host noise (`compare.sh` sees the
+same cells at +1.2%/+1.4% versus the original baseline). The small +4 plan
+compile cost is the separate prepared-context helpers; the per-chunk literal
+scan is gone. A dedicated literal/comment-bearing blocks template measured:
+
+| cell | plans before (`.1`) -> after (`.2`) | median total s before -> after |
+| --- | --- | --- |
+| blocks/literal-insert/100/1t | 748 -> 752 | 0.1362 -> 0.1328 (-2.5%) |
+| blocks/literal-insert/10000/1t | 634 -> 638 | 0.1005 -> 0.1003 (flat) |
+
+A repeated 10-run check of `primary_key/noop/1000/1t` after `.2` had a 0.4185 s
+median (baseline 0.4260 s), confirming no steady-state regression. The
+`RenderBlockChunkSqlTest` and `RunMigrationChunksBlockTest` additions cover
+prepared/one-shot equivalence, reserved sentinels, range limits and end-to-end
+literal/comment token preservation; `PlpgsqlCheckTest`, privilege and routine
+documentation tests pass.

@@ -724,6 +724,28 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.finalize_migration_boundaries(
 GRANT EXECUTE ON FUNCTION dml_utils_lib.finalize_migration_boundaries(
     dml_utils_data.non_null_bigint
     ) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.prepare_block_chunk_sql_render(
+    dml_utils_data.non_null_text
+    ) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.prepare_block_chunk_sql_render(
+    dml_utils_data.non_null_text
+    ) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.render_prepared_block_chunk_sql(
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_negative_bigint,
+    dml_utils_data.non_negative_bigint
+    ) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.render_prepared_block_chunk_sql(
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_negative_bigint,
+    dml_utils_data.non_negative_bigint
+    ) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.render_block_chunk_sql(
     dml_utils_data.non_null_text,
     dml_utils_data.non_null_text,

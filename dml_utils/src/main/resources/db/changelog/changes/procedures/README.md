@@ -275,15 +275,18 @@ columns/kinds, `sleep_ms`, `max_retries`, `retry_backoff_ms`), requires
 `READ COMMITTED`, pins `standard_conforming_strings = on` for its session,
 resolves and checks key strategies through `migration_run_boundary_key` (which verifies the stored key and its
 collations),
-prepares the key render context once (or validates a blocks template once),
-and sets
+prepares the key render context once (or validates and prepares a blocks template
+with `prepare_block_chunk_sql_render` once, so literal-bearing blocks templates
+are not re-masked per chunk), and sets
 `application_name = 'dml_utils run <id> worker <n>'`.
 Each loop iteration checks cancel/pause/attempt-failed/coordinator-alive in one
 query, claims one boundary with `claim_next_migration_boundary`, re-verifies a
 partition-wise leaf through `assert_live_leaf_matches_manifest` and
 `assert_migration_leaf_key_collations` when moving to a new leaf and on every
 partition-wise blocks chunk (a heap rewrite invalidates ctid boundaries), renders
-and executes the chunk with `ROW_COUNT`, reports
+and executes the chunk with `ROW_COUNT` (key chunks render through
+`render_prepared_chunk_sql`; blocks chunks expand the prepared sentinels through
+`render_prepared_block_chunk_sql`), reports
 progress through `pg_background_report_progress`, and completes the boundary in the same
 transaction before `COMMIT`. It owns transient retries (`40001`, `40P01`,
 `55P03`): the persisted attempt-scoped per-boundary retry counter/backoff is

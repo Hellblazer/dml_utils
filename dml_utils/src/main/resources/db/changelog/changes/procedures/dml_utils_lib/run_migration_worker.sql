@@ -21,6 +21,7 @@ DECLARE
     l_key_columns           name[];
     l_key_kinds             text[];
     l_render_prepared       record;
+    l_block_template        text;
     l_cancelled_at          timestamptz;
     l_paused_at             timestamptz;
     l_total_chunks          bigint;
@@ -99,6 +100,8 @@ BEGIN
         l_key_columns := ARRAY ['ctid']::name[];
         l_key_kinds := ARRAY ['bigint']::text[];
         PERFORM dml_utils_lib.assert_chunking_template(i_sql_text => l_sql_text);
+        l_block_template := dml_utils_lib.prepare_block_chunk_sql_render(
+                i_sql_text => l_sql_text);
     ELSE
         SELECT key.o_key_columns,
                key.o_key_kinds
@@ -285,8 +288,8 @@ BEGIN
                 END IF;
 
                 IF l_chunk_by = 'blocks' THEN
-                    l_chunk_sql := dml_utils_lib.render_block_chunk_sql(
-                            i_sql_text => l_sql_text,
+                    l_chunk_sql := dml_utils_lib.render_prepared_block_chunk_sql(
+                            i_template => l_block_template,
                             i_schema_name => l_chunk_schema_name,
                             i_table_name => l_chunk_table_name,
                             i_table_alias => l_table_alias,

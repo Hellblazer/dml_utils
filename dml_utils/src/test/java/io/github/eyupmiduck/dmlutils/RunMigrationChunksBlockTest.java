@@ -122,6 +122,31 @@ class RunMigrationChunksBlockTest extends PostgresTestBase {
     }
 
     /**
+     * A literal-bearing blocks template is prepared once per worker and preserves
+     * tokens inside its string literal and comments while the real tokens render
+     * the table and ctid range.
+     */
+    @Test
+    void preservesTokensInsideLiteralsAndCommentsOnABlockRun() {
+        seedBigint(1, 2, 3, 4);
+        String template = "INSERT INTO dml_utils_fixtures.test_other (id, payload)"
+                + " SELECT t.id, '<chunking_clause> <driving_table>'"
+                + " FROM <driving_table> WHERE <chunking_clause>"
+                + " /* <chunking_clause> */";
+        String label = uniqueLabel("block-literal-tokens");
+
+        Routines.runMigrationChunks(dsl.configuration(), template, SCHEMA,
+                TEST_BIGINT.getName(), label, 1, 2, "t", ChunkingStrategy.blocks,
+                1, 0, null, false, 3, 1000);
+
+        assertEquals(4, dsl.fetchCount(TEST_OTHER), "every source row is copied exactly once");
+        assertEquals(4, dsl.fetchCount(TEST_OTHER,
+                        TEST_OTHER.PAYLOAD.eq("<chunking_clause> <driving_table>")),
+                "tokens inside the literal must be preserved verbatim");
+        assertTrue(runCompleted(label), "the run should be complete");
+    }
+
+    /**
      * An empty table produces a run with no boundaries that still completes.
      */
     @Test
