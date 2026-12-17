@@ -11,6 +11,18 @@ the UUID-keyed ordered fixture.
 
 Everything needed to reproduce a run lives in this directory.
 
+## Published results
+
+- [Fixed per-chunk overhead baseline](results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md)
+- [Worker-pool after sweep](results/lhorner_laptop_dec_2026/fixed_overhead/after.md)
+- [Boundary-authoritative progress post-fix sweep](results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
+
+The design decisions and measured outcomes are described in
+[ADR 0007](../docs/adr/0007-chunk-execution-in-long-lived-workers.md) and
+[ADR 0008](../docs/adr/0008-boundary-authoritative-progress.md). The post-fix
+report's one-chunk `blocks`/`noop` planning overhead was reduced in PR #306;
+remaining optimization paths are tracked in epic `dml-3pz`.
+
 ## How to run a benchmark, step by step
 
 The worked example below runs **threads 1..20 with 10 measured runs each** on a **1,000,000-row** table. No prior

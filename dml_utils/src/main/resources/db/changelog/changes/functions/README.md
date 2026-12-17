@@ -25,8 +25,9 @@ The chunk worker is deliberately `SECURITY INVOKER`: `run_migration_worker` runs
 caller-supplied SQL with the caller's privileges. Metadata writes are delegated
 to owner-owned `SECURITY DEFINER` helpers (`claim_next_migration_boundary`,
 `complete_migration_boundary`, `complete_migration_run`,
-`mark_migration_run_cancelled`, and `record_migration_error`), so the worker does
-not need direct DML on `dml_utils_data`. The caller role is granted only
+`reconcile_migration_run_progress`, `mark_migration_run_cancelled`, and
+`record_migration_error`), so the worker does not need direct DML on
+`dml_utils_data`. The caller role is granted only
 `EXECUTE`/`USAGE` plus `SELECT` on the migration metadata (see
 `sql_changes/999-grant-privileges.sql`); application-table privileges belong to
 the application/login role.
@@ -254,16 +255,16 @@ terminal state.
         cancelled (terminal) --------------------------------> archived --> deleted (archive rows only)
 ```
 
-| Transition | Routine                                                                             | Stored change                                                                        |
-|------------|-------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
-| create     | `resolve_migration_run` -> `create_migration_run` / `populate_migration_boundaries` | inserts the run and its boundaries, sets `started_at` and `boundaries_calculated_at` |
-| process    | `run_migration_chunks`                                                              | completes boundaries and `completed_at` when every chunk finishes                    |
-| pause      | `pause_migration_run`                                                               | sets `paused_at`                                                                     |
-| resume     | `resume_migration_run`                                                              | clears `paused_at` (no-op when not paused)                                           |
-| complete   | `complete_migration_run`                                                            | sets `completed_at`, clears `paused_at`                                              |
-| cancel     | `cancel_migration_run`                                                              | sets `cancelled_at`, clears `paused_at`, marks unclaimed boundaries cancelled        |
-| archive    | `archive_migration_run`                                                             | cancels an unfinished run, then sets `archived_at`; frees the label                  |
-| delete     | `delete_archived_migration_runs`                                                    | deletes archived rows                                                                |
+| Transition | Routine                                                                             | Stored change                                                                                                      |
+|------------|-------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------|
+| create     | `resolve_migration_run` -> `create_migration_run` / `populate_migration_boundaries` | inserts the run, its boundaries and zero baseline progress shard, sets `started_at` and `boundaries_calculated_at` |
+| process    | `run_migration_chunks`                                                              | completes boundaries and worker shards; finalizes `completed_at` when every chunk finishes                         |
+| pause      | `pause_migration_run`                                                               | sets `paused_at`                                                                                                   |
+| resume     | `resume_migration_run`                                                              | clears `paused_at` (no-op when not paused); backfills a missing baseline shard                                     |
+| complete   | `complete_migration_run`                                                            | sets finalized totals and `completed_at`, clears `paused_at`, replaces shards with one baseline row                |
+| cancel     | `cancel_migration_run`                                                              | sets `cancelled_at`, clears `paused_at`, marks unclaimed boundaries cancelled                                      |
+| archive    | `archive_migration_run`                                                             | cancels an unfinished run, then sets `archived_at`; frees the label                                                |
+| delete     | `delete_archived_migration_runs`                                                    | deletes archived rows and cascades boundaries, errors, leaves and progress shards                                  |
 
 `completed` and `cancelled` are terminal. Archiving is the transition that frees
 the label; deleting only removes archived history. A completed unarchived run is
@@ -597,7 +598,9 @@ RETURNS bigint
 `SECURITY DEFINER`. Sets `archived_at` on the active (not archived) run for the
 label, if any, so the label can be reused; returns the archived `run_id`, or
 NULL when the label had no active run. An unfinished run is cancelled first, so
-every archived run is terminal (completed or cancelled). Pair it with
+every archived run is terminal (completed or cancelled). Archived progress
+remains readable until the archived run is deleted; deletion cascades its
+progress shards. Pair it with
 `dml_utils_lib.populate_migration_boundaries` to rerun a label: populate,
 archive, populate again.
 
@@ -631,7 +634,9 @@ RETURNS bigint
 
 `SECURITY DEFINER`. Deletes up to `i_limit` terminal (completed or cancelled)
 archived runs — every label when `i_label` is NULL, otherwise only that label's
-— with their boundaries, errors and leaf manifest, returning the number deleted.
+— with their boundaries, errors, leaf manifest and progress shards (the latter
+removed by the `migration_run_worker_progress` foreign-key cascade), returning
+the number deleted.
 Call it in a loop until it returns 0 to clean up incrementally: the batch bounds
 the transaction, not one run's cascade. A cancelled run with a pending (neither
 completed nor cancelled) boundary is skipped, because a worker may still be
@@ -669,7 +674,10 @@ errors. Use `migration_errors` to list the errors themselves.
 `total_chunks_completed` comes from the summed per-worker progress shards when
 the run has its reconciliation/baseline shard (and, once completed, the
 finalized run totals agree with it), otherwise from authoritative completed
-chunk-start boundaries, matching `migration_run_progress`.
+chunk-start boundaries, matching `migration_run_progress`. A completed,
+cancelled or archived run continues to report its completed progress without
+locking run or shard rows; after completion, finalized totals and the single
+baseline shard agree.
 
 For a partition-wise run it also reports the stored `partition_wise` flag, the
 run's `total_chunks`/`total_chunks_completed` totals, and the manifest leaf
@@ -720,8 +728,9 @@ shards when its reconciliation/baseline shard is present (and, for a completed
 run, the finalized `migration_run` totals agree with the shard sum); otherwise
 they are derived read-only from authoritative completed chunk-start boundaries,
 so legacy runs, missing/stale shards and inconsistent finalized metadata still
-report exact totals. Progress functions never lock or update the run or shard
-rows.
+report exact totals. Progress reads return a row for every status (including
+paused, cancelled, completed and archived) and never lock or update the run or
+shard rows.
 
 `percent_complete` is the completed fraction of `total_chunks`: an empty run
 whose boundaries are calculated reports `100`, and a run whose boundaries are
@@ -814,16 +823,31 @@ leaf or terminal snapshot raises `55000`.
 
 ### `dml_utils_lib.complete_migration_boundary(i_run_id, i_boundary_no, i_started_at, i_rows_affected)`
 
+```sql
+i_run_id         dml_utils_data.non_null_bigint
+i_boundary_no    dml_utils_data.non_negative_bigint
+i_started_at     dml_utils_data.non_null_timestamptz
+i_rows_affected  dml_utils_data.non_negative_bigint
+RETURNS void
+```
+
 `SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`. Marks a claimed
-boundary complete with its row count, refusing a second completion with `P0C02`
-without changing the boundary or shard. In the same transaction it upserts only
-the current backend's progress shard (`worker_pid = pg_backend_pid()`) with
-`completed_chunks + 1` and `rows_affected + i_rows_affected`; the shared
-`migration_run` row is not touched. A failed chunk rolls boundary, shard and
-chunk DML back together; sequential PID reuse updates the same shard
-cumulatively because completed chunks are never un-completed.
+boundary complete with its row count, clamping `i_started_at` to the completion
+timestamp if a clock-skewed caller supplies a future start. A second completion
+is refused with `P0C02` without changing the boundary or shard. In the same
+transaction it upserts only the current backend's progress shard (`worker_pid = pg_backend_pid()`) with
+`completed_chunks + 1` and
+`rows_affected + i_rows_affected`; the shared `migration_run` row is not
+touched. A failed chunk rolls boundary, shard and chunk DML back together;
+sequential PID reuse updates the same shard cumulatively because completed
+chunks are never un-completed.
 
 ### `dml_utils_lib.complete_migration_run(i_run_id)`
+
+```sql
+i_run_id dml_utils_data.non_null_bigint
+RETURNS void
+```
 
 `SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`. Completes a run only
 when `boundaries_calculated_at` is set, the number of completed chunk-start
@@ -848,10 +872,14 @@ has none with exact completed-chunk and rows-affected totals derived from
 completed chunk-start `migration_boundary` rows, discarding any stale or partial
 progress shards in the same transaction. A run created under the sharded
 protocol already has its zero baseline row, so this is a no-op; concurrent calls
-serialize on the `migration_run` row and only one writes. Called when resuming a
-run and by the coordinator before launching workers when the baseline shard is
-missing, so an upgraded legacy run becomes shard-backed without double counting
-across attempts, thread changes or PID reuse.
+serialize on the `migration_run` row and only one writes. Existing shard rows
+are locked in `worker_pid` order before the boundary snapshot, and a new worker
+shard insert waits on the run foreign key behind the run-row lock, so an
+in-flight completion is either included in the snapshot or adds a fresh shard
+after the replacement. Called when resuming a run and by the coordinator before
+launching workers when the baseline shard is missing, so an upgraded legacy run
+becomes shard-backed without double counting across attempts, thread changes or
+PID reuse.
 
 ### `dml_utils_lib.mark_migration_run_cancelled(i_run_id)`
 
@@ -1646,7 +1674,9 @@ snapshots each key column's resolved collation (`primary_key_collations` or
 `ordered_key_collations`), records the run's `started_at` (the run start, when
 the calculation begins), and
 stores the transient-retry policy (`i_max_retries`, `i_retry_backoff_ms`) for the
-next coordinator call, then
+next coordinator call, inserts the zero-valued reserved baseline/reconciliation
+progress shard (`worker_pid = 0`) in the same transaction so the run uses the
+sharded-progress protocol, then
 populates the boundaries for the strategy and records `boundaries_calculated_at`
 (when the range calculation finishes) and `total_chunks` (the boundary count minus
 the terminal high-water boundary, clamped to 0 for an empty source); returns the

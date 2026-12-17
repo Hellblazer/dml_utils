@@ -52,8 +52,11 @@ anything above it:
   `migration_key` composite type that packs a boundary's key value (position-aligned arrays, one per key kind, including
   `timestamptz` and `bytea`), and the
   fixed-row chunk migration tables `migration_run` / `migration_boundary` /
-  `migration_run_leaf` (`migration_error` records failed chunks), plus their
-  trigger functions.
+  `migration_run_leaf` / `migration_run_worker_progress` (`migration_error`
+  records failed chunks), plus their trigger functions. `migration_boundary` is
+  the authoritative completion record, `migration_run` holds control/configuration
+  state and finalized totals, and `migration_run_worker_progress` holds the
+  per-worker progress shards and the reserved reconciliation/baseline shard.
 
 Liquibase's own tracking tables are kept out of all three schemas: they live in
 a dedicated `liquibase` schema as `liquibase.dml_utils_databasechangelog` and
@@ -226,12 +229,46 @@ and a run that is already complete is a no-op. To change the SQL of an existing 
 `dml_utils.migration_boundaries` (see
 [Inspecting, pausing and restarting a run](#inspecting-pausing-and-restarting-a-run)).
 
-Completion progress is boundary-authoritative: completed chunk-start
-boundaries in `dml_utils_data.migration_boundary` are the source of truth, each
-worker atomically increments its own row in
-`dml_utils_data.migration_run_worker_progress`, and the shared `migration_run`
-row is only finalized when the run completes. See
-[ADR 0008](docs/adr/0008-boundary-authoritative-progress.md).
+### Progress, completion and cleanup
+
+Completion progress is **boundary-authoritative**
+([ADR 0008](docs/adr/0008-boundary-authoritative-progress.md)):
+
+- `dml_utils_data.migration_boundary` is the authoritative completion record. A
+  chunk is complete only when its boundary row's `completed_at` and
+  `rows_affected` commit in the same transaction as the chunk SQL. Completed
+  chunk starts (boundaries with a following boundary; the terminal high-water
+  boundary is not a chunk) determine the exact completed-chunk and
+  rows-affected totals.
+- In that same chunk transaction, each worker atomically increments its own row
+  in `dml_utils_data.migration_run_worker_progress`, keyed by
+  `(run_id, pg_backend_pid())`. A new run also receives a zero-valued reserved
+  baseline/reconciliation shard (`worker_pid = 0`) in its creation transaction.
+  These shards are a bounded-size fast-path cache: `migration_run_progress` and
+  `migration_run_summary` sum them when the baseline shard is present and
+  consistent, and otherwise derive exact totals read-only from completed
+  chunk-start boundaries.
+- `migration_run` is control/configuration state plus finalized totals. It is **not updated per chunk**;
+  `complete_migration_boundary` touches only the
+  boundary row and the current worker's shard. `complete_migration_run` writes
+  exact boundary-derived `total_chunks_completed`, `total_rows_affected` and
+  `completed_at` atomically and replaces all progress shards with one exact
+  baseline row, so progress, summary and the finalized run agree.
+- Legacy runs (or runs with missing/stale shards) remain readable through the
+  boundary-derived fallback. `resume_migration_run` and the coordinator
+  reconcile a missing baseline shard from completed boundaries before launching
+  workers, discarding partial/stale shards; finalization always recomputes from
+  boundaries. Progress and summary reads never lock or update run or shard rows.
+- Progress is readable for every state: **active**/ **calculating** (rates and
+  ETA are NULL until boundaries are calculated and at least one chunk has
+  completed), **paused** (workers finish their current chunk, pending boundaries
+  remain resumable and progress stays readable), **cancelled** (terminal;
+  completed chunks remain visible and pending boundaries are marked cancelled), **completed** (terminal; finalized
+  totals and one exact baseline shard agree
+  with progress/summary, and completion is idempotent), and **archived** (still
+  readable until deleted; archiving an unfinished run cancels it first, and
+  `delete_archived_migration_runs` removes the run's boundaries, errors, leaf
+  manifest and progress shards by cascade).
 
 ### Choosing a chunk size
 
@@ -241,8 +278,9 @@ workers with boundary-authoritative progress measured about **4.0 ms per chunk**
 at one thread for a 1,000-row `noop` chunk and **4.4 ms** for a 1,000-row
 `insert` chunk, down from **18.5 ms** and **18.3 ms** with a fresh worker per
 chunk (about 4x lower total fixed overhead); planning fell from about 40
-statements/chunk to about 12 before the progress change and 16 after it, with
-the rendered chunk statement itself still under 0.03 ms. The stripped-down ADR
+statements/chunk to about 12 before the progress change and up to about 16
+after it, with the rendered chunk statement itself still under 0.03 ms. The
+stripped-down ADR
 0007 probe had shown the worker shape at about 2.4 ms/chunk versus about 10 ms
 for fresh workers, and about 0.5 ms with `synchronous_commit = off` (that
 optional setting is not implemented). See the
@@ -254,8 +292,10 @@ for the full cell-by-cell results and caveats. The post-fix sweep removed the
 1.21x-5.39x over the first after sweep, with zero sampled `migration_run` lock
 waits and bounded worker snapshot durations (raw XID age at 100-row chunks
 remains above the baseline due to XID churn, justified in the report by
-measured wall-clock snapshot durations; the one-chunk `blocks`/`noop` planning
-overhead is tracked in `dml-kwh.11`).
+measured wall-clock snapshot durations). The one-chunk `blocks`/`noop` planning
+overhead identified there was reduced in PR #306 (one-chunk `blocks`/`noop`
+plans 519 -> 401, plan time about 20.1 -> 15.5 ms); remaining optimization
+paths are tracked in epic `dml-3pz`.
 
 A useful rule of thumb is to size chunks so the chunk SQL's own work is well
 above that fixed cost — for example, **at least 50 ms of work per chunk** —
@@ -763,7 +803,11 @@ function with `dml_utils.set_migration_run_function`. See
 ### Inspecting, pausing and restarting a run
 
 Helper functions summarise a label's runs and report a run's progress,
-boundaries, leaf manifest and errors by run id:
+boundaries, leaf manifest and errors by run id. They return progress for every
+status without locking run progress rows; a run with its baseline shard uses the
+sharded fast path, while a legacy run or one with missing/stale shards falls
+back to exact boundary-derived counts until reconciled or finalized (see
+[Progress, completion and cleanup](#progress-completion-and-cleanup)):
 
 ```sql
 -- One row per run for the label, with boundary/error counts, the stored

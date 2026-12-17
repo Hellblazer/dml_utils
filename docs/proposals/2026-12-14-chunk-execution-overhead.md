@@ -415,7 +415,9 @@ post-implementation sweep is recorded in
 [ADR 0008: Boundary-authoritative progress with sharded worker counters](../adr/0008-boundary-authoritative-progress.md);
 its [post-fix benchmark sweep (
 `dml-kwh.9`)](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
-records the contention removal and remaining limits.
+records the contention removal and remaining limits. The one-chunk
+`blocks`/`noop` planning overhead was subsequently reduced in PR #306 (`dml-kwh.11`); remaining optimization paths are
+tracked in epic `dml-3pz`.
 
 ## Suggested work items
 
