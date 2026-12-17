@@ -1,0 +1,4 @@
+-- The old signatures were only present on an upgraded database from the
+-- previous release; a fresh database never had them, and rolling back this
+-- changeset does not recreate them (the current routines' rollbacks drop the
+-- new signatures).

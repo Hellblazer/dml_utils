@@ -18,6 +18,7 @@ DECLARE
     l_sleep_ms              integer;
     l_max_retries           integer;
     l_retry_backoff_ms      integer;
+    l_synchronous_commit    boolean;
     l_key_columns           name[];
     l_key_kinds             text[];
     l_render_prepared       record;
@@ -78,10 +79,11 @@ BEGIN
            run.partition_wise::boolean,
            run.sleep_ms::integer,
            run.max_retries::integer,
-           run.retry_backoff_ms::integer
+           run.retry_backoff_ms::integer,
+           run.synchronous_commit::boolean
     INTO l_sql_text, l_table_schema_name, l_table_name, l_table_alias,
         l_chunk_by, l_partition_wise, l_sleep_ms, l_max_retries,
-        l_retry_backoff_ms
+        l_retry_backoff_ms, l_synchronous_commit
     FROM dml_utils_data.migration_run AS run
     WHERE run.run_id = i_run_id;
 
@@ -89,6 +91,15 @@ BEGIN
         RAISE EXCEPTION 'migration run % does not exist', i_run_id
             USING ERRCODE = 'P0002';
     END IF;
+
+    -- Apply this run's commit durability to the worker session before any chunk
+    -- transaction commits. The default stays durable (on); a run that opted into
+    -- asynchronous commit skips the per-chunk WAL flush, so a crash can lose the
+    -- most recent committed chunks whole and resume redoes them.
+    PERFORM pg_catalog.set_config(
+            'synchronous_commit',
+            CASE WHEN l_synchronous_commit THEN 'on' ELSE 'off' END,
+            false);
 
     -- The worker prepares the render context once and reuses it for every chunk
     -- of its assigned leaves; this is the same run-invariant context the
@@ -495,7 +506,9 @@ COMMENT ON PROCEDURE dml_utils_lib.run_migration_worker IS
         'transaction (claim_next_migration_boundary, render, execute, '
         'complete_migration_boundary, COMMIT), reports progress, throttles, and '
         'owns the retry loop with the persisted attempt-scoped per-boundary retry '
-        'counter/backoff and failure recording. Exits normally when the run is '
+        'counter/backoff and failure recording. Sets the session synchronous_commit '
+        'from the run''s stored synchronous_commit (on for true, off for false). '
+        'Exits normally when the run is '
         'cancelled, paused, latched by an attempt error, the coordinator '
         'processing lock is gone, or no eligible boundary remains. Requires READ '
         'COMMITTED; relies on the launching session setting statement_timeout=0 '

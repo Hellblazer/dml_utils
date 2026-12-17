@@ -99,7 +99,7 @@ class CancelMigrationRunTest extends PostgresTestBase {
 
         assertSqlState("55000", () -> Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
 
         MigrationRunRecord run = migrationRun(runId);
         assertNotNull(run.getCancelledAt(), "the run stays cancelled");
@@ -114,7 +114,7 @@ class CancelMigrationRunTest extends PostgresTestBase {
 
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         Long replacementId = dsl.fetchValue(MIGRATION_RUN.RUN_ID,
                 MIGRATION_RUN.LABEL.eq(label).and(MIGRATION_RUN.ARCHIVED_AT.isNull()));
@@ -137,7 +137,7 @@ class CancelMigrationRunTest extends PostgresTestBase {
         String label = uniqueLabel("cancel-completed");
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
         long runId = runId(label);
         assertNotNull(migrationRun(runId).getCompletedAt(), "the run completed");
 

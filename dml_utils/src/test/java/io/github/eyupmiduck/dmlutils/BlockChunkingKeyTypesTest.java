@@ -54,7 +54,7 @@ class BlockChunkingKeyTypesTest extends PostgresTestBase {
         for (String table : List.of("test_text", "test_uuid", "test_composite_mixed")) {
             String label = uniqueLabel("block-key");
             Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, "dml_utils_fixtures",
-                    table, label, 1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000);
+                    table, label, 1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000, true);
 
             assertTrue(runCompleted(label), table + " should complete with the block strategy");
             MigrationRunRecord run = dsl.selectFrom(MIGRATION_RUN)

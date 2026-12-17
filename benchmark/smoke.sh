@@ -116,6 +116,17 @@ for strategy in primary_key blocks ordered_key; do
         BENCH_CSV="smoke-partitioned-$strategy.csv" "$here/run.sh" --reset
 done
 
+# One small sweep exercises the opt-in asynchronous commit setting, which
+# forwards i_synchronous_commit => false to the procedure and stores false on
+# the run rows.
+BENCH_PARTITION_WISE=0 BENCH_CHUNK_BY=primary_key BENCH_SYNCHRONOUS_COMMIT=0 \
+    BENCH_CSV="smoke-async-primary_key.csv" "$here/run.sh" --reset
+async_runs="$("$here/psql.sh" -At -c "SELECT count(*) FROM dml_utils_data.migration_run WHERE synchronous_commit = false AND completed_at IS NOT NULL")"
+[ "$async_runs" = 2 ] || {
+    echo "expected two completed asynchronous runs, got $async_runs" >&2
+    exit 1
+}
+
 # One noop-workload sweep exercises BENCH_WORKLOAD=noop, the workload column,
 # BENCH_COLLECT_STATS=1 (pg_stat_statements, pg_stat_wal and horizon sampling)
 # and report.sh's workload grouping.

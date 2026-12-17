@@ -127,7 +127,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         Routines.runFunctionOverTable(dsl.configuration(),
                 schema(TEST_TIMESTAMPTZ_PK), name(TEST_TIMESTAMPTZ_PK),
                 FN_SCHEMA, "mark_timestamptz", 2, 1,
-                label, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                label, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         assertTrue(runCompleted(label), "the run should be marked complete");
         assertEquals(5, dsl.fetchCount(TEST_TIMESTAMPTZ_PK,
@@ -149,7 +149,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         String label = functionTestLabel("mixed");
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
-                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, label, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, label, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(3, payloadCount(TEST_COMPOSITE_MIXED, "done"),
                 "the function should update every row");
@@ -172,7 +172,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
 
         assertSqlState("22023", () -> Routines.runFunctionOverTable(dsl.configuration(),
                 schema(TEST_COMPOSITE_MIXED), name(TEST_COMPOSITE_MIXED), FN_SCHEMA,
-                "mark_mixed", 2, 1, null, "   ", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                "mark_mixed", 2, 1, null, "   ", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
     }
 
     /**
@@ -188,7 +188,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
                 name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, null,
-                longFilter, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                longFilter, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         String label = dsl.select(MIGRATION_RUN.LABEL)
                 .from(MIGRATION_RUN)
@@ -213,7 +213,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
                 name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, label, null,
-                ChunkingStrategy.primary_key, 1, 25, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 25, null, false, 3, 1000, true);
 
         assertEquals(25, dsl.select(MIGRATION_RUN.SLEEP_MS)
                 .from(MIGRATION_RUN)
@@ -233,10 +233,10 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         createMarkMixed("done");
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
-                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, null, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, null, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
                 name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 99, 4, null, null,
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         // A literal golden label (not a re-implementation of the production SQL):
         // the six-component shape with a NULL filter.
@@ -266,7 +266,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
                 Routines.runFunctionOverTable(context.configuration(),
                         schema(TEST_COMPOSITE_MIXED), name(TEST_COMPOSITE_MIXED),
                         FN_SCHEMA, "mark_mixed", 2, 1, null, null,
-                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
             }
         }
 
@@ -288,7 +288,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_ORDERED_KEY),
                 name(TEST_ORDERED_KEY), FN_SCHEMA, "mark_ordered_key", 1, 1, null, null,
                 ChunkingStrategy.ordered_key, 1, 0,
-                "test_ordered_key_created_at_id_idx", false, 3, 1000);
+                "test_ordered_key_created_at_id_idx", false, 3, 1000, true);
 
         String orderedLabel = "function:[\"dml_utils_fixtures\", \"test_ordered_key\","
                 + " \"public\", \"mark_ordered_key\", null, \"ordered_key\","
@@ -300,7 +300,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_ORDERED_KEY),
                 name(TEST_ORDERED_KEY), FN_SCHEMA, "mark_ordered_key", 99, 4, null, null,
                 ChunkingStrategy.ordered_key, 1, 0,
-                "test_ordered_key_created_at_id_idx", false, 3, 1000);
+                "test_ordered_key_created_at_id_idx", false, 3, 1000, true);
         assertEquals(1, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(orderedLabel)),
                 "the repeated ordered-key call resumes the same run");
 
@@ -308,7 +308,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         createMark("mark_partitioned", TEST_PARTITIONED_RANGE, "done");
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_PARTITIONED_RANGE),
                 name(TEST_PARTITIONED_RANGE), FN_SCHEMA, "mark_partitioned", 1, 1, null, null,
-                ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000, true);
 
         String partitionLabel = "function:[\"dml_utils_fixtures\","
                 + " \"test_partitioned_range\", \"public\", \"mark_partitioned\", null,"
@@ -333,14 +333,14 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         // Create the run without processing it, then swap in the second function.
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), schema(TEST_COMPOSITE_MIXED), name(TEST_COMPOSITE_MIXED),
-                label, template("mark_mixed"), 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                label, template("mark_mixed"), 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
         Routines.setMigrationRunFunction(dsl.configuration(), label, FN_SCHEMA, "mark_mixed_2", null);
 
         assertTrue(storedSqlText(label).contains("mark_mixed_2"),
                 "the stored sql_text should now reference the new function");
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
-                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed_2", 2, 1, label, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed_2", 2, 1, label, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(3, payloadCount(TEST_COMPOSITE_MIXED, "second"),
                 "the run should apply the swapped-in function");
@@ -382,7 +382,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), schema(TEST_COMPOSITE_MIXED), name(TEST_COMPOSITE_MIXED),
                 label, template("mark_mixed"), 2, 1, ChunkingStrategy.primary_key, alias, 0,
-                null, false, 3, 1000);
+                null, false, 3, 1000, true);
 
         assertSqlState(expectedState, () -> Routines.setMigrationRunFunction(
                 dsl.configuration(), label, FN_SCHEMA, "mark_mixed", filter));
@@ -398,7 +398,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         int runsBefore = dsl.fetchCount(MIGRATION_RUN);
         assertSqlState("22023", () -> Routines.runFunctionOverTable(dsl.configuration(),
                 schema(TEST_BIGINT), name(TEST_BIGINT), FN_SCHEMA,
-                "mark_bigint", 2, 1, null, null, ChunkingStrategy.ordered_key, 1, 0, null, false, 3, 1000));
+                "mark_bigint", 2, 1, null, null, ChunkingStrategy.ordered_key, 1, 0, null, false, 3, 1000, true));
         assertEquals(runsBefore, dsl.fetchCount(MIGRATION_RUN),
                 "ordered_key without an index must not create a run");
     }
@@ -416,7 +416,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_ORDERED_KEY),
                 name(TEST_ORDERED_KEY), FN_SCHEMA, "mark_ordered_key", 1, 1, label, null,
                 ChunkingStrategy.ordered_key, 1, 0,
-                "test_ordered_key_created_at_id_idx", false, 3, 1000);
+                "test_ordered_key_created_at_id_idx", false, 3, 1000, true);
 
         assertEquals(3, payloadCount(TEST_ORDERED_KEY, "done"),
                 "the function runs once per row while the ordered key drives chunking");
@@ -435,7 +435,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_PARTITIONED_RANGE),
                 name(TEST_PARTITIONED_RANGE), FN_SCHEMA, "mark_partitioned", 1, 1, label, null,
-                ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000, true);
 
         assertEquals(3, payloadCount(TEST_PARTITIONED_RANGE, "done"),
                 "the function runs once per row across the leaves");
@@ -455,7 +455,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_PARTITIONED_RANGE),
                 name(TEST_PARTITIONED_RANGE), FN_SCHEMA, "mark_partitioned", 1, 1, label, null,
                 ChunkingStrategy.ordered_key, 1, 0,
-                "test_partitioned_range_ordered_key_idx", true, 3, 1000);
+                "test_partitioned_range_ordered_key_idx", true, 3, 1000, true);
 
         assertEquals(3, payloadCount(TEST_PARTITIONED_RANGE, "done"),
                 "the function runs once per row across the leaves");
@@ -481,7 +481,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         assertSqlState("22023", () -> Routines.runFunctionOverTable(dsl.configuration(),
                 schema(TEST_COMPOSITE_MIXED), name(TEST_COMPOSITE_MIXED), FN_SCHEMA,
                 functionName, 2, 1, null, null, ChunkingStrategy.primary_key, 1, 0, null,
-                false, 3, 1000));
+                false, 3, 1000, true));
         assertEquals(runsBefore, dsl.fetchCount(MIGRATION_RUN),
                 "a rejected target must not create a run");
     }
@@ -496,7 +496,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
 
         assertSqlState("22023", () -> Routines.runFunctionOverTable(dsl.configuration(),
                 schema(TEST_COMPOSITE_MIXED), name(TEST_COMPOSITE_MIXED), FN_SCHEMA,
-                "bad_return", 2, 1, null, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                "bad_return", 2, 1, null, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
     }
 
 
@@ -507,7 +507,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
     void rejectsAMissingFunction() {
         assertSqlState("22023", () -> Routines.runFunctionOverTable(dsl.configuration(),
                 schema(TEST_COMPOSITE_MIXED), name(TEST_COMPOSITE_MIXED), FN_SCHEMA,
-                "no_such_function", 2, 1, null, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                "no_such_function", 2, 1, null, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
     }
 
     /**
@@ -554,7 +554,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         createMarkMixed("done");
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
-                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, null, "t.b = 'x'", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, null, "t.b = 'x'", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(2, payloadCount(TEST_COMPOSITE_MIXED, "done"),
                 "only the two rows with b = x are updated");
@@ -572,7 +572,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
                 name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, label, null,
-                ChunkingStrategy.primary_key, 50, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 50, 0, null, false, 3, 1000, true);
 
         assertEquals(3, payloadCount(TEST_COMPOSITE_MIXED, "done"), "every row should be updated");
         long runId = runId(label);
@@ -592,7 +592,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
                 name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, label, null,
-                ChunkingStrategy.primary_key, 1, 0, null, false, 5, 250);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 5, 250, true);
 
         assertEquals(5, dsl.select(MIGRATION_RUN.MAX_RETRIES)
                 .from(MIGRATION_RUN)
@@ -614,9 +614,9 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         createMarkMixed("done");
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
-                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, null, "t.b = 'x'", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, null, "t.b = 'x'", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
-                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, null, "t.b = 'y'", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, null, "t.b = 'y'", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(2, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.like("function:%")),
                 "a different filter derives a different run");
@@ -635,7 +635,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), schema(TEST_COMPOSITE_MIXED), name(TEST_COMPOSITE_MIXED),
-                label, template("mark_mixed"), 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                label, template("mark_mixed"), 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
         Routines.setMigrationRunFunction(dsl.configuration(), label, FN_SCHEMA, "mark_mixed_2",
                 "t.b = 'x'");
 
@@ -645,7 +645,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
                 "the stored sql_text carries the filter, closing paren included");
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
-                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed_2", 2, 1, label, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed_2", 2, 1, label, null, ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(2, payloadCount(TEST_COMPOSITE_MIXED, "second"),
                 "only the filtered rows run the swapped-in function");
@@ -664,7 +664,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), schema(TEST_COMPOSITE_MIXED), name(TEST_COMPOSITE_MIXED),
-                label, template("mark_mixed"), 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                label, template("mark_mixed"), 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
         Routines.setMigrationRunFunction(dsl.configuration(), label, FN_SCHEMA, "mark_mixed_2",
                 "t.b = 'x'");
         assertTrue(storedSqlText(label).contains("AND (t.b = 'x'\n)"),
@@ -693,7 +693,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
 
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
                 name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "copy_mixed", 1, 1, label, null,
-                ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(3, dsl.fetchCount(TEST_OTHER), "the function runs once per row");
         assertEquals(3, dsl.fetchCount(TEST_COMPOSITE_MIXED), "the source table is unchanged");

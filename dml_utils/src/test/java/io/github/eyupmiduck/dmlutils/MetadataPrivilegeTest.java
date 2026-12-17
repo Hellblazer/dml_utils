@@ -83,7 +83,7 @@ class MetadataPrivilegeTest extends PostgresTestBase {
 
             Routines.runMigrationChunks(caller.configuration(), ROLE_TEMPLATE,
                     TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
-                    2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                    2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
         }
 
         assertEquals(3, dsl.fetchCount(TEST_BIGINT,
@@ -113,13 +113,13 @@ class MetadataPrivilegeTest extends PostgresTestBase {
                     TEST_ORDERED_KEY_UUID.getSchema().getName(),
                     TEST_ORDERED_KEY_UUID.getName(), uniqueLabel("caller-ordered"),
                     2, 1, "t", ChunkingStrategy.ordered_key, 1, 0,
-                    "test_ordered_key_uuid_created_at_id_idx", false, 3, 1000);
+                    "test_ordered_key_uuid_created_at_id_idx", false, 3, 1000, true);
 
             assertSqlState("0A000", () -> Routines.runMigrationChunks(
                     caller.configuration(), ROLE_TEMPLATE,
                     TEST_ORDERED_KEY.getSchema().getName(), TEST_ORDERED_KEY.getName(),
                     uniqueLabel("caller-ordered-unsafe"), 2, 1, "t",
-                    ChunkingStrategy.ordered_key, 1, 0, "test_ordered_key_nonunique_idx", false, 3, 1000));
+                    ChunkingStrategy.ordered_key, 1, 0, "test_ordered_key_nonunique_idx", false, 3, 1000, true));
         }
 
         assertEquals(4, dsl.fetchCount(TEST_ORDERED_KEY_UUID,
@@ -150,7 +150,7 @@ class MetadataPrivilegeTest extends PostgresTestBase {
             assertSqlState("42501", () -> Routines.runMigrationChunks(
                     caller.configuration(), malicious, TEST_BIGINT.getSchema().getName(),
                     TEST_BIGINT.getName(), label, 2, 1, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
         }
 
         assertFalse(runCompleted(label), "the failed run must not be complete");
@@ -267,10 +267,11 @@ class MetadataPrivilegeTest extends PostgresTestBase {
             long runId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                     .populateMigrationBoundaries(caller.configuration(),
                             TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
-                            ROLE_TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                            ROLE_TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
 
             Routines.setMigrationRunThreads(caller.configuration(), label, 2);
             Routines.setMigrationRunSleepMs(caller.configuration(), label, 5);
+            Routines.setMigrationRunSynchronousCommit(caller.configuration(), label, false);
             Routines.setMigrationRunSqlText(caller.configuration(), label, ROLE_TEMPLATE);
             Routines.setMigrationRunFunction(caller.configuration(), label, PUBLIC_SCHEMA,
                     "caller_mark", null);
@@ -304,7 +305,7 @@ class MetadataPrivilegeTest extends PostgresTestBase {
                     io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                             .populateMigrationBoundaries(caller.configuration(),
                                     schema(TEST_NO_PK), name(TEST_NO_PK), label,
-                                    ROLE_TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000));
+                                    ROLE_TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true));
         } finally {
             try (Connection owner = openOwnerConnection(); Statement statement = owner.createStatement()) {
                 statement.execute("GRANT SELECT ON " + schema(TEST_NO_PK) + "." + name(TEST_NO_PK)
@@ -316,7 +317,7 @@ class MetadataPrivilegeTest extends PostgresTestBase {
     private long populate(String label) {
         return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(),
-                label, "SELECT 1", 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                label, "SELECT 1", 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
     }
 
     private long totalCompleted(long runId) {

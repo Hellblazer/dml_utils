@@ -150,7 +150,7 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
                     coordinatorDsl.configuration(),
                     "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>",
                     "dml_utils_fixtures", "test_partitioned_range", label, 2, 1, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000));
+                    ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000, true));
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             while (!run.isDone() && !boundariesCalculated(label)) {
                 failIfPastDeadline(run, pid, deadline);
@@ -303,7 +303,7 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
             void call(DSLContext context, String label) {
                 Routines.runMigrationChunks(context.configuration(), TEMPLATE_SQL,
                         "dml_utils_fixtures", "test_bigint", label, CHUNK_SIZE, 1, "t",
-                        ChunkingStrategy.primary_key, 1, SLEEP_MS, null, false, 3, 1000);
+                        ChunkingStrategy.primary_key, 1, SLEEP_MS, null, false, 3, 1000, true);
             }
         },
 
@@ -316,7 +316,7 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
                 Routines.runFunctionOverTable(context.configuration(),
                         "dml_utils_fixtures", "test_bigint", "public", MARK_FUNCTION,
                         CHUNK_SIZE, 1, label, null, ChunkingStrategy.primary_key, 1,
-                        SLEEP_MS, null, false, 3, 1000);
+                        SLEEP_MS, null, false, 3, 1000, true);
             }
         };
 

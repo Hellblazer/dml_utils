@@ -462,7 +462,7 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
 
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
                 TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
-                2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         MigrationRunRecord finalized = migrationRun(runId);
         assertNotNull(finalized.getCompletedAt(), "the coordinator completes the run");

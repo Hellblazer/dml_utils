@@ -196,7 +196,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
                         io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
                                 ownerDsl.configuration(), TEMPLATE, PARTITION_SCHEMA,
                                 PARTITIONED_RANGE, label, 1, 1, "t",
-                                ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000);
+                                ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000, true);
                     } catch (SQLException error) {
                         throw new CompletionException(error);
                     }
@@ -316,7 +316,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
 
         long runId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), PARTITION_SCHEMA, PARTITIONED_RANGE, label, TEMPLATE, 2, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000, true);
 
         assertEquals(1, io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.calculateMigrationLeaf(dsl.configuration(), runId));
         long firstLeafBoundaries = leaves(runId).getFirst().getBoundaryCount();
@@ -349,7 +349,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
 
         long runId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), PARTITION_SCHEMA, PARTITIONED_RANGE, label, TEMPLATE, 2, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000, true);
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId);
 
         executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
@@ -376,7 +376,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
 
         long runId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), PARTITION_SCHEMA, PARTITIONED_RANGE, label, TEMPLATE, 2, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000, true);
 
         executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
                 + " DETACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
@@ -404,7 +404,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
 
         long runId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), PARTITION_SCHEMA, PARTITIONED_RANGE, label, TEMPLATE, 2, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000, true);
         Routines.cancelMigrationRun(dsl.configuration(), label);
 
         assertSqlState("55000", () -> run(PARTITIONED_RANGE, label, 2, true));
@@ -430,7 +430,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
         String label = uniqueLabel("partition-wise-concurrent");
         long runId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), PARTITION_SCHEMA, PARTITIONED_RANGE, label, TEMPLATE, 1, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000, true);
 
         try (Connection other = openTestConnection()) {
             other.setAutoCommit(false);
@@ -497,7 +497,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
     private void run(String table, String label, int chunkSize, ChunkingStrategy chunkBy,
                      String boundaryKeyIndex, boolean partitionWise) {
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, PARTITION_SCHEMA, table, label,
-                chunkSize, 1, "t", chunkBy, 1, 0, boundaryKeyIndex, partitionWise, 3, 1000);
+                chunkSize, 1, "t", chunkBy, 1, 0, boundaryKeyIndex, partitionWise, 3, 1000, true);
         assertRunConsistent(runId(label));
     }
 
@@ -505,7 +505,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
                           String boundaryKeyIndex, boolean partitionWise) {
         return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .populateMigrationBoundaries(dsl.configuration(), PARTITION_SCHEMA, table, label, TEMPLATE,
-                        chunkSize, 1, chunkBy, "t", 0, boundaryKeyIndex, partitionWise, 3, 1000);
+                        chunkSize, 1, chunkBy, "t", 0, boundaryKeyIndex, partitionWise, 3, 1000, true);
     }
 
 

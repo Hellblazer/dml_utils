@@ -145,7 +145,7 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
                 .populateMigrationBoundaries(dsl.configuration(), schema(), name(),
                         "bad-block-template-" + java.util.UUID.randomUUID(), TEMPLATE, 1, 1,
                         io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy.blocks,
-                        "t", 0, null, false, 3, 1000);
+                        "t", 0, null, false, 3, 1000, true);
         dsl.update(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN)
                 .set(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN.SQL_TEXT,
                         "SELECT 1")

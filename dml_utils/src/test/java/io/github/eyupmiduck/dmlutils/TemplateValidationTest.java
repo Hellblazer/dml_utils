@@ -66,7 +66,7 @@ class TemplateValidationTest extends PostgresTestBase {
             String template = invalidTemplates.get(i);
             assertSqlState("22023", () -> Routines.runMigrationChunks(dsl.configuration(),
                     template, schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
             assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
                     "a rejected template must not create a run: " + template);
         }
@@ -87,7 +87,7 @@ class TemplateValidationTest extends PostgresTestBase {
 
         Routines.runMigrationChunks(dsl.configuration(), template,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(1, dsl.fetchCount(TEST_BIGINT,
                         TEST_BIGINT.ID.eq(1L).and(TEST_BIGINT.PAYLOAD.eq(literal))),
@@ -174,7 +174,7 @@ class TemplateValidationTest extends PostgresTestBase {
             assertSqlState("22023", () -> Routines.runFunctionOverTable(dsl.configuration(),
                     schema(TEST_BIGINT), name(TEST_BIGINT), PUBLIC_SCHEMA,
                     "template_filter_probe", 1, 1, label, filter,
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
             assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
                     "a rejected filter must not create a run: " + filter);
         }
@@ -183,7 +183,7 @@ class TemplateValidationTest extends PostgresTestBase {
         Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_BIGINT),
                 name(TEST_BIGINT), PUBLIC_SCHEMA, "template_filter_probe", 1, 1, label,
                 "t.id = 1 AND 'x;)<driving_table><chunking_clause>' <> ''",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(1, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.ID.eq(1L)
                 .and(TEST_BIGINT.PAYLOAD.eq("done"))), "only the matching row is processed");

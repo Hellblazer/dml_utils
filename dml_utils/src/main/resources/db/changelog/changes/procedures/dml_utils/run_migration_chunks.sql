@@ -30,7 +30,11 @@ CREATE OR REPLACE PROCEDURE dml_utils.run_migration_chunks(
     -- Retries after the first attempt for a transient chunk failure; 0 disables.
     i_max_retries dml_utils_data.non_negative_integer DEFAULT 3,
     -- Milliseconds between transient-retry attempts; 0 retries immediately.
-    i_retry_backoff_ms dml_utils_data.non_negative_integer DEFAULT 1000
+    i_retry_backoff_ms dml_utils_data.non_negative_integer DEFAULT 1000,
+    -- Whether chunk transactions commit durably (true, default) or with
+    -- synchronous_commit = off (false; recently committed chunks can be lost
+    -- whole on a crash and redone on resume).
+    i_synchronous_commit dml_utils_data.non_null_boolean DEFAULT TRUE
 )
     LANGUAGE plpgsql
     SECURITY INVOKER
@@ -63,7 +67,8 @@ BEGIN
             i_boundary_key_index => i_boundary_key_index,
             i_partition_wise => i_partition_wise,
             i_max_retries => i_max_retries,
-            i_retry_backoff_ms => i_retry_backoff_ms);
+            i_retry_backoff_ms => i_retry_backoff_ms,
+            i_synchronous_commit => i_synchronous_commit);
 END;
 $$;
 
@@ -89,7 +94,11 @@ COMMENT ON PROCEDURE dml_utils.run_migration_chunks IS
         '(deadlock) or 55P03 (lock not available) is retried by the worker up to '
         'the run''s stored max_retries after retry_backoff_ms; the failure is '
         'recorded (best effort) in dml_utils_data.migration_error only after the '
-        'budget is exhausted. A worker-slot shortage during launch continues with '
+        'budget is exhausted. Each worker session sets synchronous_commit from the '
+        'run''s stored synchronous_commit (default true/on; false opts into '
+        'asynchronous commits, so recently committed chunks can be lost whole on a '
+        'crash and are redone on resume; external side effects can repeat and '
+        'synchronous-standby waits are skipped). A worker-slot shortage during launch continues with '
         'the started workers and raises a WARNING, or raises the launch error when '
         'none started; an unknown worker outcome is recorded as a failure rather '
         'than success. A run that is already cancelled when the call starts is '

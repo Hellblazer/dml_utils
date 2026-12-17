@@ -20,6 +20,9 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.resolve_migration_run(
     -- values.
     i_max_retries dml_utils_data.non_negative_integer DEFAULT 3,
     i_retry_backoff_ms dml_utils_data.non_negative_integer DEFAULT 1000,
+    -- Initial commit durability for a new run; a resumed run uses its stored
+    -- value (true is durable, false opts the worker session into async commit).
+    i_synchronous_commit dml_utils_data.non_null_boolean DEFAULT TRUE,
     OUT o_run_id bigint,
     OUT o_already_completed boolean,
     OUT o_effective_sql_text text,
@@ -30,6 +33,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.resolve_migration_run(
     OUT o_effective_sleep_ms integer,
     OUT o_effective_max_retries integer,
     OUT o_effective_retry_backoff_ms integer,
+    OUT o_effective_synchronous_commit boolean,
     OUT o_chunk_by dml_utils_data.chunking_strategy,
     OUT o_partition_wise boolean,
     OUT o_key_columns name[],
@@ -106,7 +110,8 @@ BEGIN
                     i_boundary_key_index => i_boundary_key_index,
                     i_partition_wise => i_partition_wise,
                     i_max_retries => i_max_retries,
-                    i_retry_backoff_ms => i_retry_backoff_ms);
+                    i_retry_backoff_ms => i_retry_backoff_ms,
+                    i_synchronous_commit => i_synchronous_commit);
         EXCEPTION
             WHEN unique_violation THEN
                 l_run := (SELECT terminal_run
@@ -161,6 +166,7 @@ BEGIN
                effective.o_effective_sleep_ms,
                effective.o_effective_max_retries,
                effective.o_effective_retry_backoff_ms,
+               effective.o_effective_synchronous_commit,
                effective.o_chunk_by,
                effective.o_partition_wise
         INTO l_effective
@@ -177,7 +183,8 @@ BEGIN
                      i_boundary_key_index => i_boundary_key_index,
                      i_partition_wise => i_partition_wise,
                      i_max_retries => i_max_retries,
-                     i_retry_backoff_ms => i_retry_backoff_ms) AS effective;
+                     i_retry_backoff_ms => i_retry_backoff_ms,
+                     i_synchronous_commit => i_synchronous_commit) AS effective;
 
         o_run_id := l_run.run_id;
         o_effective_sql_text := l_effective.o_effective_sql_text;
@@ -188,6 +195,7 @@ BEGIN
         o_effective_sleep_ms := l_effective.o_effective_sleep_ms;
         o_effective_max_retries := l_effective.o_effective_max_retries;
         o_effective_retry_backoff_ms := l_effective.o_effective_retry_backoff_ms;
+        o_effective_synchronous_commit := l_effective.o_effective_synchronous_commit;
         o_chunk_by := l_effective.o_chunk_by;
         o_partition_wise := l_effective.o_partition_wise;
     ELSE
@@ -203,6 +211,7 @@ BEGIN
         o_effective_sleep_ms := i_sleep_ms::integer;
         o_effective_max_retries := i_max_retries::integer;
         o_effective_retry_backoff_ms := i_retry_backoff_ms::integer;
+        o_effective_synchronous_commit := i_synchronous_commit::boolean;
         o_chunk_by := i_chunk_by;
         o_partition_wise := i_partition_wise::boolean;
     END IF;
@@ -232,8 +241,9 @@ $$;
 COMMENT ON FUNCTION dml_utils_lib.resolve_migration_run IS
     'Resolves or creates the current run for the label and returns the inputs the '
         'coordinator should use: the run id, whether it was already complete, the '
-        'effective sql_text/schema/table/alias/threads/sleep_ms/retry-policy and '
-        'chunking strategy (stored values for a resumed run), whether the run is '
+        'effective sql_text/schema/table/alias/threads/sleep_ms/retry-policy/'
+        'synchronous_commit and chunking strategy (stored values for a resumed '
+        'run), whether the run is '
         'partition-wise, and the boundary key columns and kinds (the stored '
         'ordered-key descriptor for ordered_key, the real primary key for '
         'primary_key, or a single bigint block number for blocks). '

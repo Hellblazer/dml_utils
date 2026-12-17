@@ -122,7 +122,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                 io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
                         context.configuration(), template, schema(TEST_BIGINT),
                         name(TEST_BIGINT), label, chunkSize, threads, "t",
-                        ChunkingStrategy.primary_key, 1, sleepMs, null, false, 3, 1000));
+                        ChunkingStrategy.primary_key, 1, sleepMs, null, false, 3, 1000, true));
     }
 
     /**
@@ -213,7 +213,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
 
             assertSqlState("55006", () -> Routines.runMigrationChunks(dsl.configuration(),
                     slowChunkTemplate(0.25), schema(TEST_BIGINT), name(TEST_BIGINT), label,
-                    2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                    2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
 
             first.get(30, TimeUnit.SECONDS);
             assertEquals(3L, migrationRun(runId).getTotalChunksCompleted(),
@@ -258,7 +258,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
             Routines.setMigrationRunSqlText(dsl.configuration(), label, MARK_TEMPLATE);
             Routines.runMigrationChunks(dsl.configuration(), MARK_TEMPLATE,
                     schema(TEST_BIGINT), name(TEST_BIGINT), label, 5, 2, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
             assertEquals(2L, migrationRun(runId).getTotalChunksCompleted(),
                     "both chunks complete on resume");
@@ -322,7 +322,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                 Routines.setMigrationRunSqlText(dsl.configuration(), label, MARK_TEMPLATE);
                 Routines.runMigrationChunks(dsl.configuration(), MARK_TEMPLATE,
                         schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 2, "t",
-                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
                 assertEquals(6L, migrationRun(runId).getTotalChunksCompleted(),
                         "every chunk completes on resume");
@@ -401,7 +401,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                                     .runMigrationChunks(callerDsl.configuration(), MARK_TEMPLATE,
                                             schema(TEST_BIGINT), name(TEST_BIGINT), zeroLabel,
                                             1, 4, "t", ChunkingStrategy.primary_key, 1, 0,
-                                            null, false, 3, 1000));
+                                            null, false, 3, 1000, true));
                     assertNotNull(sqlState(failure),
                             "the zero-slot CALL fails with the launch error: " + failure);
                     assertEquals(0L, dsl.fetchOne(
@@ -426,7 +426,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
 
                 Routines.runMigrationChunks(dsl.configuration(), MARK_TEMPLATE,
                         schema(TEST_BIGINT), name(TEST_BIGINT), zeroLabel, 1, 4, "t",
-                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
                 assertEquals(6L, migrationRun(zeroRunId).getTotalChunksCompleted(),
                         "a fresh CALL completes after slots are freed");
                 assertNotNull(migrationRun(zeroRunId).getCompletedAt(),
@@ -544,7 +544,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
             Routines.setMigrationRunSqlText(dsl.configuration(), label, MARK_TEMPLATE);
             Routines.runMigrationChunks(dsl.configuration(), MARK_TEMPLATE,
                     schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
             assertEquals(3, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")),
                     "a fresh attempt resumes and completes the run");
         } finally {

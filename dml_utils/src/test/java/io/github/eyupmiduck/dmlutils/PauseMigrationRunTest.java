@@ -301,7 +301,7 @@ class PauseMigrationRunTest extends PostgresTestBase {
     private void runToCompletion(String label) {
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
     }
 
 }

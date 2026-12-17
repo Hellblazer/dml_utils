@@ -219,6 +219,7 @@ trap 'rm -f "$report_tmp"' EXIT
     echo "| rows | $BENCH_ROWS |"
     echo "| chunk_by (current config) | \`$BENCH_CHUNK_BY\` |"
     echo "| partition_wise (current config) | \`$BENCH_PARTITION_WISE\` |"
+    echo "| synchronous_commit (current config) | $(if [ "$BENCH_SYNCHRONOUS_COMMIT" = 1 ]; then echo on; else echo off; fi) (BENCH_SYNCHRONOUS_COMMIT=$BENCH_SYNCHRONOUS_COMMIT) |"
     echo "| chunk size | $BENCH_CHUNK_SIZE (rows for primary_key and ordered_key, blocks for blocks) |"
     echo "| threads | $BENCH_THREADS_FROM .. $BENCH_THREADS_TO |"
     echo "| measured runs per thread | $BENCH_RUNS |"

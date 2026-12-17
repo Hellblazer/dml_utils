@@ -11,7 +11,8 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.create_migration_run(
     i_boundary_key_index name,
     i_partition_wise dml_utils_data.non_null_boolean,
     i_max_retries dml_utils_data.non_negative_integer DEFAULT 3,
-    i_retry_backoff_ms dml_utils_data.non_negative_integer DEFAULT 1000
+    i_retry_backoff_ms dml_utils_data.non_negative_integer DEFAULT 1000,
+    i_synchronous_commit dml_utils_data.non_null_boolean DEFAULT TRUE
 )
     RETURNS bigint
     LANGUAGE plpgsql
@@ -45,7 +46,8 @@ BEGIN
     %L,
     %L,
     %s,
-    %s
+    %s,
+    %L
     ) AS run_id',
             i_schema_name,
             i_table_name,
@@ -59,7 +61,8 @@ BEGIN
             i_boundary_key_index,
             i_partition_wise::boolean,
             i_max_retries,
-            i_retry_backoff_ms));
+            i_retry_backoff_ms,
+            i_synchronous_commit::boolean));
     BEGIN
         PERFORM public.pg_background_wait(l_handle.pid, l_handle.cookie);
     EXCEPTION

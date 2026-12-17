@@ -130,7 +130,7 @@ class MigrationRunLeavesTest extends PartitionTestBase {
         long runId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .populateMigrationBoundaries(dsl.configuration(), SCHEMA, TEST_BIGINT.getName(),
                         label, TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null,
-                        false, 3, 1000);
+                        false, 3, 1000, true);
 
         assertTrue(Routines.migrationRunLeaves(dsl.configuration(), runId).isEmpty(),
                 "a non-partition-wise run returns no manifest rows");
@@ -244,7 +244,7 @@ class MigrationRunLeavesTest extends PartitionTestBase {
         return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .populateMigrationBoundaries(dsl.configuration(), SCHEMA, TABLE, label,
                         TEMPLATE, chunkSize, 1, ChunkingStrategy.primary_key, "t", 0, null,
-                        true, 3, 1000);
+                        true, 3, 1000, true);
     }
 
 

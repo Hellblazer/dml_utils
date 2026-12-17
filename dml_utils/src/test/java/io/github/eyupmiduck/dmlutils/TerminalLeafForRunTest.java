@@ -49,7 +49,7 @@ class TerminalLeafForRunTest extends PartitionTestBase {
         long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                 TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(),
                 uniqueLabel("terminal-leaf-single"), "SELECT 1", 1, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
 
         assertSqlState("55000", () -> Routines.terminalLeafForRun(
                 dsl.configuration(), runId));

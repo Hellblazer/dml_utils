@@ -164,7 +164,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
 
             Routines.runMigrationChunks(dsl.configuration(), template,
                     TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
-                    1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                    1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
             long runId = runId(label);
             MigrationRunRecord run = migrationRun(runId);
@@ -231,7 +231,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
                     Routines.runMigrationChunks(context.configuration(), template,
                             TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
                             1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false,
-                            3, 1000));
+                            3, 1000, true));
             runId = awaitRun(label);
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             while (completedChunkStarts(runId) < 4L && !run.isDone()
@@ -275,7 +275,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
         Routines.resumeMigrationRun(dsl.configuration(), label);
         Routines.runMigrationChunks(dsl.configuration(), template,
                 TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
-                1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         MigrationRunRecord completed = migrationRun(runId);
         assertNotNull(completed.getCompletedAt());
@@ -305,7 +305,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
 
         assertSqlState("22012", () -> Routines.runMigrationChunks(dsl.configuration(),
                 template, TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(), label,
-                1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                1, threads, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
 
         long runId = runId(label);
         MigrationRunRecord failed = migrationRun(runId);

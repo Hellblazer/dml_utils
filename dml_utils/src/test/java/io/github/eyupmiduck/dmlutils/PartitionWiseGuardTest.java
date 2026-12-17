@@ -327,7 +327,7 @@ class PartitionWiseGuardTest extends PartitionTestBase {
                           boolean partitionWise) {
         return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .populateMigrationBoundaries(dsl.configuration(), SCHEMA, table, label, TEMPLATE,
-                        chunkSize, 1, chunkBy, "t", 0, null, partitionWise, 3, 1000);
+                        chunkSize, 1, chunkBy, "t", 0, null, partitionWise, 3, 1000, true);
     }
 
     /**

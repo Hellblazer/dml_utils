@@ -145,7 +145,7 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
                 schema(TEST_BIGINT), name(TEST_BIGINT), uniqueLabel("stop-workers"),
                 LONG_TEMPLATE, 1, 1,
                 io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy.primary_key,
-                "t", 0, null, false, 3, 1000);
+                "t", 0, null, false, 3, 1000, true);
     }
 
     /**

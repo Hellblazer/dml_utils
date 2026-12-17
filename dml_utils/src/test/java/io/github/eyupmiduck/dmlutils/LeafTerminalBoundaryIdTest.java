@@ -71,7 +71,7 @@ class LeafTerminalBoundaryIdTest extends PartitionTestBase {
                 PARTITION_SCHEMA, "test_partitioned_multi",
                 uniqueLabel("terminal-ordered"), TEMPLATE, 2, 1,
                 ChunkingStrategy.ordered_key, "t", 0,
-                "test_partitioned_multi_ordered_key_idx", true, 3, 1000);
+                "test_partitioned_multi_ordered_key_idx", true, 3, 1000, true);
 
         for (Table<?> leaf : List.of(TEST_PARTITIONED_MULTI_LOW_H0,
                 TEST_PARTITIONED_MULTI_LOW_H1, TEST_PARTITIONED_MULTI_HIGH)) {
@@ -126,7 +126,7 @@ class LeafTerminalBoundaryIdTest extends PartitionTestBase {
         long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                 PARTITION_SCHEMA, "test_partitioned_range",
                 uniqueLabel("terminal-plain"), TEMPLATE, 1, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
 
         assertSqlState("55000", () -> Routines.leafTerminalBoundaryId(
                 dsl.configuration(), runId, 1));
@@ -136,7 +136,7 @@ class LeafTerminalBoundaryIdTest extends PartitionTestBase {
         return Routines.populateMigrationBoundaries(dsl.configuration(),
                 PARTITION_SCHEMA, "test_partitioned_range",
                 uniqueLabel("terminal-" + chunkBy), TEMPLATE, 2, 1,
-                chunkBy, "t", 0, index, true, 3, 1000);
+                chunkBy, "t", 0, index, true, 3, 1000, true);
     }
 
     private MigrationKeyRecord terminal(long runId, String leafName) {

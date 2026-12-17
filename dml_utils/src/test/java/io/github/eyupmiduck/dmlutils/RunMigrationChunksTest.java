@@ -78,37 +78,37 @@ class RunMigrationChunksTest extends PostgresTestBase {
                         (java.util.function.Consumer<org.jooq.Configuration>) config ->
                                 Routines.runMigrationChunks(config, null,
                                         schema(TEST_BIGINT), name(TEST_BIGINT), "l", 2, 1, "t",
-                                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000)),
+                                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true)),
                 Arguments.of("blank label",
                         (java.util.function.Consumer<org.jooq.Configuration>) config ->
                                 Routines.runMigrationChunks(config, TEMPLATE,
                                         schema(TEST_BIGINT), name(TEST_BIGINT), "   ", 2, 1, "t",
-                                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000)),
+                                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true)),
                 Arguments.of("non-positive chunk size",
                         (java.util.function.Consumer<org.jooq.Configuration>) config ->
                                 Routines.runMigrationChunks(config, TEMPLATE,
                                         schema(TEST_BIGINT), name(TEST_BIGINT), "l", 0, 1, "t",
-                                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000)),
+                                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true)),
                 Arguments.of("null alias",
                         (java.util.function.Consumer<org.jooq.Configuration>) config ->
                                 Routines.runMigrationChunks(config, TEMPLATE,
                                         schema(TEST_BIGINT), name(TEST_BIGINT), "l", 2, 1, null,
-                                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000)),
+                                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true)),
                 Arguments.of("non-positive threads",
                         (java.util.function.Consumer<org.jooq.Configuration>) config ->
                                 Routines.runMigrationChunks(config, TEMPLATE,
                                         schema(TEST_BIGINT), name(TEST_BIGINT), "l", 2, 0, "t",
-                                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000)),
+                                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true)),
                 Arguments.of("non-positive poll timeout",
                         (java.util.function.Consumer<org.jooq.Configuration>) config ->
                                 Routines.runMigrationChunks(config, TEMPLATE,
                                         schema(TEST_BIGINT), name(TEST_BIGINT), "l", 2, 1, "t",
-                                        ChunkingStrategy.primary_key, 0, 0, null, false, 3, 1000)),
+                                        ChunkingStrategy.primary_key, 0, 0, null, false, 3, 1000, true)),
                 Arguments.of("null initial sleep",
                         (java.util.function.Consumer<org.jooq.Configuration>) config ->
                                 Routines.runMigrationChunks(config, TEMPLATE,
                                         schema(TEST_BIGINT), name(TEST_BIGINT), "l", 2, 1, "t",
-                                        ChunkingStrategy.primary_key, 1, null, null, false, 3, 1000)));
+                                        ChunkingStrategy.primary_key, 1, null, null, false, 3, 1000, true)));
     }
 
     /**
@@ -552,7 +552,7 @@ class RunMigrationChunksTest extends PostgresTestBase {
         assertSqlState("22012", () -> Routines.runMigrationChunks(
                 dsl.configuration(),
                 "UPDATE <driving_table> SET payload = (1 / 0)::text WHERE <chunking_clause>",
-                schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
 
         long runId = runId(label);
         assertFalse(runCompleted(runId), "a failed run must not be marked complete");
@@ -1033,7 +1033,7 @@ class RunMigrationChunksTest extends PostgresTestBase {
 
         assertSqlState("22023", () -> Routines.runMigrationChunks(
                 dsl.configuration(), TEMPLATE, schema(TEST_BIGINT), name(TEST_BIGINT), "l", 2,
-                tooMany, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                tooMany, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
     }
 
     /**
@@ -1280,7 +1280,7 @@ class RunMigrationChunksTest extends PostgresTestBase {
 
         Routines.runMigrationChunks(
                 dsl.configuration(), TEMPLATE, schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1,
-                "t", ChunkingStrategy.primary_key, 50, 0, null, false, 3, 1000);
+                "t", ChunkingStrategy.primary_key, 50, 0, null, false, 3, 1000, true);
 
         assertEquals(4, doneCount(TEST_BIGINT), "every row should be processed");
         long runId = runId(label);
@@ -1439,7 +1439,7 @@ class RunMigrationChunksTest extends PostgresTestBase {
     private long populate(Table<?> table, String label, String template, int chunkSize, int threads,
                           int sleepMs) {
         return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
-                dsl.configuration(), schema(table), name(table), label, template, chunkSize, threads, ChunkingStrategy.primary_key, "t", sleepMs, null, false, 3, 1000);
+                dsl.configuration(), schema(table), name(table), label, template, chunkSize, threads, ChunkingStrategy.primary_key, "t", sleepMs, null, false, 3, 1000, true);
     }
 
     private String label(String suffix) {
@@ -1458,7 +1458,7 @@ class RunMigrationChunksTest extends PostgresTestBase {
                               Table<?> table) {
         Routines.runMigrationChunks(
                 dsl.configuration(), template, schema(table), name(table), label, chunkSize, threads,
-                "t", ChunkingStrategy.primary_key, 1, sleepMs, null, false, 3, 1000);
+                "t", ChunkingStrategy.primary_key, 1, sleepMs, null, false, 3, 1000, true);
         assertRunConsistent(runId(label));
     }
 
@@ -1467,7 +1467,7 @@ class RunMigrationChunksTest extends PostgresTestBase {
                 dsl.configuration(), TEMPLATE,
                 TEST_ORDERED_KEY.getSchema().getName(), TEST_ORDERED_KEY.getName(),
                 label, chunkSize, threads, "t", ChunkingStrategy.ordered_key, 1, 0,
-                "test_ordered_key_created_at_id_idx", false, 3, 1000);
+                "test_ordered_key_created_at_id_idx", false, 3, 1000, true);
         assertRunConsistent(runId(label));
     }
 

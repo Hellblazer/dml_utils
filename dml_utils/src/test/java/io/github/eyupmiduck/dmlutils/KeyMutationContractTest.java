@@ -61,7 +61,7 @@ class KeyMutationContractTest extends PostgresTestBase {
         try {
             Routines.runMigrationChunks(dsl.configuration(), template, SCHEMA,
                     REKEY_TABLE, label, 10, 1, "t", ChunkingStrategy.primary_key,
-                    1, 0, null, false, 3, 1000);
+                    1, 0, null, false, 3, 1000, true);
 
             long runId = runId(label);
             assertTrue(runCompleted(runId), "the re-keying run completes");
@@ -98,7 +98,7 @@ class KeyMutationContractTest extends PostgresTestBase {
 
         assertSqlState("23514", () -> Routines.runMigrationChunks(dsl.configuration(),
                 template, SCHEMA, "test_partitioned_list", label, 2, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000));
+                ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000, true));
 
         long runId = runId(label);
         assertFalse(runCompleted(runId), "the partition constraint failure leaves the run incomplete");

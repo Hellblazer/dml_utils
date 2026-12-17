@@ -77,7 +77,7 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
         long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                 schema(TEST_TIMESTAMPTZ_PK), name(TEST_TIMESTAMPTZ_PK),
                 uniqueLabel("ts-single"), TEMPLATE, 2, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
         installRenderWrappers();
 
         String normal = renderChunk(runId, 0L, false);
@@ -107,7 +107,7 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
             long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                     SCHEMA, "test_partitioned_time", uniqueLabel("ts-part"),
                     TEMPLATE, 2, 1, ChunkingStrategy.ordered_key, "t", 0,
-                    index, true, 3, 1000);
+                    index, true, 3, 1000, true);
             Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId);
             installRenderWrappers();
 

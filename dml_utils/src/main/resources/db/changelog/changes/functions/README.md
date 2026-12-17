@@ -534,6 +534,25 @@ another. Raises a domain violation (`23514`) for a NULL or negative value and
 already processing the run keep the settings they read at their start, so this
 changes the next call (a restart/resume), not a run in progress.
 
+### `dml_utils.set_migration_run_synchronous_commit(i_label, i_synchronous_commit)`
+
+```sql
+i_label              dml_utils_data.non_null_text
+i_synchronous_commit dml_utils_data.non_null_boolean
+RETURNS void
+```
+
+`SECURITY DEFINER`. Replaces the recorded `synchronous_commit` setting of the
+unfinished (`completed_at IS NULL`), non-archived, non-cancelled run for the
+label, so the next `run_migration_chunks`/`run_function_over_table` call uses
+it. `true` (the default) keeps each chunk transaction durable; `false` runs the
+worker session with `synchronous_commit = off`, so recently committed chunks can
+be lost whole on a crash and are redone on resume, external side effects in
+chunk SQL can repeat, and synchronous-standby waits are skipped. Raises a domain
+violation (`23514`) for NULL and `no_data_found` (`P0002`) when there is no
+unfinished run for the label. Workers already processing the run keep the setting
+they read at start, so this changes the next call, not one in progress.
+
 ### `dml_utils.set_migration_run_retries(i_label, i_max_retries, i_retry_backoff_ms)`
 
 ```sql
@@ -1329,7 +1348,7 @@ the filter is rejected. The newline before the closing paren keeps a trailing
 
 ###
 
-`dml_utils_lib.resolve_migration_run(i_sql_text, i_driving_table_schema_name, i_driving_table_name, i_label, i_chunk_size, i_threads, i_driving_table_alias [, i_chunk_by, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms])`
+`dml_utils_lib.resolve_migration_run(i_sql_text, i_driving_table_schema_name, i_driving_table_name, i_label, i_chunk_size, i_threads, i_driving_table_alias [, i_chunk_by, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms, i_synchronous_commit])`
 
 ```sql
 i_sql_text                  dml_utils_data.non_null_text
@@ -1345,12 +1364,14 @@ i_boundary_key_index        name DEFAULT NULL
 i_partition_wise            dml_utils_data.non_null_boolean DEFAULT FALSE
 i_max_retries               dml_utils_data.non_negative_integer DEFAULT 3
 i_retry_backoff_ms          dml_utils_data.non_negative_integer DEFAULT 1000
+i_synchronous_commit        dml_utils_data.non_null_boolean DEFAULT TRUE
 RETURNS record (o_run_id bigint, o_already_completed boolean,
                 o_effective_sql_text text, o_effective_schema_name text,
                 o_effective_table_name text, o_effective_alias text,
                 o_effective_threads integer, o_effective_sleep_ms integer,
                 o_effective_max_retries integer,
                 o_effective_retry_backoff_ms integer,
+                o_effective_synchronous_commit boolean,
                 o_chunk_by dml_utils_data.chunking_strategy,
                 o_partition_wise boolean,
                 o_key_columns name[], o_key_kinds text[])
@@ -1362,8 +1383,10 @@ the current run for the label or creates one (populating its boundaries in a
 whether it was already complete, the effective sql_text/schema/table/alias/
 threads, sleep and chunking strategy (the stored values for a resumed run,
 ignoring differing inputs with a notice), whether the run is partition-wise, and
-the effective transient-retry policy (the caller's values for a new run; the
-stored values on resume), plus the boundary key columns and kinds (the stored ordered-key descriptor for `ordered_key`,
+the effective transient-retry policy and `synchronous_commit` setting (the
+caller's values for a new run; the stored values on resume, where a differing
+input is ignored with a notice), plus the boundary key columns and kinds (the stored ordered-key descriptor for
+`ordered_key`,
 the real primary key for
 `primary_key`, or a single `bigint` block number for `blocks`). The lookup
 outcome is materialized in one flag before any other statement, and the whole
@@ -1708,7 +1731,7 @@ reject.
 
 ###
 
-`dml_utils_lib.populate_migration_boundaries(i_schema_name, i_table_name, i_label, i_sql_text, i_chunk_size [, i_threads, i_chunk_by, i_driving_table_alias, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms])`
+`dml_utils_lib.populate_migration_boundaries(i_schema_name, i_table_name, i_label, i_sql_text, i_chunk_size [, i_threads, i_chunk_by, i_driving_table_alias, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms, i_synchronous_commit])`
 
 ```sql
 i_schema_name dml_utils_data.non_null_text
@@ -1724,6 +1747,7 @@ i_boundary_key_index name DEFAULT NULL
 i_partition_wise dml_utils_data.non_null_boolean DEFAULT FALSE
 i_max_retries dml_utils_data.non_negative_integer DEFAULT 3
 i_retry_backoff_ms dml_utils_data.non_negative_integer DEFAULT 1000
+i_synchronous_commit dml_utils_data.non_null_boolean DEFAULT TRUE
 RETURNS bigint
 ```
 
@@ -1734,8 +1758,10 @@ alias (storing the alias and sleep at creation so a resume uses the same values)
 snapshots each key column's resolved collation (`primary_key_collations` or
 `ordered_key_collations`), records the run's `started_at` (the run start, when
 the calculation begins), and
-stores the transient-retry policy (`i_max_retries`, `i_retry_backoff_ms`) for the
-next coordinator call, inserts the zero-valued reserved baseline/reconciliation
+stores the transient-retry policy (`i_max_retries`, `i_retry_backoff_ms`) and
+the per-run `synchronous_commit` setting (`i_synchronous_commit`, default true;
+false lets worker sessions commit asynchronously) for the next coordinator
+call, inserts the zero-valued reserved baseline/reconciliation
 progress shard (`worker_pid = 0`) in the same transaction so the run uses the
 sharded-progress protocol, then
 populates the boundaries for the strategy and records `boundaries_calculated_at`
@@ -2916,7 +2942,7 @@ row still owns the label until it is archived.
 
 ###
 
-`dml_utils_lib.resume_migration_run(i_run, i_driving_table_schema_name, i_driving_table_name, i_sql_text, i_chunk_size, i_threads, i_driving_table_alias, i_chunk_by, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms)`
+`dml_utils_lib.resume_migration_run(i_run, i_driving_table_schema_name, i_driving_table_name, i_sql_text, i_chunk_size, i_threads, i_driving_table_alias, i_chunk_by, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms, i_synchronous_commit)`
 
 ```sql
 i_run                        dml_utils_data.migration_run
@@ -2932,11 +2958,13 @@ i_boundary_key_index         name
 i_partition_wise             dml_utils_data.non_null_boolean
 i_max_retries                dml_utils_data.non_negative_integer
 i_retry_backoff_ms           dml_utils_data.non_negative_integer
+i_synchronous_commit         dml_utils_data.non_null_boolean
 RETURNS record
     (o_effective_sql_text text, o_effective_schema_name text,
      o_effective_table_name text, o_effective_alias text,
      o_effective_threads integer, o_effective_sleep_ms integer,
      o_effective_max_retries integer, o_effective_retry_backoff_ms integer,
+     o_effective_synchronous_commit boolean,
      o_chunk_by dml_utils_data.chunking_strategy, o_partition_wise boolean)
 ```
 
@@ -2948,7 +2976,7 @@ with `55000`), and asserts the stored blocks relation filepath.
 
 ###
 
-`dml_utils_lib.create_migration_run(i_schema_name, i_table_name, i_label, i_sql_text, i_chunk_size, i_threads, i_chunk_by, i_driving_table_alias, i_sleep_ms, i_boundary_key_index, i_partition_wise [, i_max_retries, i_retry_backoff_ms])`
+`dml_utils_lib.create_migration_run(i_schema_name, i_table_name, i_label, i_sql_text, i_chunk_size, i_threads, i_chunk_by, i_driving_table_alias, i_sleep_ms, i_boundary_key_index, i_partition_wise [, i_max_retries, i_retry_backoff_ms, i_synchronous_commit])`
 
 ```sql
 i_schema_name        dml_utils_data.non_null_text
@@ -2964,6 +2992,7 @@ i_boundary_key_index name
 i_partition_wise     dml_utils_data.non_null_boolean
 i_max_retries        dml_utils_data.non_negative_integer DEFAULT 3
 i_retry_backoff_ms   dml_utils_data.non_negative_integer DEFAULT 1000
+i_synchronous_commit dml_utils_data.non_null_boolean DEFAULT TRUE
 RETURNS bigint
 ```
 

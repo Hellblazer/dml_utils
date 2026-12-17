@@ -18,6 +18,7 @@ Everything needed to reproduce a run lives in this directory.
 - [Boundary-authoritative progress post-fix sweep](results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
 - [dml-3pz planning and overhead follow-ups](results/lhorner_laptop_dec_2026/dml-3pz.md)
 - [SQL routine deduplication measurements](results/lhorner_laptop_dec_2026/sql-dedup.md)
+- [Per-run synchronous_commit benchmark](results/lhorner_laptop_dec_2026/synchronous-commit.md)
 
 The design decisions and measured outcomes are described in
 [ADR 0007](../docs/adr/0007-chunk-execution-in-long-lived-workers.md) and
@@ -332,6 +333,7 @@ personal overrides in a gitignored `config.local.env` (copy
 | `BENCH_PARTITIONED_ORDERED_INDEX`         | `bench_partitioned_ordered_created_at_id_idx` | the partition-wise `(created_at, id)` unique index                                         |
 | `BENCH_PARTITIONED_LEAVES`                | `4`                                           | leaves in both partitioned sources (the range copy needs at most the distinct `k1` values) |
 | `BENCH_PARTITION_WISE`                    | `0`                                           | `1` runs the configured strategy inside its partitioned fixture                            |
+| `BENCH_SYNCHRONOUS_COMMIT`                | `1`                                           | `1` keeps durable synchronous commits; `0` runs workers with `synchronous_commit = off`    |
 | `BENCH_CHUNK_SIZE`                        | `1000`                                        | chunk size, in the unit of `BENCH_CHUNK_BY`                                                |
 | `BENCH_CHUNK_BY`                          | `primary_key`                                 | chunking strategy: `primary_key`, `ordered_key` or `blocks`                                |
 | `BENCH_THREADS_FROM` / `BENCH_THREADS_TO` | `1` / `20`                                    | thread sweep                                                                               |
