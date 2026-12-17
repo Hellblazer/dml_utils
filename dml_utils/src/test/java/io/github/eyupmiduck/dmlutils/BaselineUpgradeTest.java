@@ -351,21 +351,36 @@ class BaselineUpgradeTest extends UpgradeContract {
                                 + "   AND EXISTS (SELECT 1 FROM dml_utils_data.migration_boundary AS next"
                                 + "               WHERE next.run_id = b.run_id"
                                 + "                 AND next.boundary_no = b.boundary_no + 1)");
-                assertEquals(0, scalar(owner,
-                                "SELECT count(*) FROM dml_utils_data.migration_run_worker_progress"
-                                        + " WHERE run_id = " + runId),
-                        "the previous-release run has no shard rows before resume");
+                long shardRowsBeforeResume = scalar(owner,
+                        "SELECT count(*) FROM dml_utils_data.migration_run_worker_progress"
+                                + " WHERE run_id = " + runId);
+                if (shardRowsBeforeResume > 0) {
+                    // A previous release that already uses the sharded progress
+                    // protocol must have agreed with its completed boundaries
+                    // before the upgrade; an older release had no shard rows and
+                    // relied on the boundary-derived read fallback below.
+                    assertEquals(completedBeforeResume, scalar(owner,
+                                    "SELECT coalesce(sum(completed_chunks), 0)::bigint"
+                                            + " FROM dml_utils_data.migration_run_worker_progress"
+                                            + " WHERE run_id = " + runId),
+                            "previous-release progress shards agree with completed boundaries");
+                    assertEquals(rowsBeforeResume, scalar(owner,
+                                    "SELECT coalesce(sum(rows_affected), 0)::bigint"
+                                            + " FROM dml_utils_data.migration_run_worker_progress"
+                                            + " WHERE run_id = " + runId),
+                            "previous-release row shards agree with completed boundaries");
+                }
                 DSLContext upgradedOwner = DSL.using(owner, SQLDialect.POSTGRES);
                 var progressBefore = Routines.migrationRunProgress(
                         upgradedOwner.configuration(), runId).getFirst();
                 assertEquals(completedBeforeResume, progressBefore.getCompletedChunks(),
-                        "upgraded legacy progress derives completed chunks from boundaries");
+                        "upgraded progress reports completed chunks matching boundaries");
                 assertEquals(rowsBeforeResume, progressBefore.getTotalRowsAffected(),
-                        "upgraded legacy progress derives rows from boundaries");
+                        "upgraded progress reports rows matching completed boundaries");
                 assertEquals(completedBeforeResume, Routines.migrationRunSummary(
                                         upgradedOwner.configuration(), label).getFirst()
                                 .getTotalChunksCompleted(),
-                        "upgraded legacy summary derives completed chunks from boundaries");
+                        "upgraded summary reports completed chunks matching boundaries");
                 assertEquals(2, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_run_leaf"
                                 + " WHERE (terminal_boundary_id).bigint_values IS NOT NULL"
                                 + " AND (terminal_boundary_id).bytea_values IS NULL"),
