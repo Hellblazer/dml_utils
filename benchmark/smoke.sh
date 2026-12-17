@@ -139,6 +139,27 @@ awk -F, 'NR > 1 {
 END { if (rows != 2) { print "expected 2 stats rows, got " rows > "/dev/stderr"; exit 1 } }' \
     "$results_dir/benchmark-stats.csv"
 
+# The sampler runs in BENCH_SAMPLER_DB (postgres), not the benchmark database, so
+# its pg_stat_activity query must not be recorded in the benchmark database's
+# pg_stat_statements totals.
+sampler_rows="$("$here/psql.sh" -At -v ON_ERROR_STOP=1 \
+    -c "SELECT count(*) FROM public.pg_stat_statements WHERE dbid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()) AND query LIKE '%pg_stat_activity%' AND query NOT LIKE '%pg_stat_statements%'")"
+[ "$sampler_rows" = 0 ] || {
+    echo "benchmark sampler polluted pg_stat_statements ($sampler_rows rows)" >&2
+    exit 1
+}
+
+# The sampler database must be distinct from the benchmark database, so a typo
+# cannot silently reintroduce sampler overhead into measured plan stats.
+if BENCH_SAMPLER_DB=dml_utils BENCH_PARTITION_WISE=0 BENCH_CHUNK_BY=primary_key \
+    BENCH_WORKLOAD=noop BENCH_COLLECT_STATS=1 \
+    BENCH_RESULTS_DIR="$BENCH_RESULTS_DIR/bad-sampler" BENCH_CSV=bad.csv \
+    "$here/run.sh" --reset >"$results_dir/bad-sampler.log" 2>&1; then
+    echo "run.sh accepted BENCH_SAMPLER_DB equal to BENCH_DB" >&2
+    exit 1
+fi
+grep -q 'BENCH_SAMPLER_DB must differ' "$results_dir/bad-sampler.log"
+
 # run.sh must refuse to append the new 22-column stats layout to a pre-existing
 # stats CSV with the old 18-column header instead of writing ragged rows.
 mkdir -p "$results_dir/old-stats"
@@ -206,6 +227,19 @@ awk '/^### strategy `/{group = $0; t1[group] = 0; t2[group] = 0; next}
                  exit 1
              }
      }' "$report_dir/report.md"
+# compare.sh compares medians per cell, accepts itself as a no-regression pair,
+# and flags a deliberately slower candidate.
+"$here/compare.sh" --max-regression-pct 0 \
+    "$report_dir/combined.csv" "$report_dir/combined.csv" > "$results_dir/compare.md"
+grep -q '^| strategy | chunk unit |' "$results_dir/compare.md"
+grep -q '| primary_key | rows | 500 |' "$results_dir/compare.md"
+awk -F, 'BEGIN { OFS = "," } NR == 1 { print; next } { $9 = sprintf("%.6f", $9 * 2); print }' \
+    "$report_dir/combined.csv" > "$results_dir/slower.csv"
+if "$here/compare.sh" --max-regression-pct 10 \
+    "$report_dir/combined.csv" "$results_dir/slower.csv" >/dev/null 2>&1; then
+    echo "compare.sh did not flag a regression" >&2
+    exit 1
+fi
 rm -rf "$report_dir"
 
 # Remove the whole per-invocation output directory (the report directory is

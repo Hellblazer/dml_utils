@@ -28,6 +28,83 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
     }
 
     /**
+     * Simple double-quoted identifiers (including escaped {@code ""} quotes)
+     * stay on the fast path: tokens inside them are data and are preserved,
+     * while the real driving-table and chunking-clause tokens are replaced.
+     */
+    @Test
+    void preservesTokensInsideDoubleQuotedIdentifiers() {
+        String template = "INSERT INTO \"bench\"\"schema\".\"bench_target\""
+                + " (\"k1\", \"<chunking_clause>\")"
+                + " SELECT t.k1, \"<driving_table>\" FROM <driving_table> WHERE <chunking_clause>";
+
+        String sql = Routines.renderBlockChunkSql(dsl.configuration(), template,
+                PUBLIC_SCHEMA, "some_table", "t", 0L, 10L);
+
+        assertEquals("INSERT INTO \"bench\"\"schema\".\"bench_target\""
+                + " (\"k1\", \"<chunking_clause>\")"
+                + " SELECT t.k1, \"<driving_table>\" FROM public.some_table t"
+                + " WHERE ((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(10,0)'::tid))", sql);
+    }
+
+    /**
+     * The prepared blocks context is run-invariant: it replaces both tokens with
+     * sentinels once (preserving tokens in quoted identifiers, literals,
+     * comments and dollar-quoted bodies), and rendering from it matches the
+     * one-shot renderer for every block range.
+     */
+    @Test
+    void preparedRendererMatchesOneShotRenderer() {
+        String[] templates = {
+                "INSERT INTO \"bench\"\"schema\".\"bench_target\" (\"k1\", \"<chunking_clause>\")"
+                        + " SELECT t.k1, \"<driving_table>\" FROM <driving_table> WHERE <chunking_clause>",
+                "INSERT INTO target (id, payload)"
+                        + " SELECT t.id, '<chunking_clause>; <driving_table>', $$<driving_table>$$"
+                        + " FROM <driving_table> WHERE <chunking_clause>"
+                        + " /* keep <chunking_clause> */"
+        };
+        for (String template : templates) {
+            String prepared = Routines.prepareBlockChunkSqlRender(dsl.configuration(), template);
+            for (long[] range : new long[][]{{0L, 10L}, {100L, 100L + 1}, {0L, 4294967295L}}) {
+                String direct = Routines.renderBlockChunkSql(dsl.configuration(), template,
+                        PUBLIC_SCHEMA, "some_table", "t", range[0], range[1]);
+                String fromPrepared = Routines.renderPreparedBlockChunkSql(dsl.configuration(),
+                        prepared, PUBLIC_SCHEMA, "some_table", "t", range[0], range[1]);
+                assertEquals(direct, fromPrepared,
+                        "prepared and one-shot block render must agree: " + template);
+            }
+        }
+        assertEquals("SELECT 1", Routines.prepareBlockChunkSqlRender(dsl.configuration(), "SELECT 1"),
+                "a tokenless template is prepared unchanged");
+    }
+
+    /**
+     * The prepared block routines reject reserved substitution characters and
+     * invalid ranges with the same 22023 diagnostics as the one-shot renderer.
+     */
+    @Test
+    void preparedRendererRejectsBadInputs() {
+        for (String sentinel : new String[]{"" + (char) 1, "" + (char) 2}) {
+            assertSqlState("22023", () -> Routines.prepareBlockChunkSqlRender(
+                    dsl.configuration(),
+                    "SELECT 1 FROM <driving_table> WHERE <chunking_clause> /*" + sentinel + "*/"));
+        }
+        String prepared = Routines.prepareBlockChunkSqlRender(dsl.configuration(), TEMPLATE);
+        assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
+                dsl.configuration(), prepared, PUBLIC_SCHEMA, "some" + (char) 1 + "_table",
+                "t", 0L, 10L));
+        assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
+                dsl.configuration(), prepared, PUBLIC_SCHEMA, "some_table",
+                "t" + (char) 2, 0L, 10L));
+        assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
+                dsl.configuration(), prepared, PUBLIC_SCHEMA, "some_table", "t", 10L, 10L));
+        assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
+                dsl.configuration(), prepared, PUBLIC_SCHEMA, "some_table", "t", 0L, 4294967296L));
+        assertDomainViolation(() -> Routines.renderPreparedBlockChunkSql(
+                dsl.configuration(), prepared, PUBLIC_SCHEMA, "some_table", "t", -1L, 5L));
+    }
+
+    /**
      * A NULL, reversed or empty block range is rejected with {@code 22023}.
      */
     @Test

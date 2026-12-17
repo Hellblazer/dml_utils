@@ -183,6 +183,7 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.build_function_chunk_template(
     text
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_chunking_template(dml_utils_data.non_null_text) FROM dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.scan_sql_lexical(dml_utils_data.non_null_text) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_single_statement(dml_utils_data.non_null_text) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.mask_sql_non_code(dml_utils_data.non_null_text) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.replace_sql_code_tokens(
@@ -356,6 +357,17 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.leaf_terminal_boundary_id(
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.calculate_migration_leaf(dml_utils_data.non_null_bigint) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.finalize_migration_boundaries(
     dml_utils_data.non_null_bigint
+    ) FROM dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.prepare_block_chunk_sql_render(
+    dml_utils_data.non_null_text
+    ) FROM dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.render_prepared_block_chunk_sql(
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_negative_bigint,
+    dml_utils_data.non_negative_bigint
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.render_block_chunk_sql(
     dml_utils_data.non_null_text,

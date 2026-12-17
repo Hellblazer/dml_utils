@@ -23,6 +23,10 @@ DECLARE
     l_driving_table                     text;
     l_chunking_clause                   text;
     l_rendered                          text;
+    l_parts                             text[];
+    l_quoted                            text[];
+    l_output                            text[];
+    l_quoted_count                      integer;
 BEGIN
     -- The caller validates the template once (the worker at start, explain_*
     -- before planning); this per-chunk renderer deliberately does not repeat
@@ -75,18 +79,54 @@ BEGIN
     -- Replace each token in executable SQL with its sentinel first, then expand
     -- the sentinels. Tokens inside comments or literals stay data, and the
     -- substituted values are inserted last and are never re-scanned. Without
-    -- quote, comment or dollar-quote syntax every position is executable SQL;
-    -- doing the replacements here avoids compiling the scanner helper in every
-    -- fresh blocks worker.
+    -- single-quote, comment or dollar-quote syntax every position is executable
+    -- SQL except ordinary double-quoted identifiers (including "" escapes):
+    -- replace tokens in the code segments and copy the identifiers back
+    -- verbatim. Doing the replacements here avoids compiling the scanner helper
+    -- in every fresh blocks worker.
     IF pg_catalog.strpos(i_sql_text, '''') = 0
-        AND pg_catalog.strpos(i_sql_text, '"') = 0
         AND pg_catalog.strpos(i_sql_text, '$') = 0
         AND pg_catalog.strpos(i_sql_text, '--') = 0
         AND pg_catalog.strpos(i_sql_text, '/*') = 0
     THEN
-        l_rendered := pg_catalog.replace(i_sql_text, '<driving_table>', l_driving_table_sentinel);
-        l_rendered := pg_catalog.replace(l_rendered, '<chunking_clause>', l_chunking_clause_sentinel);
-    ELSE
+        IF pg_catalog.strpos(i_sql_text, '"') = 0 THEN
+            l_rendered := pg_catalog.replace(i_sql_text, '<driving_table>', l_driving_table_sentinel);
+            l_rendered := pg_catalog.replace(l_rendered, '<chunking_clause>', l_chunking_clause_sentinel);
+        ELSIF pg_catalog.strpos(i_sql_text, ';') = 0 THEN
+            l_parts := pg_catalog.regexp_split_to_array(
+                    i_sql_text, '"(?:[^"]|"")*"');
+            l_rendered := NULL;
+            IF pg_catalog.strpos(
+                       pg_catalog.array_to_string(l_parts, ''), '"') = 0
+            THEN
+                SELECT pg_catalog.array_agg(match[1])
+                INTO l_quoted
+                FROM pg_catalog.regexp_matches(
+                             i_sql_text, '("(?:[^"]|"")*")', 'g') AS m(match);
+                l_quoted_count := coalesce(
+                        pg_catalog.array_length(l_quoted, 1), 0);
+                l_output := ARRAY []::text[];
+                FOR l_index IN 1..pg_catalog.array_length(l_parts, 1)
+                    LOOP
+                        l_output := pg_catalog.array_append(
+                                l_output,
+                                pg_catalog.replace(
+                                        pg_catalog.replace(
+                                                l_parts[l_index],
+                                                '<driving_table>',
+                                                l_driving_table_sentinel),
+                                        '<chunking_clause>',
+                                        l_chunking_clause_sentinel));
+                        IF l_index <= l_quoted_count THEN
+                            l_output := pg_catalog.array_append(
+                                    l_output, l_quoted[l_index]);
+                        END IF;
+                    END LOOP;
+                l_rendered := pg_catalog.array_to_string(l_output, '');
+            END IF;
+        END IF;
+    END IF;
+    IF l_rendered IS NULL THEN
         l_rendered := dml_utils_lib.replace_sql_code_tokens(
                 i_sql_text => i_sql_text,
                 i_driving_table_replacement => l_driving_table_sentinel,

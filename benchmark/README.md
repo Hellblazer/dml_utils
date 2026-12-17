@@ -16,6 +16,7 @@ Everything needed to reproduce a run lives in this directory.
 - [Fixed per-chunk overhead baseline](results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md)
 - [Worker-pool after sweep](results/lhorner_laptop_dec_2026/fixed_overhead/after.md)
 - [Boundary-authoritative progress post-fix sweep](results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
+- [dml-3pz planning and overhead follow-ups](results/lhorner_laptop_dec_2026/dml-3pz.md)
 
 The design decisions and measured outcomes are described in
 [ADR 0007](../docs/adr/0007-chunk-execution-in-long-lived-workers.md) and
@@ -166,6 +167,28 @@ run, tagged with the strategy and chunk unit); `results/lhorner_laptop_oct_2026/
 `results/lhorner_laptop_oct_2026/3_col_pk/dataset.txt` hold
 the captured environment and dataset.
 
+### Comparing two results files
+
+Host timing at high thread counts is noisy, so compare two timing CSVs with
+`benchmark/compare.sh` rather than a single pair of means:
+
+```sh
+benchmark/compare.sh baseline/benchmark.csv candidate/benchmark.csv
+```
+
+It groups both CSVs by `(strategy, chunk unit, chunk size, threads, key,
+partition_wise, workload)`, computes the median of `total_seconds` and
+`chunk_seconds` in each cell, and prints the candidate/baseline ratios. Pass
+`--max-regression-pct 10` to exit non-zero when a matched cell's median total
+time exceeds the baseline median by more than 10%. The script accepts the
+current timing CSV and the older 10- and 11-column layouts.
+
+For the cleanest comparison, run baseline and candidate builds in separate
+result directories with the same dataset and settings, alternating baseline and
+candidate invocations (paired A/B) so host drift affects both equally, and use
+several measured runs per cell (`BENCH_RUNS`). `report.sh` still reports means
+for the full sweep; use the medians from `compare.sh` for noisy cells.
+
 ## What is measured
 
 Each run calls `run_migration_chunks` once and reads the run's timestamps back:
@@ -206,7 +229,10 @@ described below (older CSVs without them remain readable):
   ms, `chunk_calls`; the default INSERT templates match the run's target table,
   and the noop template matches SELECTs against the driving source table);
 - it records `wal_records`, `wal_bytes` and `wal_sync` from `pg_stat_wal`;
-- while the run is active, a side `psql` loop samples every 200 ms:
+- while the run is active, a side `psql` loop samples every 200 ms from
+  `BENCH_SAMPLER_DB` (default `postgres`, which must differ from `BENCH_DB`), and
+  the measured `pg_stat_statements` aggregate is restricted to the benchmark
+  database's `dbid`, so the sampler's own queries are excluded from plan totals:
     - the maximum `age(backend_xmin)` over active `dml_utils run ... worker ...`
       `pg_background` backends for the current database in `pg_stat_activity`,
       recorded as `max_xmin_age`;
@@ -314,6 +340,7 @@ personal overrides in a gitignored `config.local.env` (copy
 | `BENCH_SQL_TEMPLATE`                      | empty                                         | optional template override applied to every strategy instead of the default INSERT         |
 | `BENCH_WORKLOAD`                          | `insert`                                      | workload name recorded in the CSV/report; `noop` selects the near-free preset              |
 | `BENCH_COLLECT_STATS`                     | `0`                                           | `1` collects planning, WAL and horizon statistics into `BENCH_STATS_CSV`                   |
+| `BENCH_SAMPLER_DB`                        | `postgres`                                    | sampler database; must differ from `BENCH_DB` so sampler queries stay out of plan stats    |
 | `BENCH_STATS_CSV`                         | `benchmark-stats.csv`                         | filename of the optional statistics CSV                                                    |
 | `BENCH_ORDERED_SQL`                       | INSERT into the ordered target                | the ordered-key workload                                                                   |
 | `BENCH_MAX_WORKER_PROCESSES`              | `30`                                          | must cover `BENCH_THREADS_TO`                                                              |
@@ -426,10 +453,13 @@ network, loads 2,000 rows, runs one measured run per chunking strategy (`primary
 two threads, then one
 partition-wise run for each strategy over its three-leaf partitioned fixture, then one
 `BENCH_WORKLOAD=noop` sweep with `BENCH_COLLECT_STATS=1`, and tears everything
-down again. It also checks the workload column and the statistics CSV, runs
-`report.sh` over a mixed partitioned/non-partitioned/noop CSV, checks that every
-group and thread value appears in the page (including a noop section), and fails
-if the partition-wise `ordered_key` group is missing.
+down again. It also checks the workload column and the statistics CSV, verifies
+the sampler query does not appear in benchmark `pg_stat_statements`, checks that
+`BENCH_SAMPLER_DB=BENCH_DB` is rejected, runs `report.sh` over a mixed
+partitioned/non-partitioned/noop CSV, checks that every group and thread value
+appears in the page (including a noop section), exercises `compare.sh` with a
+self-comparison and a deliberately slower candidate, and fails if the
+partition-wise `ordered_key` group is missing.
 Pass `--keep` to leave the isolated database running (published on port 55434)
 for inspection.
 
@@ -448,6 +478,7 @@ benchmark/
   setup.sh                create/refresh the dedicated benchmark database
   run.sh                  run the sweep, appending results/<BENCH_CSV>
   report.sh               format the results into results/<BENCH_REPORT>
+  compare.sh              compare two timing CSVs cell by cell using medians
   chart.awk               render the mean total time as the report's SVG chart
   psql.sh                 open a psql session on the benchmark container
   smoke.sh                small isolated end-to-end check, used by CI
@@ -489,6 +520,8 @@ benchmark/
   valid for the whole run; the harness recreates it in `setup.sh`. The
   partition-wise ordered fixture hashes on `id`, so its leaves are hash buckets
   rather than `created_at` ranges.
-- Autovacuum, checkpoints and other background activity add noise. Increase
-  `BENCH_RUNS` to tighten the means; warm-ups are excluded.
+- Autovacuum, checkpoints and other background activity add noise, especially
+  at 16 threads. Increase `BENCH_RUNS` to tighten the means and use
+  `benchmark/compare.sh` for median-based, paired comparisons; warm-ups are
+  excluded.
 - Each thread is one `pg_background` worker, capped by `max_worker_processes`.

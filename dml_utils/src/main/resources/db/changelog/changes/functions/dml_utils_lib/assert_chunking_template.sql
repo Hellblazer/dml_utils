@@ -28,20 +28,32 @@ BEGIN
             USING ERRCODE = '22023';
     END IF;
 
-    -- Fast path: without quotes, dollar quotes, comments, semicolons or
-    -- reserved sentinels, every character is executable SQL and the text holds
-    -- at most one statement. Avoiding the lexical scanner helpers on the common
-    -- hot path keeps their PL/pgSQL compilation off every fresh run session.
+    -- Fast path: without single quotes, dollar quotes, comments, semicolons or
+    -- reserved sentinels, the only non-code constructs can be ordinary
+    -- double-quoted identifiers (including "" escapes). Blank them to spaces for
+    -- token counting. Avoiding the lexical scanner helpers on the common hot path
+    -- keeps their PL/pgSQL compilation off every fresh run session.
     IF pg_catalog.btrim(i_sql_text, E' \t\n\r\f\v') <> ''
         AND pg_catalog.strpos(i_sql_text, '''') = 0
-        AND pg_catalog.strpos(i_sql_text, '"') = 0
         AND pg_catalog.strpos(i_sql_text, '$') = 0
         AND pg_catalog.strpos(i_sql_text, ';') = 0
         AND pg_catalog.strpos(i_sql_text, '--') = 0
         AND pg_catalog.strpos(i_sql_text, '/*') = 0
     THEN
-        l_code := i_sql_text;
-    ELSE
+        IF pg_catalog.strpos(i_sql_text, '"') = 0 THEN
+            l_code := i_sql_text;
+        ELSE
+            l_code := pg_catalog.regexp_replace(
+                    i_sql_text, '"(?:[^"]|"")*"', ' ', 'g');
+            -- Any quote the regex did not consume belongs to an invalid or
+            -- unterminated identifier; fall back to the lexical validator.
+            IF pg_catalog.strpos(l_code, '"') > 0 THEN
+                l_code := NULL;
+            END IF;
+        END IF;
+    END IF;
+
+    IF l_code IS NULL THEN
         -- The run path executes the template with dynamic SQL, which runs every
         -- statement in a multi-statement string. Reject anything other than one
         -- statement before the tokens or the run are considered.

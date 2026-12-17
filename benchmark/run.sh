@@ -12,8 +12,10 @@
 # near-free template; the workload name is recorded in the CSV. With
 # BENCH_COLLECT_STATS=1 each measured run also appends planning, WAL, horizon,
 # worker-snapshot-duration and migration-run lock-wait statistics to
-# results/<BENCH_STATS_CSV> (a second CSV). Results accumulate across
-# invocations; pass --reset to start fresh CSVs. The CSVs are
+# results/<BENCH_STATS_CSV> (a second CSV). The side sampler connects to
+# BENCH_SAMPLER_DB (a different database in the same container) so its own
+# queries are not counted in the benchmark database's pg_stat_statements totals.
+# Results accumulate across invocations; pass --reset to start fresh CSVs. The CSVs are
 # not locked, so run one sweep per results file at a time (give concurrent runs
 # their own BENCH_RESULTS_DIR, as smoke.sh does). Format the timing CSV with
 # report.sh.
@@ -236,6 +238,31 @@ psql_run() {
 psql_stdin() {
     docker exec -i "$BENCH_CONTAINER" psql -U "$BENCH_DB_USER" -d "$BENCH_DB" "$@"
 }
+# The sampler reads cluster-wide pg_stat_activity/pg_locks from another database
+# in the same container, so its plans/calls never enter the benchmark database's
+# pg_stat_statements. psql does not interpolate :variables in -c strings, so
+# callers stream SQL on stdin with -f -.
+psql_sampler() {
+    docker exec -i "$BENCH_CONTAINER" psql -U "$BENCH_DB_USER" -d "$BENCH_SAMPLER_DB" "$@"
+}
+
+migration_run_oid=""
+if [ "$BENCH_COLLECT_STATS" = 1 ]; then
+    if ! psql_sampler -At -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null 2>&1; then
+        echo "sampler database $BENCH_SAMPLER_DB is not reachable; set BENCH_SAMPLER_DB to an existing database other than $BENCH_DB" >&2
+        exit 2
+    fi
+    # Resolve the target table OID once in the benchmark database so the sampler
+    # in a different database can still match pg_locks rows for migration_run.
+    migration_run_oid="$(psql_run -At -v ON_ERROR_STOP=1 \
+        -c "SELECT 'dml_utils_data.migration_run'::pg_catalog.regclass::oid")"
+    case "$migration_run_oid" in
+        ''|*[!0-9]*)
+            echo "could not resolve dml_utils_data.migration_run oid: '$migration_run_oid'" >&2
+            exit 2
+            ;;
+    esac
+fi
 
 # A measurement is exactly four comma-separated numeric fields. A missing run
 # row, a duplicate label (several rows) or a NULL timing must fail loudly rather
@@ -299,7 +326,9 @@ SQL
 # on the migration_run row (ungranted tuple lock or a transactionid wait whose
 # blocker holds a migration_run row/relation lock).
 sample_stats() {
-    psql_run -At -F'|' -v ON_ERROR_STOP=1 -c "
+    psql_sampler -At -F'|' -q -v ON_ERROR_STOP=1 \
+        -v bench_db="$BENCH_DB" \
+        -v migration_run_oid="$migration_run_oid" -f - <<'SQL'
         SELECT coalesce(max(pg_catalog.age(a.backend_xmin)), 0),
                coalesce(max(CASE
                                 WHEN a.xact_start IS NOT NULL
@@ -312,13 +341,13 @@ sample_stats() {
                (SELECT count(*)
                 FROM pg_catalog.pg_stat_activity AS w
                 WHERE w.backend_type = 'pg_background'
-                  AND w.datname = pg_catalog.current_database()
+                  AND w.datname = :'bench_db'
                   AND w.application_name LIKE 'dml_utils run % worker %'
                   AND w.wait_event_type = 'Lock'),
                (SELECT count(*)
                 FROM pg_catalog.pg_stat_activity AS w
                 WHERE w.backend_type = 'pg_background'
-                  AND w.datname = pg_catalog.current_database()
+                  AND w.datname = :'bench_db'
                   AND w.application_name LIKE 'dml_utils run % worker %'
                   AND w.wait_event_type = 'Lock'
                   AND (
@@ -327,23 +356,23 @@ sample_stats() {
                               WHERE l.pid = w.pid
                                 AND NOT l.granted
                                 AND l.locktype = 'tuple'
-                                AND l.relation = 'dml_utils_data.migration_run'::pg_catalog.regclass)
+                                AND l.relation = :'migration_run_oid'::oid)
                       OR (w.wait_event = 'transactionid'
                           AND EXISTS (SELECT 1
                                       FROM pg_catalog.pg_locks AS bl
                                       WHERE bl.pid = ANY (pg_catalog.pg_blocking_pids(w.pid))
                                         AND bl.granted
                                         AND ((bl.locktype = 'relation'
-                                              AND bl.relation = 'dml_utils_data.migration_run'::pg_catalog.regclass
+                                              AND bl.relation = :'migration_run_oid'::oid
                                               AND bl.mode = 'RowExclusiveLock')
                                              OR (bl.locktype = 'tuple'
-                                                 AND bl.relation = 'dml_utils_data.migration_run'::pg_catalog.regclass))))
+                                                 AND bl.relation = :'migration_run_oid'::oid))))
                   ))
         FROM pg_catalog.pg_stat_activity AS a
         WHERE a.backend_type = 'pg_background'
-          AND a.datname = pg_catalog.current_database()
+          AND a.datname = :'bench_db'
           AND a.application_name LIKE 'dml_utils run % worker %'
-    "
+SQL
 }
 
 # run_once <threads> <kind> <run_no> <record:0|1>
@@ -474,6 +503,9 @@ WITH pss AS (
            coalesce(round(sum(s.total_plan_time) FILTER (WHERE s.query LIKE :'chunk_pattern')::numeric, 3), 0) AS chunk_plan_time,
            coalesce(sum(s.calls) FILTER (WHERE s.query LIKE :'chunk_pattern'), 0)::bigint AS chunk_calls
     FROM public.pg_stat_statements AS s
+    WHERE s.dbid = (SELECT d.oid
+                    FROM pg_catalog.pg_database AS d
+                    WHERE d.datname = pg_catalog.current_database())
 )
 SELECT p.total_plans,
        p.total_plan_time,

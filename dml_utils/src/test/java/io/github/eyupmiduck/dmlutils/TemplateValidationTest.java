@@ -55,6 +55,7 @@ class TemplateValidationTest extends PostgresTestBase {
                 "UPDATE <driving_table> SET payload = 'x' /* WHERE <chunking_clause> */",
                 "UPDATE <driving_table> SET payload = 'x'\n-- WHERE <chunking_clause>",
                 "UPDATE <driving_table> SET payload = '<chunking_clause>'",
+                "UPDATE <driving_table> SET payload = \"<chunking_clause>\"",
                 "UPDATE <driving_table> SET payload = $$<chunking_clause>$$",
                 "UPDATE <driving_table> SET payload = 'x' WHERE <chunking_clause>; SELECT 1",
                 "UPDATE <driving_table> SET payload = 'x' WHERE <chunking_clause>;"
@@ -94,6 +95,44 @@ class TemplateValidationTest extends PostgresTestBase {
         assertEquals(3, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("done")),
                 "the executable tokens must still render the chunk predicate");
         assertTrue(runCompleted(label), "the run should complete");
+    }
+
+    /**
+     * Ordinary double-quoted identifiers (including escaped {@code ""} quotes)
+     * keep the fast path: tokens inside them do not satisfy the contract, the
+     * renderer leaves them unchanged, and real tokens are still substituted. A
+     * malformed quoted identifier falls back to the lexical validator.
+     */
+    @Test
+    void preservesTokensInsideDoubleQuotedIdentifiersOnTheFastPath() {
+        String template = "UPDATE <driving_table> SET \"label\" = \"<chunking_clause>\","
+                + " \"quoted\"\"name\" = \"<driving_table>\" WHERE <chunking_clause>";
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .assertChunkingTemplate(dsl.configuration(), template);
+
+        String rendered = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.renderChunkSql(
+                dsl.configuration(), template, PUBLIC_SCHEMA, "src", "t",
+                new String[]{"id"}, new String[]{"bigint"},
+                new String[]{"1"}, new String[]{"2"}, false);
+
+        assertEquals("UPDATE public.src t SET \"label\" = \"<chunking_clause>\","
+                        + " \"quoted\"\"name\" = \"<driving_table>\""
+                        + " WHERE (t.id >= '1'::bigint AND t.id < '2'::bigint)",
+                rendered,
+                "quoted identifiers must be preserved verbatim while code tokens are replaced");
+
+        assertSqlState("22023", () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .assertChunkingTemplate(dsl.configuration(),
+                        "UPDATE <driving_table> SET \"unterminated = 1 WHERE <chunking_clause>"));
+
+        String replacementTemplate = "SELECT \"<driving_table>\", <chunking_clause>"
+                + " FROM <driving_table> WHERE \"a\"\"b\" = 1";
+        assertEquals("SELECT \"<driving_table>\", (clause)"
+                        + " FROM public.some_table t WHERE \"a\"\"b\" = 1",
+                io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.replaceSqlCodeTokens(
+                        dsl.configuration(), replacementTemplate,
+                        "public.some_table t", "(clause)"),
+                "replace_sql_code_tokens must ignore tokens inside quoted identifiers");
     }
 
     /**

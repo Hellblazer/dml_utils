@@ -834,13 +834,14 @@ RETURNS void
 `SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`. Marks a claimed
 boundary complete with its row count, clamping `i_started_at` to the completion
 timestamp if a clock-skewed caller supplies a future start. A second completion
-is refused with `P0C02` without changing the boundary or shard. In the same
-transaction it upserts only the current backend's progress shard (`worker_pid = pg_backend_pid()`) with
-`completed_chunks + 1` and
-`rows_affected + i_rows_affected`; the shared `migration_run` row is not
-touched. A failed chunk rolls boundary, shard and chunk DML back together;
-sequential PID reuse updates the same shard cumulatively because completed
-chunks are never un-completed.
+is refused with `P0C02` without changing the boundary or shard. A single
+data-modifying CTE updates the boundary and upserts only the current backend's
+progress shard (`worker_pid = pg_backend_pid()`) with `completed_chunks + 1`
+and `rows_affected + i_rows_affected` in one statement; the shard insert
+consumes the updated boundary row, so a missed pending/cancelled guard writes
+neither. The shared `migration_run` row is not touched. A failed chunk rolls
+boundary, shard and chunk DML back together; sequential PID reuse updates the
+same shard cumulatively because completed chunks are never un-completed.
 
 ### `dml_utils_lib.complete_migration_run(i_run_id)`
 
@@ -856,8 +857,9 @@ with a following boundary) remains incomplete; clears any pause in the same
 update. It derives the exact completed-chunk and rows-affected totals from the
 completed chunk-start `migration_boundary` rows (the terminal high-water boundary
 is not a chunk), writes them to `migration_run` atomically with `completed_at`,
-and replaces every progress shard with one exact reconciliation shard (`worker_pid = 0`). Idempotent, leaves a cancelled
-run unchanged.
+and replaces every progress shard with one exact reconciliation shard (`worker_pid = 0`) in one data-modifying CTE
+statement (delete nonzero shards,
+upsert the baseline). Idempotent, leaves a cancelled run unchanged.
 
 ### `dml_utils_lib.reconcile_migration_run_progress(i_run_id)`
 
@@ -1405,11 +1407,34 @@ RETURNS void
 (`22023`) unless `i_sql_text` is one statement (delegating to
 `assert_single_statement`), contains no reserved substitution character (chr (1)/chr (2)), and contains
 `<driving_table>` and `<chunking_clause>` exactly once
-each in **executable SQL**. Templates without quote, comment or dollar-quote
-syntax take a direct fast path (all characters are executable SQL); otherwise
-tokens are counted on `mask_sql_non_code`'s text, so occurrences only inside
-comments, string literals, quoted identifiers or dollar-quoted bodies do not
-satisfy the contract; the renderers preserve them instead of substituting them.
+each in **executable SQL**. Templates without single-quote, comment or
+dollar-quote syntax take a direct fast path: ordinary double-quoted identifiers (including `""` escapes) are blanked for
+counting, and every other character is
+executable SQL; otherwise tokens are counted on `mask_sql_non_code`'s text, so
+occurrences only inside comments, string literals, quoted identifiers or
+dollar-quoted bodies do not satisfy the contract; the renderers preserve them
+instead of substituting them.
+
+### `dml_utils_lib.scan_sql_lexical(i_sql_text)`
+
+```sql
+i_sql_text dml_utils_data.non_null_text
+RETURNS record
+    (o_mask text, o_state text, o_has_statement boolean,
+     o_statement_error text)
+```
+
+`IMMUTABLE`, `SECURITY INVOKER`, with `search_path` and
+`standard_conforming_strings = on` pinned. The shared lexical scanner behind
+`assert_single_statement` and `mask_sql_non_code`: walks comments, single-quoted
+literals (including `E'...'` escapes), quoted identifiers, nested block comments
+and dollar-quoted bodies once and returns the length-preserving code mask (`o_mask`), the final lexical state
+(`o_state`, one of `code`, `single_quote`,
+`double_quote`, `dollar_quote`, `line_comment` or `block_comment`), whether any
+statement code was seen (`o_has_statement`), and the first statement-protocol
+error in scan order (`second_terminator` or `trailing_code`, else NULL). The
+public wrappers raise the exact `22023` diagnostics; the scanner itself does not
+raise on unterminated constructs.
 
 ### `dml_utils_lib.mask_sql_non_code(i_sql_text)`
 
@@ -1422,10 +1447,10 @@ RETURNS text
 `standard_conforming_strings = on` pinned. Replaces every character that is not
 executable SQL (comments, single-quoted literals including `E'...'`, quoted
 identifiers and dollar-quoted bodies) with a space while preserving the text's
-length and character positions. Rejects text ending inside an unterminated
-literal, quoted identifier, dollar-quoted body or block comment with `22023`.
-Used by `assert_chunking_template`, `replace_sql_code_tokens` and the filter
-validator.
+length and character positions, using the shared `scan_sql_lexical` state
+machine. Rejects text ending inside an unterminated literal, quoted identifier,
+dollar-quoted body or block comment with `22023`. Used by
+`assert_chunking_template`, `replace_sql_code_tokens` and the filter validator.
 
 ### `dml_utils_lib.replace_sql_code_tokens(i_sql_text, i_driving_table_replacement, i_chunking_clause_replacement)`
 
@@ -1438,12 +1463,16 @@ RETURNS text
 
 `STABLE`, `SECURITY INVOKER`, with `search_path` and
 `standard_conforming_strings = on` pinned. Replaces `<driving_table>` and
-`<chunking_clause>` only at code-state positions. Templates without quote,
-comment or dollar-quote syntax use plain replacements directly; otherwise
-positions are derived from `mask_sql_non_code`. Occurrences inside comments,
-string literals, quoted identifiers and dollar-quoted bodies are copied
-unchanged. Used by `prepare_chunk_sql_render` and `render_block_chunk_sql` (the
-latter also has an equivalent inline fast path for simple templates) so
+`<chunking_clause>` only at code-state positions. Templates without
+single-quote, comment or dollar-quote syntax take a direct fast path: plain
+replacements when there are no double quotes, otherwise tokens are replaced only
+in the code segments between ordinary double-quoted identifiers (including `""`
+escapes), which are copied back verbatim; a semicolon in that quoted path falls
+back to the lexical scanner. Otherwise positions are derived from
+`mask_sql_non_code`. Occurrences inside comments, string literals, quoted
+identifiers and dollar-quoted bodies are copied unchanged. Used by
+`prepare_chunk_sql_render` and `render_block_chunk_sql` (the latter also has an
+equivalent inline fast path for simple and double-quoted templates) so
 validation and rendering share one lexical definition of code.
 
 ### `dml_utils_lib.assert_migration_leaf_key_collations(i_run_id, i_schema_name, i_table_name)`
@@ -1481,19 +1510,20 @@ RETURNS void
 ```
 
 `IMMUTABLE`, `SECURITY INVOKER`. Raises `invalid_parameter_value` (`22023`)
-unless `i_sql_text` is a single statement. The scan is lexical, so a semicolon
-separates statements only outside a quoted literal, a quoted identifier, a
-dollar-quoted body or a (nested) comment; a terminator followed by only
-whitespace and comments is accepted, so a trailing semicolon is allowed. A `$`
-that continues an identifier is text, not a dollar-quote opener, and a tag may
-contain non-ASCII characters as PostgreSQL allows (the check uses code points,
-not a locale-dependent character class). Text with no statement, and text that
-ends inside an unterminated literal, quoted identifier, dollar-quoted body or
-block comment, is rejected too. It reads `standard_conforming_strings` so
-backslash escapes are scanned with `standard_conforming_strings = on`
-semantics; `explain_query_plan` pins that setting so the guard and its
-`EXECUTE` agree. Used by `explain_query_plan`, because PL/pgSQL's `EXECUTE`
-would otherwise run the statements that follow the first one.
+unless `i_sql_text` is a single statement. It uses the shared
+`scan_sql_lexical` state machine, so a semicolon separates statements only
+outside a quoted literal, a quoted identifier, a dollar-quoted body or a (nested) comment; a terminator followed by only
+whitespace and comments is
+accepted, so a trailing semicolon is allowed. A `$` that continues an identifier
+is text, not a dollar-quote opener, and a tag may contain non-ASCII characters
+as PostgreSQL allows (the check uses code points, not a locale-dependent
+character class). Text with no statement, and text that ends inside an
+unterminated literal, quoted identifier, dollar-quoted body or block comment, is
+rejected too with the scanner's exact `22023` messages and error precedence.
+Backslash escapes are scanned with `standard_conforming_strings = on` semantics;
+`explain_query_plan` pins that setting so the guard and its `EXECUTE` agree. Used
+by `explain_query_plan`, because PL/pgSQL's `EXECUTE` would otherwise run the
+statements that follow the first one.
 
 ###
 
@@ -1638,7 +1668,9 @@ RETURNS void
 ```
 
 `VOLATILE`, `SECURITY INVOKER`. Raises `feature_not_supported` (`0A000`) when
-`pg_background` 2.0+ is not installed in schema `public`, and
+`pg_background` 2.0+ is not installed in schema `public` (on a fresh session it
+validates the extension and loads its GUC defaults; when a public entry point
+already loaded `pg_background.max_workers`, that catalog check is skipped), and
 `invalid_parameter_value` (`22023`) when the requested worker count exceeds
 `max_worker_processes` or `pg_background.max_workers`. It is shared by
 `run_migration_chunks` (`resolve_migration_run`) and
@@ -2155,11 +2187,59 @@ RETURNS text
 `standard_conforming_strings = on` pinned. Substitutes `<driving_table>` and a
 half-open ctid range for `<chunking_clause>` only at code-state positions (tokens inside comments/literals are
 preserved), for example
-`((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(1000,0)'::tid))`. Every chunk,
+`((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(1000,0)'::tid))`. Templates with
+only ordinary double-quoted identifiers (including `""` escapes) replace tokens
+inline in the code segments without compiling the lexical scanner; single
+quotes, comments, dollar quotes or a quoted semicolon template fall back to
+`replace_sql_code_tokens`. Every chunk,
 including the terminal one, uses a half-open range; the terminal end is the
 one-past-end block count. Rejects a reversed or empty range, an end block above
 `4294967295` (tid's block space) and a reserved substitution character (`22023`);
-the caller validates the template with `assert_chunking_template`.
+the caller validates the template with `assert_chunking_template`. This is the
+one-shot pair of `prepare_block_chunk_sql_render` and
+`render_prepared_block_chunk_sql`; the worker prepares once per worker so a
+literal-bearing blocks template is not re-masked for every chunk.
+
+### `dml_utils_lib.prepare_block_chunk_sql_render(i_sql_text)`
+
+```sql
+i_sql_text dml_utils_data.non_null_text
+RETURNS text
+```
+
+`STABLE`, `SECURITY INVOKER`, with `search_path` and
+`standard_conforming_strings = on` pinned. Replaces `<driving_table>` and
+`<chunking_clause>` in a blocks template with the control-character sentinels
+that `render_prepared_block_chunk_sql` expands, once per worker. Tokens inside
+comments, string literals, quoted identifiers and dollar-quoted bodies are
+preserved; simple and double-quoted-identifier templates use the inline fast
+paths, and other templates use `replace_sql_code_tokens` (and
+`mask_sql_non_code`) once. Rejects a reserved substitution character in the
+template with `22023`. The caller validates the template separately with
+`assert_chunking_template`; a tokenless template is returned unchanged.
+
+###
+
+`dml_utils_lib.render_prepared_block_chunk_sql(i_template, i_schema_name, i_table_name, i_table_alias, i_start_block, i_end_block)`
+
+```sql
+i_template     dml_utils_data.non_null_text
+i_schema_name  dml_utils_data.non_null_text
+i_table_name   dml_utils_data.non_null_text
+i_table_alias  dml_utils_data.non_null_text
+i_start_block  dml_utils_data.non_negative_bigint
+i_end_block    dml_utils_data.non_negative_bigint
+RETURNS text
+```
+
+`STABLE`, `SECURITY INVOKER`, with `search_path` and
+`standard_conforming_strings = on` pinned. Expands the sentinels of a template
+prepared by `prepare_block_chunk_sql_render` into the quoted
+schema/table/alias and the half-open ctid range `[i_start_block, i_end_block)`
+without re-scanning the template or reading the catalog. Rejects a reversed or
+empty range, an end block above `4294967295`, or a substituted identifier or
+clause containing a reserved substitution character (`22023`). A prepared
+context renders the same template against the parent or any leaf.
 
 ### `dml_utils_lib.relation_filepath(i_schema_name, i_table_name)`
 
