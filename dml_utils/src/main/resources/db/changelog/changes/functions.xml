@@ -906,6 +906,16 @@
         </rollback>
     </changeSet>
 
+    <changeSet id="function-dml_utils.set_migration_run_synchronous_commit" author="lee.horner"
+               dbms="postgresql" runOnChange="true">
+        <createProcedure path="functions/dml_utils/set_migration_run_synchronous_commit.sql"
+                         relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="functions-rollback/dml_utils/set_migration_run_synchronous_commit-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <changeSet id="function-dml_utils.set_migration_run_retries" author="lee.horner"
                dbms="postgresql" runOnChange="true">
         <createProcedure path="functions/dml_utils/set_migration_run_retries.sql"

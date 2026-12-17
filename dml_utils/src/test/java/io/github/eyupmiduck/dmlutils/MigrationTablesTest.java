@@ -313,6 +313,9 @@ class MigrationTablesTest extends PostgresTestBase {
                 "db/changelog/changes/functions-rollback/dml_utils/set_migration_run_sleep_ms-rollback.sql",
                 "dml_utils", "set_migration_run_sleep_ms");
         assertRollbackDropsFunction(
+                "db/changelog/changes/functions-rollback/dml_utils/set_migration_run_synchronous_commit-rollback.sql",
+                "dml_utils", "set_migration_run_synchronous_commit");
+        assertRollbackDropsFunction(
                 "db/changelog/changes/functions-rollback/dml_utils/set_migration_run_retries-rollback.sql",
                 "dml_utils", "set_migration_run_retries");
     }

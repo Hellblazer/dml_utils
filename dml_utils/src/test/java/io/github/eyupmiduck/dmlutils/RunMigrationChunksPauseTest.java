@@ -69,7 +69,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
                 DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
                 Routines.runMigrationChunks(ownerDsl.configuration(), slowTemplate(lockKey),
                         schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
-                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
             } catch (SQLException error) {
                 throw new CompletionException(error);
             }
@@ -94,7 +94,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
         long completedBefore = completedBoundaries(runId);
         Routines.runMigrationChunks(dsl.configuration(), FAST_TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(completedBefore, completedBoundaries(runId),
                 "a repeated call must not auto-resume a paused run");
@@ -103,7 +103,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
         assertEquals(runId, Routines.resumeMigrationRun(dsl.configuration(), label));
         Routines.runMigrationChunks(dsl.configuration(), FAST_TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         record = migrationRun(runId);
         assertNotNull(record.getCompletedAt(), "the resumed run completes");
@@ -127,7 +127,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
                 DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
                 Routines.runMigrationChunks(ownerDsl.configuration(), FAST_TEMPLATE,
                         schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                        ChunkingStrategy.primary_key, 1, 60_000, null, false, 3, 1000);
+                        ChunkingStrategy.primary_key, 1, 60_000, null, false, 3, 1000, true);
             } catch (SQLException error) {
                 throw new CompletionException(error);
             }
@@ -162,7 +162,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
 
         Routines.runMigrationChunks(dsl.configuration(), FAST_TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         MigrationRunRecord record = migrationRun(runId);
         assertNotNull(record.getCompletedAt(), "completion wins over pause");
@@ -185,7 +185,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
                 DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
                 Routines.runMigrationChunks(ownerDsl.configuration(), slowTemplate(lockKey),
                         schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
             } catch (SQLException error) {
                 throw new CompletionException(error);
             }

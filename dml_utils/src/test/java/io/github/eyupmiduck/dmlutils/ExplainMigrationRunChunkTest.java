@@ -332,7 +332,7 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
         return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .populateMigrationBoundaries(dsl.configuration(),
                         table.getSchema().getName(), table.getName(), label, TEMPLATE,
-                        chunkSize, 1, chunkBy, "t", 0, boundaryIndex, partitionWise, 3, 1000);
+                        chunkSize, 1, chunkBy, "t", 0, boundaryIndex, partitionWise, 3, 1000, true);
     }
 
 

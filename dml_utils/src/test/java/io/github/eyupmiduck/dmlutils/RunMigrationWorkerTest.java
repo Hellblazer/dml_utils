@@ -290,7 +290,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         String coordLabel = uniqueLabel("worker-coord-blocks");
         io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
                 dsl.configuration(), blockTemplate, schema(TEST_BIGINT), name(TEST_BIGINT),
-                coordLabel, 1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 0);
+                coordLabel, 1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 0, true);
         List<String> expectedRows = sortedRows(TEST_OTHER);
         assertEquals(500, expectedRows.size());
 
@@ -403,7 +403,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
             long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                     schema(TEST_BIGINT), name(TEST_BIGINT), uniqueLabel("worker-horizon"),
                     UPDATE_TEMPLATE, chunkSize, 1, ChunkingStrategy.primary_key, "t",
-                    (int) sleepMs, null, false, 3, 0);
+                    (int) sleepMs, null, false, 3, 0, true);
             OffsetDateTime attempt = dbNow();
             try (Connection coordinator = openTestConnection();
                  Connection launcher = openTestConnection()) {
@@ -1066,7 +1066,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         seed.run();
         io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
                 dsl.configuration(), UPDATE_TEMPLATE, schema(table), name(table), coordLabel,
-                chunkSize, 1, "t", strategy, 1, 0, index, partitionWise, 3, 0);
+                chunkSize, 1, "t", strategy, 1, 0, index, partitionWise, 3, 0, true);
         long coordinateRunId = runId(coordLabel);
         MigrationRunRecord coordRun = migrationRun(coordinateRunId);
         assertNotNull(coordRun.getCompletedAt(), "the coordinator's run completes");
@@ -1138,7 +1138,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                            int maxRetries, int retryBackoffMs) {
         return Routines.populateMigrationBoundaries(dsl.configuration(), schema(table),
                 name(table), uniqueLabel("worker-" + strategy), sqlText, chunkSize, 1,
-                strategy, "t", sleepMs, index, false, maxRetries, retryBackoffMs);
+                strategy, "t", sleepMs, index, false, maxRetries, retryBackoffMs, true);
     }
 
     /**
@@ -1160,7 +1160,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                 PARTITION_SCHEMA, tableName, uniqueLabel("worker-part-" + strategy), sqlText,
                 chunkSize, 1, strategy, "t", sleepMs, index, true, maxRetries,
-                retryBackoffMs);
+                retryBackoffMs, true);
         Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId);
         return runId;
     }

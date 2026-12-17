@@ -104,7 +104,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
         seedBigint(1, 2, 3, 4, 5);
         long single = Routines.createMigrationRun(dsl.configuration(),
                 schema(TEST_BIGINT), name(TEST_BIGINT), uniqueLabel("create-single"),
-                TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
 
         assertEquals(4, dsl.fetchCount(MIGRATION_BOUNDARY,
                 MIGRATION_BOUNDARY.RUN_ID.eq(single)));
@@ -116,7 +116,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
         long partitioned = Routines.createMigrationRun(dsl.configuration(),
                 "dml_utils_fixtures", "test_partitioned_range",
                 uniqueLabel("create-partitioned"), TEMPLATE, 2, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000, true);
 
         assertTrue(migrationRun(partitioned).getPartitionWise());
         assertEquals(3, dsl.fetchCount(MIGRATION_RUN_LEAF,
@@ -159,7 +159,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
                     Routines.createMigrationRun(
                             DSL.using(caller, SQLDialect.POSTGRES).configuration(),
                             schema(TEST_BIGINT), name(TEST_BIGINT), label, TEMPLATE, 2, 1,
-                            ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                            ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
                 } catch (DataAccessException e) {
                     sqlstate.set(e.sqlState());
                 }
@@ -250,7 +250,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
     void createRejectsAnOrderedRunWithoutAnIndex() {
         assertSqlState("22023", () -> Routines.createMigrationRun(dsl.configuration(),
                 "dml_utils_fixtures", "test_ordered_key", uniqueLabel("create-bad"),
-                TEMPLATE, 2, 1, ChunkingStrategy.ordered_key, "t", 0, null, false, 3, 1000));
+                TEMPLATE, 2, 1, ChunkingStrategy.ordered_key, "t", 0, null, false, 3, 1000, true));
     }
 
     /**
@@ -264,7 +264,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
 
         ResumeMigrationRun resumed = Routines.resumeMigrationRun(dsl.configuration(),
                 stored, "dml_utils_fixtures", "test_ordered_key", TEMPLATE, 2, 1,
-                "t", ChunkingStrategy.ordered_key, 0, ORDERED_INDEX, false, 3, 1000);
+                "t", ChunkingStrategy.ordered_key, 0, ORDERED_INDEX, false, 3, 1000, true);
 
         assertEquals(TEMPLATE, resumed.getOEffectiveSqlText());
         assertEquals("dml_utils_fixtures", resumed.getOEffectiveSchemaName());
@@ -286,12 +286,12 @@ class RunResolutionHelpersTest extends PostgresTestBase {
         String label = uniqueLabel("resume-retries");
         long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, TEMPLATE, 1, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, false, 7, 250);
+                ChunkingStrategy.primary_key, "t", 0, null, false, 7, 250, true);
         MigrationRunRecord stored = migrationRun(runId);
 
         ResumeMigrationRun resumed = Routines.resumeMigrationRun(dsl.configuration(),
                 stored, schema(TEST_BIGINT), name(TEST_BIGINT), TEMPLATE, 1, 1,
-                "t", ChunkingStrategy.primary_key, 0, null, false, 9, 500);
+                "t", ChunkingStrategy.primary_key, 0, null, false, 9, 500, true);
 
         assertEquals(7, resumed.getOEffectiveMaxRetries(), "the stored retries win");
         assertEquals(250, resumed.getOEffectiveRetryBackoffMs(), "the stored backoff wins");
@@ -306,7 +306,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
         dsl.truncate(TEST_COMPOSITE_PK).execute();
         long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                 "dml_utils_fixtures", "test_composite_pk", uniqueLabel("pk-snapshot"),
-                TEMPLATE, 1, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                TEMPLATE, 1, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
 
         MigrationRunRecord stored = migrationRun(runId);
         assertArrayEquals(new String[]{"a", "b"}, stored.getPrimaryKeyColumns());
@@ -324,7 +324,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
         dsl.truncate(TEST_COMPOSITE_PK).execute();
         long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                 "dml_utils_fixtures", "test_composite_pk", uniqueLabel("resume-pk-order"),
-                TEMPLATE, 1, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                TEMPLATE, 1, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
         MigrationRunRecord stored = migrationRun(runId);
 
         executeAsOwner("ALTER TABLE dml_utils_fixtures.test_composite_pk"
@@ -334,7 +334,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
                     + " ADD PRIMARY KEY (b, a)");
             assertSqlState("55000", () -> Routines.resumeMigrationRun(dsl.configuration(),
                     stored, "dml_utils_fixtures", "test_composite_pk", TEMPLATE, 1, 1,
-                    "t", ChunkingStrategy.primary_key, 0, null, false, 3, 1000));
+                    "t", ChunkingStrategy.primary_key, 0, null, false, 3, 1000, true));
         } finally {
             executeAsOwner("ALTER TABLE dml_utils_fixtures.test_composite_pk"
                     + " DROP CONSTRAINT IF EXISTS test_composite_pk_pkey");
@@ -354,7 +354,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
         dsl.truncate(TEST_COMPOSITE_PK).execute();
         long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                 "dml_utils_fixtures", "test_composite_pk", uniqueLabel("resume-pk-drop"),
-                TEMPLATE, 1, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                TEMPLATE, 1, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
         MigrationRunRecord stored = migrationRun(runId);
 
         executeAsOwner("ALTER TABLE dml_utils_fixtures.test_composite_pk"
@@ -362,7 +362,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
         try {
             assertSqlState("55000", () -> Routines.resumeMigrationRun(dsl.configuration(),
                     stored, "dml_utils_fixtures", "test_composite_pk", TEMPLATE, 1, 1,
-                    "t", ChunkingStrategy.primary_key, 0, null, false, 3, 1000));
+                    "t", ChunkingStrategy.primary_key, 0, null, false, 3, 1000, true));
         } finally {
             executeAsOwner("ALTER TABLE dml_utils_fixtures.test_composite_pk"
                     + " ADD PRIMARY KEY (a, b)");
@@ -382,7 +382,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
 
         assertSqlState("55000", () -> Routines.resumeMigrationRun(dsl.configuration(),
                 stored, "dml_utils_fixtures", "test_ordered_key", TEMPLATE, 1, 1,
-                "t", ChunkingStrategy.ordered_key, 0, ORDERED_INDEX, false, 3, 1000));
+                "t", ChunkingStrategy.ordered_key, 0, ORDERED_INDEX, false, 3, 1000, true));
     }
 
     /**
@@ -398,7 +398,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
 
         assertSqlState("22023", () -> Routines.resumeMigrationRun(dsl.configuration(),
                 stored, schema(TEST_BIGINT), name(TEST_BIGINT), TEMPLATE, 1, 1,
-                "t", ChunkingStrategy.blocks, 0, null, false, 3, 1000));
+                "t", ChunkingStrategy.blocks, 0, null, false, 3, 1000, true));
     }
 
     /**
@@ -416,7 +416,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
         String index = chunkBy == ChunkingStrategy.ordered_key ? ORDERED_INDEX : null;
         return Routines.populateMigrationBoundaries(dsl.configuration(),
                 tableSchema, table, label, TEMPLATE, 1, 1, chunkBy, "t", 0, index,
-                false, 3, 1000);
+                false, 3, 1000, true);
     }
 
 }

@@ -64,7 +64,7 @@ class AssertReadCommittedTest extends PostgresTestBase {
                 io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
                         context.configuration(), "SELECT 1", "public", "no_such_table",
                         label, 1, 1, "t", ChunkingStrategy.primary_key, 1, 0, null,
-                        false, 3, 1000));
+                        false, 3, 1000, true));
     }
 
     /**
@@ -78,7 +78,7 @@ class AssertReadCommittedTest extends PostgresTestBase {
                 io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runFunctionOverTable(
                         context.configuration(), "public", "no_such_table", "public",
                         "no_such_function", 1, 1, label, null, ChunkingStrategy.primary_key,
-                        1, 0, null, false, 3, 1000));
+                        1, 0, null, false, 3, 1000, true));
     }
 
     /**
@@ -94,7 +94,7 @@ class AssertReadCommittedTest extends PostgresTestBase {
                     () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines
                             .runMigrationChunks(context.configuration(), "SELECT 1", "public",
                                     "no_such_table", "probe-in-tx", 1, 1, "t",
-                                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
             assertEquals("2D000", sqlState(failure),
                     "invalid_transaction_termination is the transaction-block failure");
             connection.rollback();
@@ -122,7 +122,7 @@ class AssertReadCommittedTest extends PostgresTestBase {
             DataAccessException failure = assertThrows(DataAccessException.class,
                     () -> Routines.coordinateMigrationChunks(context.configuration(),
                             "SELECT 1", "public", "no_such_table", label, 1, 1, "t",
-                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
             assertEquals("2D000", sqlState(failure),
                     "invalid_transaction_termination is the transaction-block failure");
             connection.rollback();
@@ -148,7 +148,7 @@ class AssertReadCommittedTest extends PostgresTestBase {
         assertSqlState("0A000", () -> inIsolation("repeatable read", tx ->
                 Routines.resolveMigrationRun(tx.configuration(), "SELECT 1", "public",
                         "no_such_table", "probe", 1, 1, "t",
-                        ChunkingStrategy.primary_key, 0, null, false, 3, 1000)));
+                        ChunkingStrategy.primary_key, 0, null, false, 3, 1000, true)));
     }
 
     /**

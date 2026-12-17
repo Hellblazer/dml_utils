@@ -112,7 +112,7 @@ class MigrationBoundaryValidationTest extends PostgresTestBase {
     void rejectsNullAndBlankTextArguments(String description, String label, String sqlText) {
         assertDomainViolation(() -> Routines.populateMigrationBoundaries(
                 dsl.configuration(), FIXTURE_SCHEMA, TEST_BIGINT.getName(), label, sqlText,
-                1, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000));
+                1, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true));
     }
 
     /**
@@ -122,7 +122,7 @@ class MigrationBoundaryValidationTest extends PostgresTestBase {
     void rejectsANullSleep() {
         assertDomainViolation(() -> Routines.populateMigrationBoundaries(
                 dsl.configuration(), FIXTURE_SCHEMA, TEST_BIGINT.getName(),
-                uniqueLabel(), SQL_TEXT, 2, 1, ChunkingStrategy.primary_key, "t", null, null, false, 3, 1000));
+                uniqueLabel(), SQL_TEXT, 2, 1, ChunkingStrategy.primary_key, "t", null, null, false, 3, 1000, true));
     }
 
     /**
@@ -732,14 +732,14 @@ class MigrationBoundaryValidationTest extends PostgresTestBase {
     private long populateByNames(String schema, String table, String label, Integer chunkSize,
                                  Integer threads) {
         return Routines.populateMigrationBoundaries(
-                dsl.configuration(), schema, table, label, SQL_TEXT, chunkSize, threads, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                dsl.configuration(), schema, table, label, SQL_TEXT, chunkSize, threads, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
     }
 
     private long populateWithRetryPolicy(Integer maxRetries, Integer retryBackoff) {
         return Routines.populateMigrationBoundaries(
                 dsl.configuration(), FIXTURE_SCHEMA, TEST_BIGINT.getName(), uniqueLabel(),
                 SQL_TEXT, 1, 1, ChunkingStrategy.primary_key, "t", 0, null, false,
-                maxRetries, retryBackoff);
+                maxRetries, retryBackoff, true);
     }
 
     private String uniqueLabel() {

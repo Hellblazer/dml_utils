@@ -55,6 +55,13 @@ require_positive() {
 require_non_negative BENCH_WARMUP_RUNS "$BENCH_WARMUP_RUNS"
 require_positive BENCH_RUNS "$BENCH_RUNS"
 require_positive BENCH_CHUNK_SIZE "$BENCH_CHUNK_SIZE"
+case "$BENCH_SYNCHRONOUS_COMMIT" in
+    0|1) ;;
+    *)
+        echo "BENCH_SYNCHRONOUS_COMMIT must be 0 or 1: $BENCH_SYNCHRONOUS_COMMIT" >&2
+        exit 2
+        ;;
+esac
 require_positive BENCH_THREADS_FROM "$BENCH_THREADS_FROM"
 require_non_negative BENCH_THREADS_TO "$BENCH_THREADS_TO"
 [ "$BENCH_THREADS_FROM" -le "$BENCH_THREADS_TO" ] || {
@@ -307,6 +314,7 @@ run_migration_call() {
         -v chunk_by="$BENCH_CHUNK_BY" \
         -v boundary_clause="$boundary_clause" \
         -v partition_clause="$partition_clause" \
+        -v synchronous_commit="$(if [ "$BENCH_SYNCHRONOUS_COMMIT" = 1 ]; then echo true; else echo false; fi)" \
         -f - >/dev/null <<'SQL'
 SET pg_background.max_workers = :threads;
 CALL dml_utils.run_migration_chunks(
@@ -316,7 +324,8 @@ CALL dml_utils.run_migration_chunks(
     i_label => :'label',
     i_chunk_size => :'chunk',
     i_threads => :'threads',
-    i_chunk_by => :'chunk_by' :boundary_clause :partition_clause);
+    i_chunk_by => :'chunk_by' :boundary_clause :partition_clause,
+    i_synchronous_commit => :'synchronous_commit'::boolean);
 SQL
 }
 

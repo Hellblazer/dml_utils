@@ -212,7 +212,8 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.resolve_migration_run(
     name,
     dml_utils_data.non_null_boolean,
     dml_utils_data.non_negative_integer,
-    dml_utils_data.non_negative_integer
+    dml_utils_data.non_negative_integer,
+    dml_utils_data.non_null_boolean
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.prepare_chunk_sql_render(
     dml_utils_data.non_null_text,
@@ -265,7 +266,8 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.populate_migration_boundaries(
     name,
     dml_utils_data.non_null_boolean,
     dml_utils_data.non_negative_integer,
-    dml_utils_data.non_negative_integer
+    dml_utils_data.non_negative_integer,
+    dml_utils_data.non_null_boolean
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.migration_run_calculation_lock_key(
     dml_utils_data.non_null_bigint
@@ -443,7 +445,8 @@ REVOKE EXECUTE ON PROCEDURE dml_utils_lib.coordinate_migration_chunks(
     name,
     dml_utils_data.non_null_boolean,
     dml_utils_data.non_negative_integer,
-    dml_utils_data.non_negative_integer
+    dml_utils_data.non_negative_integer,
+    dml_utils_data.non_null_boolean
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON PROCEDURE dml_utils_lib.run_migration_worker(
     dml_utils_data.non_null_bigint,
@@ -465,7 +468,8 @@ REVOKE EXECUTE ON PROCEDURE dml_utils.run_migration_chunks(
     name,
     dml_utils_data.non_null_boolean,
     dml_utils_data.non_negative_integer,
-    dml_utils_data.non_negative_integer
+    dml_utils_data.non_negative_integer,
+    dml_utils_data.non_null_boolean
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON PROCEDURE dml_utils.run_function_over_table(
     dml_utils_data.non_null_text,
@@ -482,7 +486,8 @@ REVOKE EXECUTE ON PROCEDURE dml_utils.run_function_over_table(
     name,
     dml_utils_data.non_null_boolean,
     dml_utils_data.non_negative_integer,
-    dml_utils_data.non_negative_integer
+    dml_utils_data.non_negative_integer,
+    dml_utils_data.non_null_boolean
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils.explain_migration_chunks(
     dml_utils_data.non_null_text,
@@ -555,6 +560,10 @@ REVOKE EXECUTE ON FUNCTION dml_utils.set_migration_run_threads(
 REVOKE EXECUTE ON FUNCTION dml_utils.set_migration_run_sleep_ms(
     dml_utils_data.non_null_text,
     dml_utils_data.non_negative_integer
+    ) FROM dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils.set_migration_run_synchronous_commit(
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_boolean
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils.set_migration_run_retries(
     dml_utils_data.non_null_text,
@@ -748,7 +757,8 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.resume_migration_run(
     name,
     dml_utils_data.non_null_boolean,
     dml_utils_data.non_negative_integer,
-    dml_utils_data.non_negative_integer
+    dml_utils_data.non_negative_integer,
+    dml_utils_data.non_null_boolean
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.create_migration_run(
     dml_utils_data.non_null_text,
@@ -763,7 +773,8 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.create_migration_run(
     name,
     dml_utils_data.non_null_boolean,
     dml_utils_data.non_negative_integer,
-    dml_utils_data.non_negative_integer
+    dml_utils_data.non_negative_integer,
+    dml_utils_data.non_null_boolean
     ) FROM dml_utils_caller;
 
 -- Chunk-runner coordinator helpers.

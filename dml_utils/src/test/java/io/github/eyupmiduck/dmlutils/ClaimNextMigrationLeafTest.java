@@ -87,7 +87,7 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
         assertSqlState("P0002", () -> claim(-1L));
         long plain = Routines.populateMigrationBoundaries(dsl.configuration(),
                 PARTITION_SCHEMA, PARTITIONED_RANGE, uniqueLabel("claim-plain"), TEMPLATE, 2, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
         assertSqlState("22023", () -> claim(plain));
     }
 

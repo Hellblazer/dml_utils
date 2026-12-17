@@ -63,7 +63,7 @@ class OrderedKeyNotNullValidationTest extends PostgresTestBase {
                 .orderedKeyAttributes(dsl.configuration(), SCHEMA, PLAIN, PLAIN_INDEX));
         assertSqlState("0A000", () -> Routines.runMigrationChunks(dsl.configuration(),
                 TEMPLATE, SCHEMA, PLAIN, label, 1, 1, "t", ChunkingStrategy.ordered_key,
-                1, 0, PLAIN_INDEX, false, 3, 1000));
+                1, 0, PLAIN_INDEX, false, 3, 1000, true));
         assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
                 "a rejected NOT VALID key must not create a run");
     }

@@ -61,7 +61,7 @@ class KeyCollationChangeTest extends PostgresTestBase {
                     + " WHERE <chunking_clause>";
             assertSqlState("22012", () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(),
                     failing, SCHEMA, PK_TABLE, label, 2, 1, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
             long runId = runId(label);
             assertNotNull(runId);
             executeAsOwner("ALTER TABLE " + SCHEMA + "." + PK_TABLE
@@ -72,7 +72,7 @@ class KeyCollationChangeTest extends PostgresTestBase {
                     dsl.configuration(), runId));
             assertSqlState("55000", () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(),
                     TEMPLATE, SCHEMA, PK_TABLE, label, 2, 1, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
         } finally {
             executeAsOwner("DROP TABLE IF EXISTS " + SCHEMA + "." + PK_TABLE + " CASCADE");
         }
@@ -99,7 +99,7 @@ class KeyCollationChangeTest extends PostgresTestBase {
                     + " WHERE <chunking_clause>";
             assertSqlState("22012", () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(),
                     failing, SCHEMA, ORDERED_TABLE, label, 2, 1, "t",
-                    ChunkingStrategy.ordered_key, 1, 0, ORDERED_INDEX, false, 3, 1000));
+                    ChunkingStrategy.ordered_key, 1, 0, ORDERED_INDEX, false, 3, 1000, true));
             long runId = runId(label);
             executeAsOwner("ALTER TABLE " + SCHEMA + "." + ORDERED_TABLE
                     + " ALTER COLUMN id TYPE text COLLATE \"C\"");
@@ -109,7 +109,7 @@ class KeyCollationChangeTest extends PostgresTestBase {
                     dsl.configuration(), runId));
             assertSqlState("55000", () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(),
                     TEMPLATE, SCHEMA, ORDERED_TABLE, label, 2, 1, "t",
-                    ChunkingStrategy.ordered_key, 1, 0, ORDERED_INDEX, false, 3, 1000));
+                    ChunkingStrategy.ordered_key, 1, 0, ORDERED_INDEX, false, 3, 1000, true));
         } finally {
             executeAsOwner("DROP TABLE IF EXISTS " + SCHEMA + "." + ORDERED_TABLE + " CASCADE");
         }
@@ -136,7 +136,7 @@ class KeyCollationChangeTest extends PostgresTestBase {
             String label = uniqueLabel("collation-part");
             long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                     SCHEMA, PARTITIONED_TABLE, label, TEMPLATE, 2, 1,
-                    ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000);
+                    ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000, true);
             Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId);
             assertNotNull(migrationRun(runId).getBoundariesCalculatedAt());
             executeAsOwner("ALTER TABLE " + SCHEMA + "." + PARTITIONED_TABLE
@@ -146,7 +146,7 @@ class KeyCollationChangeTest extends PostgresTestBase {
                     dsl.configuration(), runId));
             assertSqlState("55000", () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(),
                     TEMPLATE, SCHEMA, PARTITIONED_TABLE, label, 2, 1, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000));
+                    ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000, true));
             assertEquals(0, dsl.fetchCount(
                             DSL.table(DSL.name(SCHEMA, PARTITIONED_TABLE)),
                             DSL.field(DSL.name("payload"), String.class).eq("done")),
@@ -169,7 +169,7 @@ class KeyCollationChangeTest extends PostgresTestBase {
         String label = uniqueLabel("collation-legacy");
         long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                 SCHEMA, TEST_ORDERED_KEY_TEXT.getName(), label, TEMPLATE, 1, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
         dsl.update(MIGRATION_RUN)
                 .setNull(MIGRATION_RUN.PRIMARY_KEY_COLLATIONS)
                 .where(MIGRATION_RUN.RUN_ID.eq(runId))
@@ -177,7 +177,7 @@ class KeyCollationChangeTest extends PostgresTestBase {
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, SCHEMA,
                 TEST_ORDERED_KEY_TEXT.getName(), label, 1, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         assertTrue(runCompleted(label), "a legacy NULL collation snapshot must remain resumable");
         assertEquals(2, dsl.fetchCount(TEST_ORDERED_KEY_TEXT,

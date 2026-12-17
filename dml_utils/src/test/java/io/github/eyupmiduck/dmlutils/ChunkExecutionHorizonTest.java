@@ -75,7 +75,7 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
                         context.configuration(), TEMPLATE, schema(TEST_BIGINT),
                         name(TEST_BIGINT), label, CHUNK_SIZE, THREADS, "t",
                         io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy
-                                .primary_key, 1, SLEEP_MS, null, false, 3, 1000));
+                                .primary_key, 1, SLEEP_MS, null, false, 3, 1000, true));
 
         try {
             long runId = awaitRun(label);

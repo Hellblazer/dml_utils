@@ -243,7 +243,7 @@ class TransientRetryTest extends PostgresTestBase {
                 Routines.runMigrationChunks(ownerDsl.configuration(),
                         template("retry_once", "40P01"), schema(TEST_BIGINT), name(TEST_BIGINT),
                         label, 1, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false,
-                        3, 5_000);
+                        3, 5_000, true);
             } catch (SQLException error) {
                 throw new CompletionException(error);
             }
@@ -287,7 +287,7 @@ class TransientRetryTest extends PostgresTestBase {
                 Routines.runMigrationChunks(ownerDsl.configuration(),
                         idTemplate("retry_mixed"), schema(TEST_BIGINT), name(TEST_BIGINT),
                         label, 1, 2, "t", ChunkingStrategy.primary_key, 1, 0, null, false,
-                        3, 5_000);
+                        3, 5_000, true);
             } catch (SQLException error) {
                 throw new CompletionException(error);
             }
@@ -331,7 +331,7 @@ class TransientRetryTest extends PostgresTestBase {
                 Routines.runMigrationChunks(ownerDsl.configuration(),
                         template("retry_once", "40P01"), schema(TEST_BIGINT), name(TEST_BIGINT),
                         label, 1, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false,
-                        3, 5_000);
+                        3, 5_000, true);
             } catch (SQLException error) {
                 throw new CompletionException(error);
             }
@@ -368,7 +368,7 @@ class TransientRetryTest extends PostgresTestBase {
     private void migrationRun(String label, String sqlText, int maxRetries, int retryBackoff) {
         Routines.runMigrationChunks(dsl.configuration(), sqlText,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, maxRetries, retryBackoff);
+                ChunkingStrategy.primary_key, 1, 0, null, false, maxRetries, retryBackoff, true);
     }
 
     /**

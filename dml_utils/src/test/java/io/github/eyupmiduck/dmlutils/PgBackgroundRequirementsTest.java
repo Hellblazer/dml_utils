@@ -45,7 +45,7 @@ class PgBackgroundRequirementsTest extends PostgresTestBase {
             DataAccessException failure = assertThrows(DataAccessException.class,
                     () -> Routines.runMigrationChunks(context.configuration(), TEMPLATE,
                             schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 3, "t",
-                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
             assertEquals("22023", sqlState(failure),
                     () -> "unexpected failure: " + failure.getMessage());
             Throwable cause = failure.getCause() != null ? failure.getCause() : failure;

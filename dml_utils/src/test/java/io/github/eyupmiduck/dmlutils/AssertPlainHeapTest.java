@@ -83,7 +83,7 @@ class AssertPlainHeapTest extends PostgresTestBase {
 
         assertSqlState("42809", () -> Routines.runMigrationChunks(dsl.configuration(),
                 TEMPLATE, SCHEMA, "test_partitioned", uniqueLabel("block-partitioned"),
-                1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000));
+                1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000, true));
 
         assertEquals(runsBefore, dsl.fetchCount(MIGRATION_RUN),
                 "a rejected block run must not create a run");
@@ -99,7 +99,7 @@ class AssertPlainHeapTest extends PostgresTestBase {
 
         assertSqlState("42809", () -> Routines.runMigrationChunks(dsl.configuration(),
                 TEMPLATE, SCHEMA, "test_inheritance_parent", uniqueLabel("block-inherits"),
-                1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000));
+                1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000, true));
 
         assertEquals(runsBefore, dsl.fetchCount(MIGRATION_RUN),
                 "a rejected block run must not create a run");

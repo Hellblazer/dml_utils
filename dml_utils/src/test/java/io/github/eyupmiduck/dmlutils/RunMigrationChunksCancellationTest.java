@@ -71,7 +71,7 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
                     Routines.runMigrationChunks(ownerDsl.configuration(),
                             lockBlockingTemplate(lockKey),
                             schema(TEST_BIGINT), name(TEST_BIGINT), label, 5, 2, "t",
-                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
                 } catch (SQLException error) {
                     throw new CompletionException(error);
                 }
@@ -125,7 +125,7 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
                     Routines.runMigrationChunks(caller.configuration(),
                             lockBlockingTemplate(lockKey),
                             schema(TEST_BIGINT), name(TEST_BIGINT), label, 2, 1, "t",
-                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
                 } catch (Exception error) {
                     throw new CompletionException(error);
                 }
@@ -167,7 +167,7 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
                 DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
                 Routines.runMigrationChunks(ownerDsl.configuration(), FAST_TEMPLATE,
                         schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                        ChunkingStrategy.primary_key, 1, 30_000, null, false, 3, 1000);
+                        ChunkingStrategy.primary_key, 1, 30_000, null, false, 3, 1000, true);
             } catch (SQLException error) {
                 throw new CompletionException(error);
             }

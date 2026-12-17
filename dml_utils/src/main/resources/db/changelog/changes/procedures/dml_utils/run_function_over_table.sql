@@ -31,7 +31,11 @@ CREATE OR REPLACE PROCEDURE dml_utils.run_function_over_table(
     -- Initial transient-retry policy for a new run; a resumed run uses its stored
     -- values.
     i_max_retries dml_utils_data.non_negative_integer DEFAULT 3,
-    i_retry_backoff_ms dml_utils_data.non_negative_integer DEFAULT 1000
+    i_retry_backoff_ms dml_utils_data.non_negative_integer DEFAULT 1000,
+    -- Whether chunk transactions commit durably (true, default) or with
+    -- synchronous_commit = off (false; recently committed chunks can be lost
+    -- whole on a crash and redone on resume).
+    i_synchronous_commit dml_utils_data.non_null_boolean DEFAULT TRUE
 )
     LANGUAGE plpgsql
     SECURITY INVOKER
@@ -144,7 +148,8 @@ BEGIN
             i_boundary_key_index => i_boundary_key_index,
             i_partition_wise => i_partition_wise,
             i_max_retries => i_max_retries,
-            i_retry_backoff_ms => i_retry_backoff_ms);
+            i_retry_backoff_ms => i_retry_backoff_ms,
+            i_synchronous_commit => i_synchronous_commit);
 END;
 $$;
 
@@ -164,7 +169,12 @@ COMMENT ON PROCEDURE dml_utils.run_function_over_table IS
         'driving table in place. i_sleep_ms seeds a new run''s per-chunk delay; a '
         'resumed run uses its stored value. i_max_retries and i_retry_backoff_ms '
         'seed a new run''s transient-retry policy; a resumed run uses the stored '
-        'values. A derived label includes the table, function and filter, so they '
+        'values. i_synchronous_commit seeds a new run''s commit durability: true '
+        '(the default) keeps durable synchronous commits, false runs the worker '
+        'session with synchronous_commit = off (recently committed chunks can be '
+        'lost whole on a crash and redone on resume; external side effects can '
+        'repeat and synchronous-standby waits are skipped). A resumed run uses its '
+        'stored value. A derived label includes the table, function and filter, so they '
         'select the run; with an explicit i_label, a resumed run reuses its stored '
         'SQL text and a different function or filter is ignored (use '
         'set_migration_run_function to change it). It delegates to '

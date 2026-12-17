@@ -39,7 +39,7 @@ class AccessMethodGuardTest extends PostgresTestBase {
             try {
                 assertSqlState("42809", () -> Routines.runMigrationChunks(dsl.configuration(),
                         TEMPLATE, SCHEMA, FLAT, label, 1, 1, "t",
-                        ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000));
+                        ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000, true));
             } finally {
                 dropAccessMethodFixtures(admin);
             }
@@ -60,7 +60,7 @@ class AccessMethodGuardTest extends PostgresTestBase {
             try {
                 assertSqlState("42809", () -> Routines.runMigrationChunks(dsl.configuration(),
                         TEMPLATE, SCHEMA, PARENT, label, 1, 1, "t",
-                        ChunkingStrategy.blocks, 1, 0, null, true, 3, 1000));
+                        ChunkingStrategy.blocks, 1, 0, null, true, 3, 1000, true));
             } finally {
                 dropAccessMethodFixtures(admin);
             }

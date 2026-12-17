@@ -138,7 +138,7 @@ class ArchiveMigrationRunTest extends PostgresTestBase {
                         .populateMigrationBoundaries(holderDsl.configuration(),
                                 schema(TEST_BIGINT), name(TEST_BIGINT), label, "SELECT 1",
                                 1, 1, ChunkingStrategy.primary_key, "t", 0, null, false,
-                                3, 1000);
+                                3, 1000, true);
                 holder.commit();
 
                 assertNull(blocked.get(30, TimeUnit.SECONDS),

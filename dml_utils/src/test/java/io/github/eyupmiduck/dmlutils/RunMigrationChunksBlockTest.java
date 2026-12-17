@@ -51,7 +51,7 @@ class RunMigrationChunksBlockTest extends PostgresTestBase {
 
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
                 TEST_BIGINT.getSchema().getName(), TEST_BIGINT.getName(),
-                label, 1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000);
+                label, 1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(10, dsl.fetchCount(TEST_OTHER), "every source row is inserted exactly once");
         assertEquals(10, dsl.fetchCount(TEST_BIGINT), "the source table is unchanged");
@@ -73,11 +73,11 @@ class RunMigrationChunksBlockTest extends PostgresTestBase {
         // Create the block run's boundaries without processing it.
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), SCHEMA, TEST_BIGINT.getName(), label, TEMPLATE, 1, 1,
-                ChunkingStrategy.blocks, "t", 0, null, false, 3, 1000);
+                ChunkingStrategy.blocks, "t", 0, null, false, 3, 1000, true);
 
         // Resume with a different requested strategy; the stored one wins.
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, SCHEMA, TEST_BIGINT.getName(),
-                label, 1, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                label, 1, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(5, dsl.fetchCount(TEST_OTHER), "the stored block strategy processed every row");
         assertEquals(ChunkingStrategy.blocks, chunkBy(label), "the stored strategy is unchanged");
@@ -94,13 +94,13 @@ class RunMigrationChunksBlockTest extends PostgresTestBase {
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), SCHEMA, TEST_BIGINT.getName(), label, TEMPLATE, 1, 1,
-                ChunkingStrategy.blocks, "t", 0, null, false, 3, 1000);
+                ChunkingStrategy.blocks, "t", 0, null, false, 3, 1000, true);
 
         // TRUNCATE gives the table a new relfilenode, changing its filepath.
         dsl.truncate(TEST_BIGINT).execute();
 
         assertSqlState("22023", () -> Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
-                SCHEMA, TEST_BIGINT.getName(), label, 1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000));
+                SCHEMA, TEST_BIGINT.getName(), label, 1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000, true));
     }
 
     /**
@@ -137,7 +137,7 @@ class RunMigrationChunksBlockTest extends PostgresTestBase {
 
         Routines.runMigrationChunks(dsl.configuration(), template, SCHEMA,
                 TEST_BIGINT.getName(), label, 1, 2, "t", ChunkingStrategy.blocks,
-                1, 0, null, false, 3, 1000);
+                1, 0, null, false, 3, 1000, true);
 
         assertEquals(4, dsl.fetchCount(TEST_OTHER), "every source row is copied exactly once");
         assertEquals(4, dsl.fetchCount(TEST_OTHER,
@@ -154,7 +154,7 @@ class RunMigrationChunksBlockTest extends PostgresTestBase {
         String label = uniqueLabel("block-empty");
 
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, SCHEMA, TEST_BIGINT.getName(),
-                label, 1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000);
+                label, 1, 1, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000, true);
 
         assertTrue(runCompleted(label), "an empty run should complete");
         long runId = runId(label);
@@ -172,7 +172,7 @@ class RunMigrationChunksBlockTest extends PostgresTestBase {
         String label = uniqueLabel("block-threads");
 
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, SCHEMA, TEST_BIGINT.getName(),
-                label, 1, 4, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000);
+                label, 1, 4, "t", ChunkingStrategy.blocks, 1, 0, null, false, 3, 1000, true);
 
         assertEquals(1000, dsl.fetchCount(TEST_OTHER), "every source row is copied exactly once");
         assertEquals(1000, dsl.fetchCount(TEST_BIGINT), "the source table is unchanged");

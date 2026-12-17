@@ -636,7 +636,7 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
     private long populate(Table<?> table, ChunkingStrategy strategy, String index, int chunkSize) {
         return Routines.populateMigrationBoundaries(dsl.configuration(),
                 schema(table), name(table), uniqueLabel("claim-next"), TEMPLATE,
-                chunkSize, 1, strategy, "t", 0, index, false, 3, 1000);
+                chunkSize, 1, strategy, "t", 0, index, false, 3, 1000, true);
     }
 
     private String[] keyKinds(long runId) {

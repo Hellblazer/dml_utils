@@ -379,7 +379,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         long runId = populatePartitionWise(label, 2);
         calculateRun(runId);
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, SCHEMA, TABLE, label,
-                2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000);
+                2, 1, "t", ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000, true);
 
         MigrationRunProgressRecord progress = runProgress(runId);
         assertEquals("completed", progress.getStatus());
@@ -453,7 +453,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .populateMigrationBoundaries(dsl.configuration(), SCHEMA, TABLE, label,
                         TEMPLATE, chunkSize, 1, ChunkingStrategy.primary_key, "t", 0, null,
-                        true, 3, 1000);
+                        true, 3, 1000, true);
     }
 
 

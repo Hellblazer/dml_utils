@@ -377,6 +377,43 @@
         </rollback>
     </changeSet>
 
+    <!-- Per-run synchronous_commit setting for worker chunk transactions. The
+         column must exist before the routines that read and seed it. -->
+    <changeSet id="026-add-migration-run-synchronous-commit" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/026-add-migration-run-synchronous-commit.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/026-add-migration-run-synchronous-commit-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <!-- Documents the synchronous_commit column 026 added. -->
+    <changeSet id="027-comment-migration-run-synchronous-commit" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/027-comment-migration-run-synchronous-commit.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/027-comment-migration-run-synchronous-commit-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <!-- Drop the previous release's input signatures before the routine
+         includes recreate those names with i_synchronous_commit: otherwise
+         CREATE OR REPLACE leaves both overloads and the short-form COMMENT ON
+         FUNCTION is ambiguous. No-ops on a fresh database. -->
+    <changeSet id="028-drop-previous-routine-signatures" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/028-drop-previous-routine-signatures.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/028-drop-previous-routine-signatures-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <!-- Stored routines: one changeset each, one file per routine. They run
          after the tables so routines may reference them. -->
     <include file="functions.xml" relativeToChangelogFile="true"/>

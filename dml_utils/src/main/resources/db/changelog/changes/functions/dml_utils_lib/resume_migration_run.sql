@@ -12,6 +12,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.resume_migration_run(
     i_partition_wise dml_utils_data.non_null_boolean,
     i_max_retries dml_utils_data.non_negative_integer,
     i_retry_backoff_ms dml_utils_data.non_negative_integer,
+    i_synchronous_commit dml_utils_data.non_null_boolean,
     OUT o_effective_sql_text text,
     OUT o_effective_schema_name text,
     OUT o_effective_table_name text,
@@ -20,6 +21,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.resume_migration_run(
     OUT o_effective_sleep_ms integer,
     OUT o_effective_max_retries integer,
     OUT o_effective_retry_backoff_ms integer,
+    OUT o_effective_synchronous_commit boolean,
     OUT o_chunk_by dml_utils_data.chunking_strategy,
     OUT o_partition_wise boolean
 )
@@ -48,6 +50,7 @@ BEGIN
     o_effective_sleep_ms := i_run.sleep_ms::integer;
     o_effective_max_retries := i_run.max_retries::integer;
     o_effective_retry_backoff_ms := i_run.retry_backoff_ms::integer;
+    o_effective_synchronous_commit := i_run.synchronous_commit::boolean;
 
     IF i_run.chunk_by IS DISTINCT FROM i_chunk_by THEN
         RAISE NOTICE 'run for label % already exists; using the stored chunk_by %',
@@ -182,6 +185,10 @@ BEGIN
         RAISE NOTICE 'run for label % already exists; using the stored retry_backoff_ms %',
             i_run.label, i_run.retry_backoff_ms;
     END IF;
+    IF i_run.synchronous_commit IS DISTINCT FROM i_synchronous_commit::boolean THEN
+        RAISE NOTICE 'run for label % already exists; using the stored synchronous_commit %',
+            i_run.label, i_run.synchronous_commit;
+    END IF;
     IF i_run.driving_table_schema_name IS DISTINCT FROM i_driving_table_schema_name
         OR i_run.driving_table_name IS DISTINCT FROM i_driving_table_name
     THEN
@@ -211,5 +218,5 @@ COMMENT ON FUNCTION dml_utils_lib.resume_migration_run IS
         'descriptor or primary-key snapshot (failing closed with 55000 when the '
         'live key changed), checks the stored key-collation snapshot against the '
         'live parent and leaves, and asserts the stored blocks relation filepath. Returns '
-        'the effective SQL/schema/table/alias/threads/sleep/retry-policy/strategy/'
-        'partition-wise values.';
+        'the effective SQL/schema/table/alias/threads/sleep/retry-policy/'
+        'synchronous_commit/strategy/partition-wise values.';

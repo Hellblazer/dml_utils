@@ -32,6 +32,7 @@ class RoutineSecurityTest extends RoutineSecurityContract {
                 "dml_utils.set_migration_run_retries",
                 "dml_utils.set_migration_run_sleep_ms",
                 "dml_utils.set_migration_run_sql_text",
+                "dml_utils.set_migration_run_synchronous_commit",
                 "dml_utils.set_migration_run_threads",
                 "dml_utils_lib.append_terminal_boundary",
                 "dml_utils_lib.calculate_migration_leaf",

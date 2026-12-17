@@ -178,7 +178,7 @@ class SetMigrationRunRetriesTest extends PostgresTestBase {
         return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), schema(TEST_BIGINT), name(TEST_BIGINT), label,
                 TEMPLATE, 1, 1, ChunkingStrategy.primary_key, "t", 0, null, false,
-                RETRIES, RETRY_BACKOFF_MS);
+                RETRIES, RETRY_BACKOFF_MS, true);
     }
 
     /**
@@ -190,7 +190,7 @@ class SetMigrationRunRetriesTest extends PostgresTestBase {
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
                 ChunkingStrategy.primary_key, 1, 0, null, false,
-                RETRIES, RETRY_BACKOFF_MS);
+                RETRIES, RETRY_BACKOFF_MS, true);
     }
 
 }

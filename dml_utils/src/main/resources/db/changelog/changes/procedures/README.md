@@ -44,7 +44,7 @@ CALL dml_utils.run_migration_chunks(
 
 ### `dml_utils.run_migration_chunks(...)`
 
-`dml_utils.run_migration_chunks(i_sql_text, i_driving_table_schema_name, i_driving_table_name, i_label, i_chunk_size [, i_threads, i_driving_table_alias, i_chunk_by, i_poll_timeout_ms, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms])`
+`dml_utils.run_migration_chunks(i_sql_text, i_driving_table_schema_name, i_driving_table_name, i_label, i_chunk_size [, i_threads, i_driving_table_alias, i_chunk_by, i_poll_timeout_ms, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms, i_synchronous_commit])`
 
 ```sql
 i_sql_text                  dml_utils_data.non_null_text
@@ -61,6 +61,7 @@ i_boundary_key_index        name DEFAULT NULL
 i_partition_wise            dml_utils_data.non_null_boolean DEFAULT FALSE
 i_max_retries               dml_utils_data.non_negative_integer DEFAULT 3
 i_retry_backoff_ms          dml_utils_data.non_negative_integer DEFAULT 1000
+i_synchronous_commit        dml_utils_data.non_null_boolean DEFAULT TRUE
 ```
 
 This is a `PROCEDURE` (`CALL`, not `SELECT`), `VOLATILE`, `SECURITY INVOKER`. It `COMMIT`s after every supervisor
@@ -105,6 +106,20 @@ rejected by the `non_negative_integer` domain with a domain violation (`23514`);
 there is no arbitrary upper bound. It is stored on the run like `i_threads`; a
 resumed run uses the stored value, and `set_migration_run_sleep_ms` adjusts it
 between calls.
+
+`i_synchronous_commit` seeds the run's commit durability (default `TRUE`,
+durable). Each worker sets its session-level `synchronous_commit` from the stored
+value before its loop: `true` uses `on` so every chunk `COMMIT` waits for the WAL
+flush, while `false` uses `off` so the flush is asynchronous and the per-chunk
+fixed cost drops. Asynchronous commit remains atomic: the chunk DML and its
+`complete_migration_boundary` mark commit together, so after a crash each lost
+recent chunk disappears whole, its boundary is pending again, and resume redoes
+it. Up to about three `wal_writer_delay` intervals of committed chunks can be
+lost on a crash; chunk SQL with external side effects can repeat, and
+synchronous-standby waits are skipped. A resumed run uses the stored value (a
+differing argument is ignored with a notice); change it on an unfinished run
+with `set_migration_run_synchronous_commit(i_label, i_synchronous_commit)`.
+Workers already processing the run keep the value they read at start.
 
 `i_sql_text` is a single SQL statement template with `<driving_table>` and
 `<chunking_clause>` appearing exactly once each in executable SQL (comments,
@@ -196,7 +211,7 @@ started its transaction.
 
 ### `dml_utils.run_function_over_table(...)`
 
-`dml_utils.run_function_over_table(i_driving_table_schema_name, i_driving_table_name, i_function_schema_name, i_function_name [, i_chunk_size, i_threads, i_label, i_filter, i_chunk_by, i_poll_timeout_ms, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms])`
+`dml_utils.run_function_over_table(i_driving_table_schema_name, i_driving_table_name, i_function_schema_name, i_function_name [, i_chunk_size, i_threads, i_label, i_filter, i_chunk_by, i_poll_timeout_ms, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms, i_synchronous_commit])`
 
 ```sql
 i_driving_table_schema_name dml_utils_data.non_null_text
@@ -214,6 +229,7 @@ i_boundary_key_index        name DEFAULT NULL
 i_partition_wise            dml_utils_data.non_null_boolean DEFAULT FALSE
 i_max_retries               dml_utils_data.non_negative_integer DEFAULT 3
 i_retry_backoff_ms          dml_utils_data.non_negative_integer DEFAULT 1000
+i_synchronous_commit        dml_utils_data.non_null_boolean DEFAULT TRUE
 ```
 
 This is a `PROCEDURE` (`CALL`, not `SELECT`), `VOLATILE`, `SECURITY INVOKER`. It delegates to `run_migration_chunks`, so
@@ -254,7 +270,11 @@ on resume with a notice (the stored values win).
 so an ordered-key or partition-wise function run works like a template run; the
 function still receives the primary-key columns in key order. `i_max_retries` and
 `i_retry_backoff_ms` seed a new run's transient-retry policy; a resumed run uses
-the stored values.
+the stored values. `i_synchronous_commit` seeds the run's commit durability
+(true, the default, keeps durable synchronous commits; false is forwarded to the
+worker session as `synchronous_commit = off` with the same crash-durability
+trade-off and resume semantics as `run_migration_chunks`), and a resumed run
+uses the stored value.
 
 ## `dml_utils_lib`
 
@@ -271,8 +291,9 @@ RETURNS void
 `VOLATILE`, `SECURITY INVOKER`. The long-lived per-thread worker body for the
 worker-pool execution model (ADR 0007). Reads the stored run settings (`sql_text`, driving schema/name/alias,
 `chunk_by`, `partition_wise`, key
-columns/kinds, `sleep_ms`, `max_retries`, `retry_backoff_ms`), requires
-`READ COMMITTED`, pins `standard_conforming_strings = on` for its session,
+columns/kinds, `sleep_ms`, `max_retries`, `retry_backoff_ms`,
+`synchronous_commit`), sets session `synchronous_commit` to `on` for true and
+`off` for false, requires `READ COMMITTED`, pins `standard_conforming_strings = on` for its session,
 resolves and checks key strategies through `migration_run_boundary_key` (which verifies the stored key and its
 collations),
 prepares the key render context once (or validates and prepares a blocks template
@@ -301,7 +322,7 @@ remains inherited.
 
 ### `dml_utils_lib.coordinate_migration_chunks(...)`
 
-`dml_utils_lib.coordinate_migration_chunks(i_sql_text, i_driving_table_schema_name, i_driving_table_name, i_label, i_chunk_size, i_threads, i_driving_table_alias, i_chunk_by, i_poll_timeout_ms, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms)`
+`dml_utils_lib.coordinate_migration_chunks(i_sql_text, i_driving_table_schema_name, i_driving_table_name, i_label, i_chunk_size, i_threads, i_driving_table_alias, i_chunk_by, i_poll_timeout_ms, i_sleep_ms, i_boundary_key_index, i_partition_wise, i_max_retries, i_retry_backoff_ms, i_synchronous_commit)`
 
 A `PROCEDURE`, `SECURITY INVOKER`. The one worker-pool supervisor behind
 `dml_utils.run_migration_chunks` and `dml_utils.run_function_over_table`. It runs

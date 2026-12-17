@@ -282,8 +282,8 @@ statements/chunk to about 12 before the progress change and up to about 16
 after it, with the rendered chunk statement itself still under 0.03 ms. The
 stripped-down ADR
 0007 probe had shown the worker shape at about 2.4 ms/chunk versus about 10 ms
-for fresh workers, and about 0.5 ms with `synchronous_commit = off` (that
-optional setting is not implemented). See the
+for fresh workers, and about 0.5 ms with `synchronous_commit = off` (available
+as the opt-in per-run setting below). See the
 [before baseline](benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md),
 the [first after sweep](benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md)
 and the [post-fix sweep](benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
@@ -655,6 +655,17 @@ The sleep is per completed chunk, not a global rate limit: with `i_threads`
 workers, up to that many chunks can still be in flight, and a large chunk still
 generates its WAL in one burst. For strict pacing, use a small thread count
 and/or smaller chunks in addition to the sleep. A sleep of `0` is a no-op.
+
+By default every chunk transaction commits with `synchronous_commit = on`, so
+its DML and boundary completion are durable before `COMMIT` returns. The
+per-run `i_synchronous_commit => false` option (stored in
+`migration_run.synchronous_commit`, changeable on an unfinished run with
+`dml_utils.set_migration_run_synchronous_commit`) sets `synchronous_commit = off`
+in the worker session to skip the per-chunk WAL flush wait. This can
+substantially reduce fixed per-chunk latency, but recently committed chunks can
+be lost whole on a crash and are redone on resume; chunk SQL with external side
+effects can repeat, and synchronous-standby waits are skipped. The default stays
+durable (`true`).
 
 A chunk that fails with a transient SQLSTATE — `40001` (serialization failure),
 `40P01` (deadlock detected) or `55P03` (lock not available) — is retried

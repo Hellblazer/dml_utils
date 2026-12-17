@@ -53,7 +53,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
                                              int threads, int maxRetries, int backoffMs) {
         return startCallAsync(context -> Routines.runMigrationChunks(context.configuration(),
                 template, schema(TEST_BIGINT), name(TEST_BIGINT), label, chunkSize, threads,
-                "t", ChunkingStrategy.primary_key, 1, 0, null, false, maxRetries, backoffMs));
+                "t", ChunkingStrategy.primary_key, 1, 0, null, false, maxRetries, backoffMs, true));
     }
 
     /**
@@ -87,7 +87,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
 
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, maxRetries, 50);
+                ChunkingStrategy.primary_key, 1, 0, null, false, maxRetries, 50, true);
 
         long runId = runId(label);
         MigrationRunRecord run = migrationRun(runId);
@@ -117,7 +117,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
 
         assertSqlState("40P01", () -> Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, maxRetries, 50));
+                ChunkingStrategy.primary_key, 1, 0, null, false, maxRetries, 50, true));
 
         long runId = runId(label);
         assertNull(migrationRun(runId).getCompletedAt(), "the exhausted run is incomplete");
@@ -173,7 +173,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
             assertEquals(runId, Routines.resumeMigrationRun(dsl.configuration(), label));
             Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
                     schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 1, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 0);
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 0, true);
 
             MigrationBoundaryRecord completed = boundary(runId, 0L);
             assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");
@@ -239,7 +239,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
 
         Routines.runMigrationChunks(dsl.configuration(), TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 4, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 100);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 100, true);
 
         long runId = runId(label);
         MigrationRunRecord run = migrationRun(runId);

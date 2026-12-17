@@ -230,12 +230,14 @@ churn observed it advance across successive slice commits (for example
 ### 8. Durability and optional asynchronous commit
 
 Every chunk's DML and its boundary completion still commit in one transaction;
-durability per chunk is unchanged and a crash leaves pending boundaries to be
-redone on resume. An opt-in per-run `synchronous_commit = off` setting is a
-separate work item (`dml-azl.10`). When implemented, it is documented with its
-trade-off: whole transactions (chunk DML plus completion mark) may be lost on a
-crash and redone on resume, external side effects in chunk SQL can repeat, and
-synchronous standby waits are skipped. The default remains durable.
+the default per-chunk durability is unchanged (`migration_run.synchronous_commit`
+defaults to true/on) and a crash leaves pending boundaries to be redone on
+resume. An unfinished run can opt into `synchronous_commit = off` through the
+entry-point argument or `set_migration_run_synchronous_commit`; the worker then
+sets its session `synchronous_commit` from the stored value. Whole transactions
+(chunk DML plus completion mark) may be lost on a crash and redone on resume,
+external side effects in chunk SQL can repeat, and synchronous standby waits are
+skipped.
 
 ### 9. Observability
 
@@ -290,8 +292,8 @@ run-level view. Note that `pg_stat_activity.backend_type` for these workers is
 - The old per-chunk execution path (`process_migration_chunk`,
   `claim_migration_boundary`, `next_migration_chunk`) is retired by a later
   reversible changeset once the coordinator is rewritten (`dml-azl.8`).
-- The public entry-point signatures do not change except for the optional
-  `synchronous_commit` setting in `dml-azl.10`.
+- The public entry-point signatures do not change except for the opt-in
+  `i_synchronous_commit` setting added by `dml-azl.10` (default durable).
 
 ## Verification facts
 

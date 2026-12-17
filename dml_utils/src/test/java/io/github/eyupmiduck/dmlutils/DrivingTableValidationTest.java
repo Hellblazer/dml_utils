@@ -51,7 +51,7 @@ class DrivingTableValidationTest extends PostgresTestBase {
             assertSqlState("0A000", () -> Routines.runMigrationChunks(
                     session.configuration(), TEMPLATE, tempSchema, "dml_temp_probe",
                     label, 1, 1, "t", ChunkingStrategy.primary_key, 1, 0, null,
-                    false, 3, 1000));
+                    false, 3, 1000, true));
         }
         assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
                 "a rejected temporary table must not create a run");
@@ -70,7 +70,7 @@ class DrivingTableValidationTest extends PostgresTestBase {
                     ? "test_inheritance_parent_pkey" : null;
             assertSqlState("42809", () -> Routines.runMigrationChunks(dsl.configuration(),
                     TEMPLATE, SCHEMA, "test_inheritance_parent", label, 2, 1, "t",
-                    strategy, 1, 0, index, false, 3, 1000));
+                    strategy, 1, 0, index, false, 3, 1000, true));
             assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
                     "a rejected inheritance parent must not create a run for " + strategy);
         }

@@ -57,7 +57,7 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                                              int chunkSize, int threads) {
         return startCallAsync(context -> Routines.runMigrationChunks(context.configuration(),
                 template, tableSchema, tableName, label, chunkSize, threads, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
     }
 
     /**
@@ -197,7 +197,7 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
 
             assertSqlState("55006", () -> Routines.runMigrationChunks(dsl.configuration(),
                     template, schema(TEST_BIGINT), name(TEST_BIGINT), label, 1, 2, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
 
             first.get(30, TimeUnit.SECONDS);
             assertEquals(6L, migrationRun(runId).getTotalChunksCompleted(),
@@ -235,7 +235,7 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                 .populateMigrationBoundaries(dsl.configuration(),
                         "dml_utils_fixtures", "test_partitioned_range", calcLabel,
                         "UPDATE <driving_table> SET payload = 'x' WHERE <chunking_clause>",
-                        2, 1, ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000);
+                        2, 1, ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000, true);
 
         long calcKey = migrationRunCalculationLockKey(dsl.configuration(), calcRunId);
         long processingKey = migrationRunProcessingLockKey(dsl.configuration(), calcRunId);
@@ -280,7 +280,7 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                     + " SELECT t.id FROM <driving_table> WHERE <chunking_clause>";
             Routines.runMigrationChunks(dsl.configuration(), template,
                     schema(TEST_BIGINT), name(TEST_BIGINT), processLabel, 3, 2, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                    ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
             assertNotNull(migrationRun(runId(processLabel)).getCompletedAt(),
                     "the different run completed while the calculation lock was held");

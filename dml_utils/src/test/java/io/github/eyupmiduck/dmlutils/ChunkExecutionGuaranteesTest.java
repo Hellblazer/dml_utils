@@ -291,7 +291,7 @@ class ChunkExecutionGuaranteesTest extends PostgresTestBase {
         Routines.runMigrationChunks(dsl.configuration(), testCase.template(),
                 schema(testCase.source()), name(testCase.source()), label,
                 testCase.chunkSize(), threads, "t", testCase.strategy(), 1, 0,
-                testCase.orderedKeyIndex(), testCase.partitionWise(), 3, 1000);
+                testCase.orderedKeyIndex(), testCase.partitionWise(), 3, 1000, true);
 
         long runId = runId(label);
         MigrationRunRecord run = migrationRun(runId);
@@ -326,7 +326,7 @@ class ChunkExecutionGuaranteesTest extends PostgresTestBase {
         Routines.runMigrationChunks(dsl.configuration(), testCase.template(),
                 schema(testCase.source()), name(testCase.source()), label,
                 testCase.chunkSize(), threads, "t", testCase.strategy(), 1, 0,
-                testCase.orderedKeyIndex(), testCase.partitionWise(), 3, 1000);
+                testCase.orderedKeyIndex(), testCase.partitionWise(), 3, 1000, true);
 
         assertEquals(firstCompletedAt, migrationRun(runId).getCompletedAt(),
                 "the repeated CALL is a no-op and leaves completed_at unchanged");

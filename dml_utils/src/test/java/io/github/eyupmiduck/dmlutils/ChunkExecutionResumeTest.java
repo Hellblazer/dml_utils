@@ -72,7 +72,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
     private CompletableFuture<Void> startRun(String template, String label) {
         return startCallAsync(context -> Routines.runMigrationChunks(context.configuration(),
                 template, schema(TEST_BIGINT), name(TEST_BIGINT), label, CHUNK_SIZE, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
     }
 
     /**
@@ -114,7 +114,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
         assertSqlState("22012", () -> Routines.runMigrationChunks(dsl.configuration(),
                 insertWithProbe("public.ce_resume_fail_once(i.id)"),
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, CHUNK_SIZE, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
 
         long runId = runId(label);
         assertNull(migrationRun(runId).getCompletedAt(), "the first attempt failed");
@@ -132,7 +132,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
         Routines.runMigrationChunks(dsl.configuration(),
                 insertWithProbe("public.ce_resume_fail_once(i.id)"),
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, CHUNK_SIZE, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         MigrationRunRecord resumed = migrationRun(runId);
         assertNotNull(resumed.getCompletedAt(), "the second CALL completes the run");
@@ -193,7 +193,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
         assertEquals(runId(label), Routines.resumeMigrationRun(dsl.configuration(), label));
         Routines.runMigrationChunks(dsl.configuration(), template,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, CHUNK_SIZE, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         long runId = runId(label);
         MigrationRunRecord completed = migrationRun(runId);
@@ -256,7 +256,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
 
         Routines.runMigrationChunks(dsl.configuration(), template,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, CHUNK_SIZE, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         long runId = runId(label);
         assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");
@@ -322,7 +322,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
 
         Routines.runMigrationChunks(dsl.configuration(), template,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, CHUNK_SIZE, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         long runId = runId(label);
         assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");
@@ -390,7 +390,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
                 .where(MIGRATION_ERROR.RUN_ID.eq(runId(label))).fetch();
         Routines.runMigrationChunks(dsl.configuration(), template,
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, CHUNK_SIZE, 1, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
 
         long runId = runId(label);
         assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");

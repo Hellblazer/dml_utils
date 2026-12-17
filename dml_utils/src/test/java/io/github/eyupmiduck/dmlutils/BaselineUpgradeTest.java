@@ -187,7 +187,7 @@ class BaselineUpgradeTest extends UpgradeContract {
                     Routines.runMigrationChunks(callerDsl.configuration(),
                             "UPDATE <driving_table> SET payload = 'x' WHERE <chunking_clause>",
                             "public", "upg_four", label, 2, 1, "t",
-                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
                 }
                 assertEquals(6, scalar(owner, "SELECT count(*) FROM public.upg_four"
                         + " WHERE payload = 'x'"), "every row is processed exactly once");
@@ -388,7 +388,7 @@ class BaselineUpgradeTest extends UpgradeContract {
                             "UPDATE <driving_table> SET payload = coalesce(payload, '') || 'x'"
                                     + " WHERE <chunking_clause>",
                             "public", "upg_src", label, 2, 1, "t",
-                            ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000);
+                            ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000, true);
                 }
                 assertEquals(6, scalar(owner, "SELECT count(*) FROM public.upg_src WHERE payload = 'x'"),
                         "every row is processed exactly once across the upgrade");

@@ -12,7 +12,8 @@ CREATE OR REPLACE PROCEDURE dml_utils_lib.coordinate_migration_chunks(
     i_boundary_key_index name,
     i_partition_wise dml_utils_data.non_null_boolean,
     i_max_retries dml_utils_data.non_negative_integer,
-    i_retry_backoff_ms dml_utils_data.non_negative_integer
+    i_retry_backoff_ms dml_utils_data.non_negative_integer,
+    i_synchronous_commit dml_utils_data.non_null_boolean
 )
     LANGUAGE plpgsql
     SECURITY INVOKER
@@ -89,7 +90,8 @@ BEGIN
                  i_boundary_key_index => i_boundary_key_index,
                  i_partition_wise => i_partition_wise,
                  i_max_retries => i_max_retries,
-                 i_retry_backoff_ms => i_retry_backoff_ms) AS r;
+                 i_retry_backoff_ms => i_retry_backoff_ms,
+                 i_synchronous_commit => i_synchronous_commit) AS r;
 
     IF l_already_completed THEN
         RETURN;
@@ -635,7 +637,8 @@ $$;
 
 COMMENT ON PROCEDURE dml_utils_lib.coordinate_migration_chunks IS
     'The supervisor behind dml_utils.run_migration_chunks and '
-        'dml_utils.run_function_over_table: resolves or resumes the run, takes '
+        'dml_utils.run_function_over_table: resolves or resumes the run (stored '
+        'synchronous_commit wins on resume), takes '
         'the per-run session processing lock, records the attempt timestamp, '
         'calculates a partition-wise run one leaf per COMMITted calculate pass '
         'under a session calculation lock (released on every exit), '

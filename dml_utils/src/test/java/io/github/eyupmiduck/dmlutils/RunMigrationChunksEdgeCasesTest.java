@@ -105,7 +105,7 @@ class RunMigrationChunksEdgeCasesTest extends PostgresTestBase {
 
         assertSqlState("22023", () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(
                 dsl.configuration(), SLOW_TEMPLATE, schema(), name(), label, 4, 2, "t",
-                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000));
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
 
         assertTrue(boundaryCompleted(runId, 0),
                 "the in-flight worker should finish and commit before the original error is re-raised");

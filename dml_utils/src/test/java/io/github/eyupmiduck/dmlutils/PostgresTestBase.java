@@ -829,7 +829,7 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     protected long populateSingleRelation(String label, String sqlText, int chunkSize) {
         return Routines.populateMigrationBoundaries(dsl.configuration(),
                 schema(TEST_BIGINT), name(TEST_BIGINT), label, sqlText, chunkSize, 1,
-                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000);
+                ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
     }
 
     /**
