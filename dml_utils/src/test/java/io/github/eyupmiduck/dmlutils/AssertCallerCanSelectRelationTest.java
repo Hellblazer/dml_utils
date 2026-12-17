@@ -83,16 +83,17 @@ class AssertCallerCanSelectRelationTest extends PostgresTestBase {
     }
 
     /**
-     * With FORCE ROW LEVEL SECURITY the definer is subject to the policies too, so
-     * the scan cannot see more than the caller and the check passes.
+     * Even with FORCE ROW LEVEL SECURITY, policies can target roles or inspect
+     * current_user, so a definer-backed scan runs a different policy set than a
+     * direct SELECT by the caller; the check fails closed with {@code 55000}.
      *
      * @throws Exception if the probe cannot be created or removed
      */
     @Test
-    void acceptsRowLevelSecurityForcedOnTheDefiner() throws Exception {
+    void rejectsRowLevelSecurityForcedOnTheDefiner() throws Exception {
         createRlsProbe(true);
         try {
-            assertDoesNotThrow(() -> dsl.select(DSL.function(
+            assertSqlState("55000", () -> dsl.select(DSL.function(
                             DSL.name(SCHEMA, "caller_select_rls_probe"), Object.class))
                     .fetch());
         } finally {

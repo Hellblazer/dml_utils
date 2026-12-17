@@ -33,6 +33,7 @@ AS
 $$
 DECLARE
     l_parent oid;
+    l_leaf   record;
 BEGIN
     -- The strategy enum deliberately has no domain (a domain over it breaks
     -- jOOQ's generated class initialisation), so NULL is rejected explicitly:
@@ -73,7 +74,7 @@ BEGIN
     -- OID, all byte-wise, so every enumeration of the same tree yields the same
     -- ordinals. A leaf with no rows still gets a row: emptiness is a calculation
     -- result, not a reason to drop it from the snapshot.
-    RETURN QUERY
+    FOR l_leaf IN
         WITH validated AS MATERIALIZED (SELECT dml_utils_lib.assert_partitioned_leaf_relations(
                                                        i_parent => l_parent) AS relations,
                                                dml_utils_lib.assert_partitioned_leaf_privileges(
@@ -82,21 +83,44 @@ BEGIN
             ORDER BY pg_catalog.pg_get_expr(c.relpartbound, c.oid) COLLATE pg_catalog."C",
                 n.nspname::text COLLATE pg_catalog."C",
                 c.relname::text COLLATE pg_catalog."C",
-                c.oid))::integer,
-               n.nspname::text,
-               c.relname::text,
-               c.oid,
-               pg_catalog.pg_get_expr(c.relpartbound, c.oid),
+                c.oid))::integer AS leaf_ordinal,
+               n.nspname::text AS leaf_schema_name,
+               c.relname::text AS leaf_name,
+               c.oid AS leaf_oid,
+               pg_catalog.pg_get_expr(c.relpartbound, c.oid) AS leaf_bound,
                CASE
                    WHEN i_chunk_by = 'blocks'
                        THEN pg_catalog.pg_relation_filepath(c.oid)
-                   END
+                   END AS relation_filepath
         FROM pg_catalog.pg_partition_tree(l_parent) AS tree
                  JOIN pg_catalog.pg_class AS c ON c.oid = tree.relid
                  JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
                  CROSS JOIN validated
         WHERE tree.isleaf
-        ORDER BY 1;
+        ORDER BY 1
+        LOOP
+            leaf_ordinal := l_leaf.leaf_ordinal;
+            leaf_schema_name := l_leaf.leaf_schema_name;
+            leaf_name := l_leaf.leaf_name;
+            leaf_oid := l_leaf.leaf_oid;
+            leaf_bound := l_leaf.leaf_bound;
+            relation_filepath := l_leaf.relation_filepath;
+            RETURN NEXT;
+        END LOOP;
+
+    -- A parent dropped/recreated between the OID lookup above and enumeration
+    -- makes pg_partition_tree(stale_oid) return zero rows. Do not mistake that
+    -- for a legitimate zero-leaf tree; fail with the missing-relation error.
+    IF NOT EXISTS (SELECT 1
+                   FROM pg_catalog.pg_class AS c
+                            JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+                   WHERE c.oid = l_parent
+                     AND n.nspname = i_schema_name::name
+                     AND c.relname = i_table_name::name)
+    THEN
+        RAISE EXCEPTION 'relation %.% does not exist', i_schema_name, i_table_name
+            USING ERRCODE = '42P01';
+    END IF;
 END;
 $$;
 

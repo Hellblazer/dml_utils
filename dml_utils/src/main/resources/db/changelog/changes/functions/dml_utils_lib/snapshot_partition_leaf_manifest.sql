@@ -130,19 +130,39 @@ BEGIN
                 i_index_name => l_run.ordered_key_index);
     END IF;
 
-    -- Use the snapshotted OID rather than re-resolving the name: a concurrently
-    -- dropped/renamed leaf must not turn this privilege failure into 42P01, and
-    -- the deterministic order makes the reported leaf stable.
+    -- Resolve the snapshotted OID against pg_class first: calling
+    -- has_table_privilege with an OID whose leaf was concurrently dropped raises
+    -- an internal cache-lookup error instead of a reportable one.
     SELECT leaf.leaf_schema_name, leaf.leaf_name
     INTO l_leaf_schema, l_leaf_name
     FROM dml_utils_data.migration_run_leaf AS leaf
+             LEFT JOIN pg_catalog.pg_class AS c ON c.oid = leaf.leaf_oid
     WHERE leaf.run_id = i_run_id
-      AND NOT pg_catalog.has_table_privilege(l_caller, leaf.leaf_oid, 'SELECT')
+      AND c.oid IS NULL
+    ORDER BY leaf.leaf_ordinal
+    LIMIT 1;
+
+    IF FOUND THEN
+        RAISE EXCEPTION 'leaf %.% of run % no longer exists',
+            l_leaf_schema, l_leaf_name, i_run_id
+            USING ERRCODE = '55000';
+    END IF;
+
+    -- The effective caller must have both schema USAGE and table SELECT on every
+    -- stored leaf, matching assert_caller_can_select_relation and leaf_partitions.
+    SELECT leaf.leaf_schema_name, leaf.leaf_name
+    INTO l_leaf_schema, l_leaf_name
+    FROM dml_utils_data.migration_run_leaf AS leaf
+             JOIN pg_catalog.pg_class AS c ON c.oid = leaf.leaf_oid
+    WHERE leaf.run_id = i_run_id
+      AND NOT (pg_catalog.has_schema_privilege(
+                       l_caller, leaf.leaf_schema_name, 'USAGE')
+               AND pg_catalog.has_table_privilege(l_caller, c.oid, 'SELECT'))
     ORDER BY leaf.leaf_schema_name, leaf.leaf_name, leaf.leaf_oid
     LIMIT 1;
 
     IF FOUND THEN
-        RAISE EXCEPTION 'caller lacks SELECT privilege on leaf %.%',
+        RAISE EXCEPTION 'caller lacks USAGE or SELECT privilege on leaf %.%',
             l_leaf_schema, l_leaf_name
             USING ERRCODE = '42501';
     END IF;
@@ -157,5 +177,6 @@ COMMENT ON FUNCTION dml_utils_lib.snapshot_partition_leaf_manifest IS
         'key index (a mismatch, a non-partition-wise run, a finalized/cancelled '
         'run or an existing manifest is rejected; 22023/55000/P0002). It then '
         'validates every ordered-key child index and requires the effective caller '
-        'to SELECT every stored leaf (42501). SECURITY DEFINER so the manifest '
+        'to hold USAGE on every leaf schema and SELECT every stored leaf (42501), '
+        'failing closed with 55000 if a stored leaf disappeared. SECURITY DEFINER so the manifest '
         'write runs as the owner.';
