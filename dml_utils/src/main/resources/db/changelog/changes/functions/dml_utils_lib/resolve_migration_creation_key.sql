@@ -68,6 +68,14 @@ BEGIN
                          i_schema_name => i_schema_name,
                          i_table_name => i_table_name,
                          i_index_name => i_boundary_key_index) AS a;
+
+            -- array_agg over no rows yields one NULL row, not an empty array;
+            -- fail closed instead of building a mixed index/descriptor.
+            IF o_key_columns IS NULL OR o_key_kinds IS NULL THEN
+                RAISE EXCEPTION 'index %.% has no usable ordered-key attributes',
+                    i_schema_name, i_boundary_key_index
+                    USING ERRCODE = '55000';
+            END IF;
         ELSE
             -- One traversal validates the index and yields both arrays; the
             -- helper's table checks and shape checks run once, not three times.

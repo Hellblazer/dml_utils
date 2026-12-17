@@ -13,13 +13,16 @@ $$
 DECLARE
     l_leaf record;
 BEGIN
-    -- Validate the parent index itself first, so a NULL/stale/wrong OID fails
-    -- with an accurate 42704 instead of "every leaf has no matching child index".
-    PERFORM dml_utils_lib.assert_ordered_key_index_usable(
-            i_index_oid => i_index_oid,
-            i_schema_name => i_schema_name,
-            i_table_name => i_table_name,
-            i_index_name => i_index_name);
+    -- Validate the parent index itself first, including the per-column contract
+    -- (type, NOT NULL, default opclass and collation), so a NULL/stale/wrong OID
+    -- fails with an accurate 42704 instead of "every leaf has no matching child
+    -- index", and a column-contract violation is rejected at the parent too.
+    PERFORM 1
+    FROM dml_utils_lib.ordered_key_attributes_for_index(
+                 i_index_oid => i_index_oid,
+                 i_schema_name => i_schema_name,
+                 i_table_name => i_table_name,
+                 i_index_name => i_index_name) AS a;
 
     -- Pair each storage leaf with its descendant child index in one walk (the
     -- index tree mirrors the table tree, so a multi-level leaf's index is not a
