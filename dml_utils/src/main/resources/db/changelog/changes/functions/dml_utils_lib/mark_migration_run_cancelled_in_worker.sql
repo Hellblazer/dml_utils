@@ -15,6 +15,12 @@ BEGIN
     -- pg_background worker. A failure is reported as a WARNING (best effort) so
     -- the coordinator can still finish its cancellation handling.
     BEGIN
+        -- Workers inherit the launcher's GUCs at launch. The cancel pass runs in
+        -- a new transaction after the launch pass's transaction-local
+        -- statement_timeout=0 was reverted, so pin it locally here too: a
+        -- role/database statement_timeout must not kill the cancellation worker
+        -- (or the coordinator's synchronous wait) mid-way.
+        PERFORM pg_catalog.set_config('statement_timeout', '0', true);
         SELECT outcome.completed,
                outcome.has_error,
                outcome.sqlstate,
@@ -40,7 +46,9 @@ BEGIN
                 i_run_id, l_outcome.error_message, l_outcome.sqlstate;
         END IF;
     EXCEPTION
-        WHEN OTHERS THEN
+        -- QUERY_CANCELED is not caught by WHEN OTHERS; treat it like any other
+        -- best-effort cancellation-mark failure so the coordinator can finish.
+        WHEN QUERY_CANCELED OR OTHERS THEN
             RAISE WARNING
                 'could not mark the boundaries of cancelled run % cancelled: % (%)',
                 i_run_id, SQLERRM, SQLSTATE;
@@ -52,5 +60,7 @@ COMMENT ON FUNCTION dml_utils_lib.mark_migration_run_cancelled_in_worker IS
     'Marks the run and its remaining boundaries cancelled in an autonomous '
         'pg_background worker so the marks survive a caller rollback; an outcome '
         'failure, a no-outcome worker (completed=true/has_error=false without a '
-        'cancelled/completed run) or launch error is reported as a WARNING '
-        'instead of raising.';
+        'cancelled/completed run), a query cancellation or launch error is '
+        'reported as a WARNING instead of raising. transaction-local '
+        'statement_timeout is zeroed so an inherited role timeout cannot kill the '
+        'marking worker.';

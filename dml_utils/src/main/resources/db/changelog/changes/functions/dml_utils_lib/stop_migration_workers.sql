@@ -50,7 +50,7 @@ BEGIN
                             i_pids[l_index], i_cookies[l_index], 1000);
                     l_cancel_failed[l_index] := false;
                 EXCEPTION
-                    WHEN OTHERS THEN
+                    WHEN QUERY_CANCELED OR OTHERS THEN
                         l_cancel_failed[l_index] := true;
                         RAISE WARNING 'stop_migration_workers: cancel failed for pid=% cookie=%: %',
                             i_pids[l_index], i_cookies[l_index], SQLERRM;
@@ -80,7 +80,7 @@ BEGIN
                         i_pids[l_index], i_cookies[l_index];
                 END IF;
             EXCEPTION
-                WHEN OTHERS THEN
+                WHEN QUERY_CANCELED OR OTHERS THEN
                     RAISE WARNING 'stop_migration_workers: wait failed for pid=% cookie=%: %',
                         i_pids[l_index], i_cookies[l_index], SQLERRM;
             END;
@@ -90,7 +90,7 @@ BEGIN
                 PERFORM public.pg_background_detach(
                         i_pids[l_index], i_cookies[l_index]);
             EXCEPTION
-                WHEN OTHERS THEN
+                WHEN QUERY_CANCELED OR OTHERS THEN
                     RAISE WARNING 'stop_migration_workers: detach failed for pid=% cookie=%: %',
                         i_pids[l_index], i_cookies[l_index], SQLERRM;
             END;
@@ -107,5 +107,6 @@ COMMENT ON FUNCTION dml_utils_lib.stop_migration_workers IS
         'enforce that, so an invalid array is 23514. A NULL or empty pid array is '
         'a no-op. A NULL wait timeout waits indefinitely unless cancellation '
         'failed, in which case a bounded wait is used. A positive timeout is '
-        'required when not NULL. Per-worker errors are reported as warnings so the '
-        'coordinator can finish its own error path without leaking a handle.';
+        'required when not NULL. Per-worker errors, including QUERY_CANCELED, are '
+        'reported as warnings so the coordinator can finish its own error path '
+        'without leaking a handle.';
