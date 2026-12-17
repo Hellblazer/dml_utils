@@ -146,27 +146,37 @@ BEGIN
     -- COMMIT, so the coordinator's xmin horizon is renewed between leaves instead
     -- of being held across the whole tree.
     PERFORM dml_utils_lib.acquire_migration_run_processing_lock(i_run_id => l_run_id);
-    -- Existing runs created before the sharded progress protocol have no
-    -- baseline shard; backfill one from completed boundaries before workers
-    -- launch. Runs under the protocol already have it, so check the baseline
-    -- here and avoid calling the reconciliation routine at all on the common
-    -- path (the routine is large and a fresh coordinator session would pay to
-    -- compile it on every run).
-    IF NOT EXISTS (SELECT 1
-                   FROM dml_utils_data.migration_run_worker_progress AS progress
-                   WHERE progress.run_id = l_run_id
-                     AND progress.worker_pid = 0)
-    THEN
-        PERFORM dml_utils_lib.reconcile_migration_run_progress(i_run_id => l_run_id);
-    END IF;
-    l_attempt_started_at := pg_catalog.clock_timestamp();
-    IF l_partition_wise THEN
-        l_calculation_lock_key := dml_utils_lib.migration_run_calculation_lock_key(
-                i_run_id => l_run_id);
-        l_phase := 'calculate';
-    ELSE
-        l_phase := 'launch';
-    END IF;
+    -- The lock was acquired above; anything that fails before the loop's guarded
+    -- transaction must release it before propagating, or the session-level lock
+    -- would stay held for the life of the session.
+    BEGIN
+        -- Existing runs created before the sharded progress protocol have no
+        -- baseline shard; backfill one from completed boundaries before workers
+        -- launch. Runs under the protocol already have it, so check the baseline
+        -- here and avoid calling the reconciliation routine at all on the common
+        -- path (the routine is large and a fresh coordinator session would pay to
+        -- compile it on every run).
+        IF NOT EXISTS (SELECT 1
+                       FROM dml_utils_data.migration_run_worker_progress AS progress
+                       WHERE progress.run_id = l_run_id
+                         AND progress.worker_pid = 0)
+        THEN
+            PERFORM dml_utils_lib.reconcile_migration_run_progress(i_run_id => l_run_id);
+        END IF;
+        l_attempt_started_at := pg_catalog.clock_timestamp();
+        IF l_partition_wise THEN
+            l_calculation_lock_key := dml_utils_lib.migration_run_calculation_lock_key(
+                    i_run_id => l_run_id);
+            l_phase := 'calculate';
+        ELSE
+            l_phase := 'launch';
+        END IF;
+    EXCEPTION
+        WHEN query_canceled OR OTHERS THEN
+            PERFORM dml_utils_lib.release_migration_run_processing_lock(
+                    i_run_id => l_run_id);
+            RAISE;
+    END;
     COMMIT;
 
     -- One pass per loop iteration; the COMMIT after the block renews the
@@ -583,8 +593,30 @@ BEGIN
                             i_wait_ms => 5000);
                     l_in_flight := ARRAY []::public.pg_background_handle[];
 
+                    -- stop_migration_workers reports timeout/failure as WARNINGs
+                    -- and detaches handles; verify no worker backend survived
+                    -- before reporting the cancel as complete.
+                    IF EXISTS (SELECT 1
+                               FROM pg_catalog.pg_stat_activity AS activity
+                               WHERE activity.pid = ANY (l_pids))
+                    THEN
+                        RAISE EXCEPTION 'worker(s) for migration run % did not stop after cancellation',
+                            l_run_id
+                            USING ERRCODE = '55000';
+                    END IF;
+
                     PERFORM dml_utils_lib.mark_migration_run_cancelled_in_worker(
                             i_run_id => l_run_id);
+                    IF NOT EXISTS (SELECT 1
+                                   FROM dml_utils_data.migration_run AS run
+                                   WHERE run.run_id = l_run_id
+                                     AND (run.cancelled_at IS NOT NULL
+                                          OR run.completed_at IS NOT NULL))
+                    THEN
+                        RAISE EXCEPTION 'migration run % was not marked cancelled',
+                            l_run_id
+                            USING ERRCODE = '55000';
+                    END IF;
 
                     RAISE NOTICE 'migration run % for label % cancelled', l_run_id, i_label;
                     l_phase := 'done';
@@ -628,9 +660,16 @@ BEGIN
     -- Normal return releases the session processing lock (and any calculation
     -- lock that was not already released when calculation finished); a worker or
     -- run failure has already released them in the exception handler above.
-    IF l_calculation_lock_held THEN
-        PERFORM pg_catalog.pg_advisory_unlock(l_calculation_lock_key);
-    END IF;
+    -- Best-effort cleanup must not leak the processing lock if an unlock fails.
+    BEGIN
+        IF l_calculation_lock_held THEN
+            PERFORM pg_catalog.pg_advisory_unlock(l_calculation_lock_key);
+            l_calculation_lock_held := false;
+        END IF;
+    EXCEPTION
+        WHEN query_canceled OR OTHERS THEN
+            NULL;
+    END;
     PERFORM dml_utils_lib.release_migration_run_processing_lock(i_run_id => l_run_id);
 END;
 $$;
