@@ -185,6 +185,14 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.build_function_chunk_template(
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_chunking_template(dml_utils_data.non_null_text) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.scan_sql_lexical(dml_utils_data.non_null_text) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_single_statement(dml_utils_data.non_null_text) FROM dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.cleanup_background_worker(
+    dml_utils_data.positive_integer,
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_null_boolean
+    ) FROM dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.mark_migration_run_cancelled_in_worker(
+    dml_utils_data.non_null_bigint
+    ) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.mask_sql_non_code(dml_utils_data.non_null_text) FROM dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.replace_sql_code_tokens(
     dml_utils_data.non_null_text,
@@ -410,6 +418,15 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.explain_chunk_plan(
     dml_utils_data.non_null_element_text_array,
     text[],
     text[],
+    dml_utils_data.non_null_boolean
+    ) FROM dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.resolve_explain_chunk_target(
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.chunking_strategy,
+    name,
+    dml_utils_data.non_null_boolean,
+    integer,
     dml_utils_data.non_null_boolean
     ) FROM dml_utils_caller;
 REVOKE EXECUTE ON PROCEDURE dml_utils_lib.coordinate_migration_chunks(

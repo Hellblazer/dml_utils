@@ -1649,6 +1649,35 @@ RETURNS void
 `SECURITY INVOKER`. Raises `unique_violation` (`23505`) when a not-archived
 migration run already exists for the label.
 
+### `dml_utils_lib.cleanup_background_worker(i_pid, i_cookie, i_cancel)`
+
+```sql
+i_pid    dml_utils_data.positive_integer
+i_cookie dml_utils_data.non_null_bigint
+i_cancel dml_utils_data.non_null_boolean
+RETURNS void
+```
+
+`VOLATILE`, `SECURITY INVOKER`. Best-effort cleanup
+for a failed `pg_background` wait or result read: when `i_cancel` is true it
+calls `pg_background_cancel` with a 1000 ms timeout, then always calls
+`pg_background_detach`. Cleanup errors, including re-delivered
+`QUERY_CANCELED`, are swallowed so the caller can re-raise the original error
+without leaking the handle.
+
+### `dml_utils_lib.mark_migration_run_cancelled_in_worker(i_run_id)`
+
+```sql
+i_run_id dml_utils_data.non_null_bigint
+RETURNS void
+```
+
+`VOLATILE`, `SECURITY INVOKER`. Runs `mark_migration_run_cancelled` in an
+autonomous `pg_background_run` worker so
+the cancellation marks on the run and its remaining boundaries survive a caller
+rollback. An outcome failure or launch error is reported as a `WARNING`; the
+caller can finish its cancellation handling.
+
 ### `dml_utils_lib.assert_pg_background_available()`
 
 ```sql
@@ -2601,6 +2630,35 @@ the `t.<column>` call argument list after checking the function exists, is an
 ordinary function, returns void and takes exactly the primary-key column types in
 key order (`22023` otherwise). `build_function_chunk_template` owns the statement
 text.
+
+###
+`dml_utils_lib.resolve_explain_chunk_target(i_driving_table_schema_name, i_driving_table_name, i_chunk_by, i_boundary_key_index, i_partition_wise, i_leaf_ordinal, i_reject_blocks)`
+
+```sql
+i_driving_table_schema_name dml_utils_data.non_null_text
+i_driving_table_name        dml_utils_data.non_null_text
+i_chunk_by                  dml_utils_data.chunking_strategy
+i_boundary_key_index        name
+i_partition_wise            dml_utils_data.non_null_boolean
+i_leaf_ordinal              integer
+i_reject_blocks             dml_utils_data.non_null_boolean
+RETURNS record
+    (o_plan_schema_name text, o_plan_table_name text,
+     o_leaf_schema_name text, o_leaf_name text, o_leaf_ordinal integer,
+     o_key_columns name[], o_key_kinds text[])
+```
+
+`VOLATILE`, `SECURITY INVOKER`. Resolves the target shared by
+`dml_utils.explain_migration_chunk` and `dml_utils.explain_migration_chunks`:
+validates the driving schema/table and the strategy/index rule, resolves the
+partition leaf schema/table/ordinal for a partition-wise call (rejecting an
+unknown ordinal or a leaf selector on a non-partition-wise call with `22023`),
+and returns the key columns and kinds for `primary_key`, `ordered_key` or
+`blocks`. With `i_reject_blocks` true a `blocks` strategy is rejected with
+`0A000` before the strategy/index check (the explicit-chunk contract); with it
+false, `blocks` validates a plain heap on the resolved relation and returns
+`ctid`/`bigint` placeholders. The callers validate the template separately with
+`assert_chunking_template`.
 
 ### `dml_utils_lib.explain_block_chunk_plans(i_sql_text, i_schema_name, i_table_name, i_table_alias, i_chunk_size)`
 

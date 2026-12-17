@@ -1,9 +1,10 @@
 package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
+import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies {@code dml_utils_lib.render_block_chunk_sql}: it substitutes the
@@ -171,6 +172,29 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
             io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                     .releaseMigrationRunProcessingLock(dsl.configuration(), runId);
         }
+    }
+
+    /**
+     * The one-shot wrapper checks the block range before it prepares the
+     * template, preserving the original diagnostic precedence when a call has
+     * both a bad range and a reserved template character.
+     */
+    @Test
+    void rejectsTheRangeBeforePreparingTheTemplate() {
+        String reserved = "SELECT 1 FROM <driving_table> WHERE <chunking_clause> /*"
+                + (char) 1 + "*/";
+
+        DataAccessException emptyRange = assertThrows(DataAccessException.class,
+                () -> Routines.renderBlockChunkSql(dsl.configuration(), reserved,
+                        PUBLIC_SCHEMA, "some_table", "t", 10L, 10L));
+        assertTrue(emptyRange.getMessage().contains("block range must satisfy 0 <= start < end"),
+                () -> "the empty-range diagnostic runs first: " + emptyRange.getMessage());
+
+        DataAccessException highEnd = assertThrows(DataAccessException.class,
+                () -> Routines.renderBlockChunkSql(dsl.configuration(), reserved,
+                        PUBLIC_SCHEMA, "some_table", "t", 0L, 4294967296L));
+        assertTrue(highEnd.getMessage().contains("block range end must not exceed 4294967295"),
+                () -> "the end-limit diagnostic runs first: " + highEnd.getMessage());
     }
 
     /**

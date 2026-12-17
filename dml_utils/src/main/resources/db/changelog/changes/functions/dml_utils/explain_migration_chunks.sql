@@ -38,103 +38,26 @@ DECLARE
     l_plan_schema_name text;
     l_plan_table_name  text;
 BEGIN
-    -- Validate the driving table and its key the same way the runner does,
-    -- before any plan is produced. The template itself is validated by
-    -- dml_utils_lib.explain_chunk_plans.
-    PERFORM dml_utils_lib.assert_schema_exists(i_schema_name => i_driving_table_schema_name);
-    PERFORM dml_utils_lib.assert_table_exists(
-            i_schema_name => i_driving_table_schema_name,
-            i_table_name => i_driving_table_name);
-
-    PERFORM dml_utils_lib.assert_boundary_key_index(
-            i_chunk_by => i_chunk_by,
-            i_boundary_key_index => i_boundary_key_index);
-
-    l_plan_schema_name := i_driving_table_schema_name::text;
-    l_plan_table_name := i_driving_table_name::text;
-
-    IF i_partition_wise::boolean THEN
-        -- leaf_partitions validates the parent, every leaf relation and the
-        -- caller's SELECT on each leaf, and returns the deterministic manifest
-        -- order. Resolve the requested ordinal (NULL means the first leaf).
-        SELECT leaf.leaf_ordinal, leaf.leaf_schema_name, leaf.leaf_name
-        INTO l_leaf_ordinal, l_leaf_schema_name, l_leaf_name
-        FROM dml_utils_lib.leaf_partitions(
-                     i_schema_name => i_driving_table_schema_name,
-                     i_table_name => i_driving_table_name,
-                     i_chunk_by => i_chunk_by) AS leaf
-        WHERE i_leaf_ordinal IS NULL
-           OR leaf.leaf_ordinal = i_leaf_ordinal
-        ORDER BY leaf.leaf_ordinal
-        LIMIT 1;
-
-        IF NOT FOUND THEN
-            IF i_leaf_ordinal IS NULL THEN
-                RAISE EXCEPTION 'partitioned parent %.% has no storage leaves',
-                    i_driving_table_schema_name, i_driving_table_name
-                    USING ERRCODE = '22023';
-            END IF;
-            RAISE EXCEPTION 'partition leaf ordinal % does not exist for %.%',
-                i_leaf_ordinal, i_driving_table_schema_name, i_driving_table_name
-                USING ERRCODE = '22023';
-        END IF;
-
-        l_plan_schema_name := l_leaf_schema_name;
-        l_plan_table_name := l_leaf_name;
-    ELSIF i_leaf_ordinal IS NOT NULL THEN
-        RAISE EXCEPTION 'i_leaf_ordinal requires i_partition_wise'
-            USING ERRCODE = '22023';
-    END IF;
-
-    IF i_chunk_by = 'blocks' THEN
-        PERFORM dml_utils_lib.assert_plain_heap(
-                i_schema_name => l_plan_schema_name::dml_utils_data.non_null_text,
-                i_table_name => l_plan_table_name::dml_utils_data.non_null_text);
-        -- The placeholder columns and kind are unused by the block renderer.
-        l_key_columns := ARRAY ['ctid']::name[];
-        l_key_kinds := ARRAY ['bigint'];
-    ELSIF i_chunk_by = 'ordered_key' THEN
-        IF i_partition_wise::boolean THEN
-            SELECT pg_catalog.array_agg(a.column_name ORDER BY a.ordinality),
-                   pg_catalog.array_agg(a.key_kind ORDER BY a.ordinality)
-            INTO l_key_columns, l_key_kinds
-            FROM dml_utils_lib.partitioned_ordered_key_attributes(
-                         i_schema_name => i_driving_table_schema_name,
-                         i_table_name => i_driving_table_name,
-                         i_index_name => i_boundary_key_index) AS a;
-
-            IF l_key_columns IS NULL OR l_key_kinds IS NULL THEN
-                RAISE EXCEPTION 'partition-wise ordered key %.% resolved no key columns',
-                    i_driving_table_schema_name, i_driving_table_name
-                    USING ERRCODE = '55000';
-            END IF;
-        ELSE
-            -- One traversal returns both arrays: ordered_key_attributes validates
-            -- the index (the same checks assert_usable_ordered_key, ordered_key_
-            -- columns and ordered_key_kinds would repeat) and yields one row per
-            -- key column, so the aggregates are ordered and aligned.
-            SELECT pg_catalog.array_agg(a.column_name ORDER BY a.ordinality),
-                   pg_catalog.array_agg(a.key_kind ORDER BY a.ordinality)
-            INTO l_key_columns, l_key_kinds
-            FROM dml_utils_lib.ordered_key_attributes(
-                         i_schema_name => i_driving_table_schema_name,
-                         i_table_name => i_driving_table_name,
-                         i_index_name => i_boundary_key_index) AS a;
-
-            IF l_key_columns IS NULL OR l_key_kinds IS NULL THEN
-                RAISE EXCEPTION 'ordered key %.% resolved no key columns',
-                    i_driving_table_schema_name, i_driving_table_name
-                    USING ERRCODE = '55000';
-            END IF;
-        END IF;
-    ELSE
-        l_key_columns := dml_utils_lib.primary_key_columns(
-                i_schema_name => i_driving_table_schema_name,
-                i_table_name => i_driving_table_name);
-        l_key_kinds := dml_utils_lib.primary_key_kinds(
-                i_schema_name => i_driving_table_schema_name,
-                i_table_name => i_driving_table_name);
-    END IF;
+    -- Resolve and validate the driving table, partition leaf and key the same
+    -- way the runner does, before any plan is produced. The template itself is
+    -- validated by dml_utils_lib.explain_chunk_plans.
+    SELECT target.o_plan_schema_name,
+           target.o_plan_table_name,
+           target.o_leaf_schema_name,
+           target.o_leaf_name,
+           target.o_leaf_ordinal,
+           target.o_key_columns,
+           target.o_key_kinds
+    INTO l_plan_schema_name, l_plan_table_name, l_leaf_schema_name, l_leaf_name,
+        l_leaf_ordinal, l_key_columns, l_key_kinds
+    FROM dml_utils_lib.resolve_explain_chunk_target(
+                 i_driving_table_schema_name => i_driving_table_schema_name,
+                 i_driving_table_name => i_driving_table_name,
+                 i_chunk_by => i_chunk_by,
+                 i_boundary_key_index => i_boundary_key_index,
+                 i_partition_wise => i_partition_wise,
+                 i_leaf_ordinal => i_leaf_ordinal,
+                 i_reject_blocks => false) AS target;
 
     RETURN QUERY
         SELECT p.o_plan_kind,
