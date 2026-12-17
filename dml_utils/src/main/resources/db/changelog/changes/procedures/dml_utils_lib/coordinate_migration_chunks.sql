@@ -39,7 +39,6 @@ DECLARE
     l_last_state_check       timestamptz;
     l_pids                   integer[];
     l_cookies                bigint[];
-    l_mark_outcome           record;
     l_failed_boundary_no     bigint;
     l_failed_sqlstate        text;
     l_failed_message         text;
@@ -582,30 +581,8 @@ BEGIN
                             i_wait_ms => 5000);
                     l_in_flight := ARRAY []::public.pg_background_handle[];
 
-                    BEGIN
-                        SELECT outcome.completed,
-                               outcome.has_error,
-                               outcome.sqlstate,
-                               outcome.error_message
-                        INTO l_mark_outcome
-                        FROM public.pg_background_run(pg_catalog.format(
-                                'SELECT dml_utils_lib.mark_migration_run_cancelled(%L)',
-                                l_run_id)) AS outcome;
-
-                        IF NOT COALESCE(l_mark_outcome.completed, false)
-                            OR COALESCE(l_mark_outcome.has_error, false)
-                        THEN
-                            RAISE WARNING
-                                'could not mark the boundaries of cancelled run % cancelled: % (%)',
-                                l_run_id, l_mark_outcome.error_message,
-                                l_mark_outcome.sqlstate;
-                        END IF;
-                    EXCEPTION
-                        WHEN OTHERS THEN
-                            RAISE WARNING
-                                'could not launch the cancellation worker for run %: % (%)',
-                                l_run_id, SQLERRM, SQLSTATE;
-                    END;
+                    PERFORM dml_utils_lib.mark_migration_run_cancelled_in_worker(
+                            i_run_id => l_run_id);
 
                     RAISE NOTICE 'migration run % for label % cancelled', l_run_id, i_label;
                     l_phase := 'done';
@@ -614,32 +591,12 @@ BEGIN
                     USING ERRCODE = '55000';
                 END CASE;
         EXCEPTION
-            WHEN query_canceled THEN
-                -- QUERY_CANCELED is not caught by WHEN OTHERS. Cancel the
-                -- in-flight workers, release the processing lock, and re-raise so
-                -- a cancelled coordinator cannot leave orphaned workers committing
-                -- or hold the lock for a later CALL (dml-aw7.2).
-                l_pids := ARRAY(SELECT (h).pid
-                                FROM pg_catalog.unnest(l_in_flight) AS h);
-                l_cookies := ARRAY(SELECT (h).cookie
-                                   FROM pg_catalog.unnest(l_in_flight) AS h);
-                PERFORM dml_utils_lib.stop_migration_workers(
-                        i_pids => l_pids,
-                        i_cookies => l_cookies,
-                        i_cancel => true,
-                        i_wait_ms => 5000);
-                IF l_calculation_lock_held THEN
-                    PERFORM pg_catalog.pg_advisory_unlock(l_calculation_lock_key);
-                    l_calculation_lock_held := false;
-                END IF;
-                PERFORM dml_utils_lib.release_migration_run_processing_lock(
-                        i_run_id => l_run_id);
-                RAISE;
-            WHEN OTHERS THEN
-                -- An unexpected coordinator error must not abandon long-lived
-                -- workers or leak the processing lock: cancel and detach the
-                -- in-flight workers, release the lock, then re-raise the original
-                -- error.
+            WHEN query_canceled OR OTHERS THEN
+                -- QUERY_CANCELED is not caught by WHEN OTHERS, so name it
+                -- explicitly. A cancelled coordinator or unexpected error must
+                -- cancel/detach the in-flight workers and release the processing
+                -- and calculation locks before re-raising so no worker or lock
+                -- leaks (dml-aw7.2).
                 l_pids := ARRAY(SELECT (h).pid
                                 FROM pg_catalog.unnest(l_in_flight) AS h);
                 l_cookies := ARRAY(SELECT (h).cookie

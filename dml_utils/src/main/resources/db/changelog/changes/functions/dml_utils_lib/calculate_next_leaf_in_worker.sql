@@ -27,28 +27,15 @@ BEGIN
         PERFORM public.pg_background_wait(l_handle.pid, l_handle.cookie);
     EXCEPTION
         -- QUERY_CANCELED (57014: statement_timeout or a cancel request) is not
-        -- caught by WHEN OTHERS, so name it explicitly: a cancel during the wait
-        -- must still cancel/detach the worker.
+        -- caught by WHEN OTHERS, so name it explicitly. The wait failed while
+        -- the worker may still be running, so do not attribute the failure to a
+        -- leaf; cancel/detach best-effort so the handle is not leaked, then
+        -- re-raise.
         WHEN QUERY_CANCELED OR OTHERS THEN
-            -- The wait failed while the worker may still be running, so its leaf
-            -- transaction has not necessarily rolled back. Do not attribute the
-            -- failure to a leaf; cancel/detach best-effort so the handle is not
-            -- leaked, then re-raise.
-            BEGIN
-                PERFORM public.pg_background_cancel(
-                        l_handle.pid, l_handle.cookie, 1000);
-            EXCEPTION
-                -- A re-delivered cancel must not replace the cleanup.
-                WHEN QUERY_CANCELED OR OTHERS THEN
-                    NULL;
-            END;
-            BEGIN
-                PERFORM public.pg_background_detach(
-                        l_handle.pid, l_handle.cookie);
-            EXCEPTION
-                WHEN QUERY_CANCELED OR OTHERS THEN
-                    NULL;
-            END;
+            PERFORM dml_utils_lib.cleanup_background_worker(
+                    i_pid => l_handle.pid::dml_utils_data.positive_integer,
+                    i_cookie => l_handle.cookie::dml_utils_data.non_null_bigint,
+                    i_cancel => true);
             RAISE;
     END;
 
@@ -61,13 +48,10 @@ BEGIN
                 l_handle.pid, l_handle.cookie);
     EXCEPTION
         WHEN QUERY_CANCELED OR OTHERS THEN
-            BEGIN
-                PERFORM public.pg_background_detach(
-                        l_handle.pid, l_handle.cookie);
-            EXCEPTION
-                WHEN QUERY_CANCELED OR OTHERS THEN
-                    NULL;
-            END;
+            PERFORM dml_utils_lib.cleanup_background_worker(
+                    i_pid => l_handle.pid::dml_utils_data.positive_integer,
+                    i_cookie => l_handle.cookie::dml_utils_data.non_null_bigint,
+                    i_cancel => false);
             RAISE;
     END;
 
@@ -135,15 +119,12 @@ BEGIN
                      l_handle.pid, l_handle.cookie) AS (ordinal integer);
     EXCEPTION
         -- A cancel during the result read is not caught by WHEN OTHERS; detach
-        -- the finished worker's handle before re-raising the cancel.
+        -- the finished worker's handle best-effort before re-raising.
         WHEN QUERY_CANCELED OR OTHERS THEN
-            BEGIN
-                PERFORM public.pg_background_detach(
-                        l_handle.pid, l_handle.cookie);
-            EXCEPTION
-                WHEN QUERY_CANCELED OR OTHERS THEN
-                    NULL;
-            END;
+            PERFORM dml_utils_lib.cleanup_background_worker(
+                    i_pid => l_handle.pid::dml_utils_data.positive_integer,
+                    i_cookie => l_handle.cookie::dml_utils_data.non_null_bigint,
+                    i_cancel => false);
             RAISE;
     END;
 

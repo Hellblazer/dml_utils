@@ -2,6 +2,7 @@ package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.changelogvalidator.testing.ExtensionContract;
 import io.github.eyupmiduck.changelogvalidator.testing.ProjectProfile;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -36,6 +37,28 @@ class PostgresExtensionsTest extends ExtensionContract {
     @Override
     protected ProjectProfile projectProfile() {
         return PostgresTestBase.PROFILE;
+    }
+
+    /**
+     * The best-effort worker cleanup helper tolerates an unknown handle in both
+     * cancel-and-detach and detach-only modes without surfacing an error.
+     */
+    @Test
+    void cleanupBackgroundWorkerIgnoresAnUnknownHandle() {
+        assertDoesNotThrow(() -> Routines.cleanupBackgroundWorker(dsl.configuration(),
+                Integer.MAX_VALUE, Long.MAX_VALUE, true));
+        assertDoesNotThrow(() -> Routines.cleanupBackgroundWorker(dsl.configuration(),
+                Integer.MAX_VALUE, Long.MAX_VALUE, false));
+    }
+
+    /**
+     * The cancellation-in-worker helper tolerates a missing run id without
+     * raising, matching the best-effort cancellation path.
+     */
+    @Test
+    void markMigrationRunCancelledInWorkerIgnoresAMissingRun() {
+        assertDoesNotThrow(() -> Routines.markMigrationRunCancelledInWorker(
+                dsl.configuration(), Long.MAX_VALUE));
     }
 
     /**

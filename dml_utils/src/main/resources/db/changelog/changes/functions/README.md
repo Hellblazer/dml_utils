@@ -1649,6 +1649,35 @@ RETURNS void
 `SECURITY INVOKER`. Raises `unique_violation` (`23505`) when a not-archived
 migration run already exists for the label.
 
+### `dml_utils_lib.cleanup_background_worker(i_pid, i_cookie, i_cancel)`
+
+```sql
+i_pid    dml_utils_data.positive_integer
+i_cookie dml_utils_data.non_null_bigint
+i_cancel dml_utils_data.non_null_boolean
+RETURNS void
+```
+
+`VOLATILE`, `SECURITY INVOKER`. Best-effort cleanup
+for a failed `pg_background` wait or result read: when `i_cancel` is true it
+calls `pg_background_cancel` with a 1000 ms timeout, then always calls
+`pg_background_detach`. Cleanup errors, including re-delivered
+`QUERY_CANCELED`, are swallowed so the caller can re-raise the original error
+without leaking the handle.
+
+### `dml_utils_lib.mark_migration_run_cancelled_in_worker(i_run_id)`
+
+```sql
+i_run_id dml_utils_data.non_null_bigint
+RETURNS void
+```
+
+`VOLATILE`, `SECURITY INVOKER`. Runs `mark_migration_run_cancelled` in an
+autonomous `pg_background_run` worker so
+the cancellation marks on the run and its remaining boundaries survive a caller
+rollback. An outcome failure or launch error is reported as a `WARNING`; the
+caller can finish its cancellation handling.
+
 ### `dml_utils_lib.assert_pg_background_available()`
 
 ```sql

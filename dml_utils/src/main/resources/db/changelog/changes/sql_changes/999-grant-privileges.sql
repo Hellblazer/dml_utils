@@ -380,6 +380,22 @@ REVOKE EXECUTE ON FUNCTION dml_utils_lib.scan_sql_lexical(dml_utils_data.non_nul
 GRANT EXECUTE ON FUNCTION dml_utils_lib.scan_sql_lexical(dml_utils_data.non_null_text) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_single_statement(dml_utils_data.non_null_text) FROM public;
 GRANT EXECUTE ON FUNCTION dml_utils_lib.assert_single_statement(dml_utils_data.non_null_text) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.cleanup_background_worker(
+    dml_utils_data.positive_integer,
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_null_boolean
+    ) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.cleanup_background_worker(
+    dml_utils_data.positive_integer,
+    dml_utils_data.non_null_bigint,
+    dml_utils_data.non_null_boolean
+    ) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.mark_migration_run_cancelled_in_worker(
+    dml_utils_data.non_null_bigint
+    ) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.mark_migration_run_cancelled_in_worker(
+    dml_utils_data.non_null_bigint
+    ) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.mask_sql_non_code(dml_utils_data.non_null_text) FROM public;
 GRANT EXECUTE ON FUNCTION dml_utils_lib.mask_sql_non_code(dml_utils_data.non_null_text) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.replace_sql_code_tokens(
