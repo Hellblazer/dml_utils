@@ -40,10 +40,10 @@ so monitoring and finalization calls keep their existing statement shapes.
 `pg_stat_statements` (restricted to the benchmark database, after reset) for
 `render_block_chunk_sql` with the simple token template:
 
-| scenario | internal plans before -> after | top-level calls before -> after | wall per call before -> after |
-|---|---:|---:|---:|
-| render_block_simple cold | 15 -> 22 | 1 -> 1 | 4.39 -> 5.98 us |
-| render_block_simple (10 calls, same backend) | 15 -> 22 | 1 -> 1 | — |
+| scenario                                     | internal plans before -> after | top-level calls before -> after | wall per call before -> after |
+|----------------------------------------------|-------------------------------:|--------------------------------:|------------------------------:|
+| render_block_simple cold                     |                       15 -> 22 |                          1 -> 1 |               4.39 -> 5.98 us |
+| render_block_simple (10 calls, same backend) |                       15 -> 22 |                          1 -> 1 |                             — |
 
 The 7 additional compile plans are the wrapper's one-time internal statement
 plans across the two shared helpers. The one-shot wrapper adds about 1.6 us per
@@ -58,13 +58,13 @@ Paired baseline/candidate `pg_stat_statements` medians (five alternating
 repetitions per scenario) and wall-clock medians from ten calls per `\timing`
 statement (five alternating repetitions):
 
-| scenario | plans before -> after | calls before -> after | wall (10 calls) before -> after | delta |
-|---|---:|---:|---:|---:|
-| chunks primary key (cold) | 312 -> 314 | 64 -> 65 | 5.994 ms -> 6.100 ms | +1.8% |
-| chunks ordered key (cold) | 363 -> 365 | 62 -> 63 | 5.455 ms -> 5.268 ms | -3.4% |
-| chunks partition-wise (cold) | 333 -> 335 | 74 -> 75 | 7.573 ms -> 7.778 ms | +2.7% |
-| explicit chunk primary key (cold) | 225 -> 227 | 38 -> 39 | 3.888 ms -> 3.968 ms | +2.1% |
-| chunks primary key (10 calls, same backend) | 312 -> 314 | 64 -> 65 | — | — |
+| scenario                                    | plans before -> after | calls before -> after | wall (10 calls) before -> after | delta |
+|---------------------------------------------|----------------------:|----------------------:|--------------------------------:|------:|
+| chunks primary key (cold)                   |            312 -> 314 |              64 -> 65 |            5.994 ms -> 6.100 ms | +1.8% |
+| chunks ordered key (cold)                   |            363 -> 365 |              62 -> 63 |            5.455 ms -> 5.268 ms | -3.4% |
+| chunks partition-wise (cold)                |            333 -> 335 |              74 -> 75 |            7.573 ms -> 7.778 ms | +2.7% |
+| explicit chunk primary key (cold)           |            225 -> 227 |              38 -> 39 |            3.888 ms -> 3.968 ms | +2.1% |
+| chunks primary key (10 calls, same backend) |            312 -> 314 |              64 -> 65 |                               — |     — |
 
 Each call adds one PL/pgSQL helper invocation and two internal plans; the
 per-call overhead is about 11-12 us on top of a 0.39-0.76 ms explain call. The
@@ -81,29 +81,29 @@ branch. Median plans and total calls are unchanged for the hot cells (the
 `primary_key/noop/1000/16t` plan median moved only within host measurement
 noise; its call count is identical):
 
-| cell | plans before -> after | calls before -> after | plan ms before -> after |
-|---|---:|---:|---:|
-| blocks/insert/100/1t | 529 -> 529 | 271 -> 271 | 21.339 -> 19.735 |
-| blocks/noop/100/1t | 516 -> 516 | 270 -> 270 | 21.622 -> 20.552 |
-| blocks/insert/100/16t | 1703 -> 1703 | 424 -> 424 | 95.127 -> 64.858 |
-| blocks/insert/10000/1t | 421 -> 421 | 100 -> 100 | 17.206 -> 15.607 |
-| blocks/noop/10000/1t | 408 -> 408 | 99 -> 99 | 16.422 -> 15.543 |
-| blocks/noop/10000/4t | 408 -> 408 | 99 -> 99 | 16.176 -> 15.090 |
-| ordered_key/insert/1000/1t | 1337 -> 1337 | 2227 -> 2227 | 61.988 -> 60.368 |
-| primary_key/insert/1000/1t | 1355 -> 1355 | 2256 -> 2256 | 64.713 -> 61.337 |
-| primary_key/noop/1000/1t | 1341 -> 1341 | 2254 -> 2254 | 61.330 -> 58.678 |
-| primary_key/insert/1000/4t | 2255 -> 2255 | 2364 -> 2364 | 105.281 -> 91.489 |
-| primary_key/noop/1000/16t | 5602 -> 5564 | 2791 -> 2791 | 342.741 -> 279.499 |
+| cell                       | plans before -> after | calls before -> after | plan ms before -> after |
+|----------------------------|----------------------:|----------------------:|------------------------:|
+| blocks/insert/100/1t       |            529 -> 529 |            271 -> 271 |        21.339 -> 19.735 |
+| blocks/noop/100/1t         |            516 -> 516 |            270 -> 270 |        21.622 -> 20.552 |
+| blocks/insert/100/16t      |          1703 -> 1703 |            424 -> 424 |        95.127 -> 64.858 |
+| blocks/insert/10000/1t     |            421 -> 421 |            100 -> 100 |        17.206 -> 15.607 |
+| blocks/noop/10000/1t       |            408 -> 408 |              99 -> 99 |        16.422 -> 15.543 |
+| blocks/noop/10000/4t       |            408 -> 408 |              99 -> 99 |        16.176 -> 15.090 |
+| ordered_key/insert/1000/1t |          1337 -> 1337 |          2227 -> 2227 |        61.988 -> 60.368 |
+| primary_key/insert/1000/1t |          1355 -> 1355 |          2256 -> 2256 |        64.713 -> 61.337 |
+| primary_key/noop/1000/1t   |          1341 -> 1341 |          2254 -> 2254 |        61.330 -> 58.678 |
+| primary_key/insert/1000/4t |          2255 -> 2255 |          2364 -> 2364 |       105.281 -> 91.489 |
+| primary_key/noop/1000/16t  |          5602 -> 5564 |          2791 -> 2791 |      342.741 -> 279.499 |
 
 The host is bimodal at high thread counts, so the first 5-run comparison showed
 apparent swings in two cells. A paired same-container recheck (alternating
 baseline/candidate function definitions, three repetitions of ten measured runs)
 settled them:
 
-| cell | baseline median (s) | candidate median (s) | delta |
-|---|---:|---:|---:|
-| blocks/insert/100/16t | 0.076659 | 0.076549 | -0.1% |
-| primary_key/insert/1000/4t | 0.225577 | 0.226050 | +0.2% |
+| cell                       | baseline median (s) | candidate median (s) | delta |
+|----------------------------|--------------------:|---------------------:|------:|
+| blocks/insert/100/16t      |            0.076659 |             0.076549 | -0.1% |
+| primary_key/insert/1000/4t |            0.225577 |             0.226050 | +0.2% |
 
 A ten-run recheck of `blocks/noop/10000/1t` gave 0.048347 s versus the
 five-run baseline median 0.048873 s (-1.1%). `benchmark/smoke.sh` passed.
