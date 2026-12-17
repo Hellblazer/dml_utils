@@ -353,6 +353,30 @@
         </rollback>
     </changeSet>
 
+    <!-- Missing FK-supporting index for migration_boundary_leaf_fk and the
+         leaf-scoped boundary reads; created concurrently outside a transaction
+         so it does not block writes to migration_boundary. -->
+    <changeSet id="024-add-migration-boundary-leaf-index" author="lee.horner"
+               dbms="postgresql" runInTransaction="false">
+        <sqlFile path="sql_changes/024-add-migration-boundary-leaf-index.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/024-add-migration-boundary-leaf-index-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <!-- Documents the index 024 created. -->
+    <changeSet id="025-comment-migration-boundary-leaf-index" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/025-comment-migration-boundary-leaf-index.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/025-comment-migration-boundary-leaf-index-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <!-- Stored routines: one changeset each, one file per routine. They run
          after the tables so routines may reference them. -->
     <include file="functions.xml" relativeToChangelogFile="true"/>
