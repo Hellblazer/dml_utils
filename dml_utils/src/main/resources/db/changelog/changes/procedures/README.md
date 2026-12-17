@@ -180,7 +180,12 @@ timeout as wait-forever. Each completed boundary records the statement's
 `ROW_COUNT` in `migration_boundary.rows_affected` and increments the current
 worker's `migration_run_worker_progress` shard in the same transaction; the
 shared `migration_run` totals are finalized from completed boundaries by
-`complete_migration_run`.
+`complete_migration_run`. Before launching workers the coordinator backfills a
+legacy run's missing baseline shard with
+`reconcile_migration_run_progress` (as `resume_migration_run` also does);
+progress reads of a legacy or untrusted run fall back read-only to completed
+chunk-start boundaries until then, and finalization replaces all shards with
+one exact baseline row.
 
 Because the procedure `COMMIT`s, it must be `CALL`ed at top level: not inside an
 explicit transaction block (`BEGIN ... COMMIT`), not from a function, and not

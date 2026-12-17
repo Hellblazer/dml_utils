@@ -218,7 +218,8 @@ reconciliation and finalization helpers whose `search_path` is pinned to
   migration-run lock-wait fields to `benchmark-stats.csv` while preserving old
   CSVs; `dml-kwh.9` ran the post-fix sweep against the existing benchmark
   harness with a non-overwriting results directory. Its remaining one-chunk
-  `blocks`/`noop` planning-overhead limitation is tracked in `dml-kwh.11`.
+  `blocks`/`noop` planning-overhead limitation was addressed by `dml-kwh.11`
+  (PR #306); further optimization paths are tracked in epic `dml-3pz`.
 
 ## Related
 
@@ -226,4 +227,4 @@ reconciliation and finalization helpers whose `search_path` is pinned to
 - [PR #297 after sweep](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md)
 - [Post-fix sweep (
   `dml-kwh.9`)](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
-- Beads `dml-kwh`, `dml-azl.13` and `dml-kwh.11`
+- Beads `dml-kwh`, `dml-azl.13`, `dml-kwh.11` and `dml-3pz`
