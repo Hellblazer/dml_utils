@@ -6,7 +6,7 @@ Date: 2026-12-16
 
 - 143 SQL routines (142 per-routine SQL files plus
   `dml_utils_lib.migration_key_is_canonical` defined in
-  `sql_changes/006-create-migration-key-check.sql`), 153 test classes, 1245
+  `sql_changes/006-create-migration-key-check.sql`), 154 test classes, 1247
   tests (3 skipped: one `AuditColumnsTest` PostgreSQL-version probe and two
   `OrderedKeyNotNullValidationTest` cases gated on PostgreSQL 18+).
 - Every routine has at least one direct or indirect test path. There is no

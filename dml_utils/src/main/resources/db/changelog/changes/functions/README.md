@@ -2632,6 +2632,7 @@ key order (`22023` otherwise). `build_function_chunk_template` owns the statemen
 text.
 
 ###
+
 `dml_utils_lib.resolve_explain_chunk_target(i_driving_table_schema_name, i_driving_table_name, i_chunk_by, i_boundary_key_index, i_partition_wise, i_leaf_ordinal, i_reject_blocks)`
 
 ```sql
