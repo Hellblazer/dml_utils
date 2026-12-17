@@ -51,7 +51,7 @@ BEGIN
                 SELECT pg_catalog.array_agg(match[1])
                 INTO l_quoted
                 FROM pg_catalog.regexp_matches(
-                        i_sql_text, '("(?:[^"]|"")*")', 'g') AS m(match);
+                             i_sql_text, '("(?:[^"]|"")*")', 'g') AS m(match);
                 l_quoted_count := coalesce(
                         pg_catalog.array_length(l_quoted, 1), 0);
                 l_output := ARRAY []::text[];

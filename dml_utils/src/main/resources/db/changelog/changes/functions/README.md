@@ -857,8 +857,8 @@ with a following boundary) remains incomplete; clears any pause in the same
 update. It derives the exact completed-chunk and rows-affected totals from the
 completed chunk-start `migration_boundary` rows (the terminal high-water boundary
 is not a chunk), writes them to `migration_run` atomically with `completed_at`,
-and replaces every progress shard with one exact reconciliation shard
-(`worker_pid = 0`) in one data-modifying CTE statement (delete nonzero shards,
+and replaces every progress shard with one exact reconciliation shard (`worker_pid = 0`) in one data-modifying CTE
+statement (delete nonzero shards,
 upsert the baseline). Idempotent, leaves a cancelled run unchanged.
 
 ### `dml_utils_lib.reconcile_migration_run_progress(i_run_id)`
@@ -1408,8 +1408,8 @@ RETURNS void
 `assert_single_statement`), contains no reserved substitution character (chr (1)/chr (2)), and contains
 `<driving_table>` and `<chunking_clause>` exactly once
 each in **executable SQL**. Templates without single-quote, comment or
-dollar-quote syntax take a direct fast path: ordinary double-quoted identifiers
-(including `""` escapes) are blanked for counting, and every other character is
+dollar-quote syntax take a direct fast path: ordinary double-quoted identifiers (including `""` escapes) are blanked for
+counting, and every other character is
 executable SQL; otherwise tokens are counted on `mask_sql_non_code`'s text, so
 occurrences only inside comments, string literals, quoted identifiers or
 dollar-quoted bodies do not satisfy the contract; the renderers preserve them
@@ -1428,8 +1428,8 @@ RETURNS record
 `standard_conforming_strings = on` pinned. The shared lexical scanner behind
 `assert_single_statement` and `mask_sql_non_code`: walks comments, single-quoted
 literals (including `E'...'` escapes), quoted identifiers, nested block comments
-and dollar-quoted bodies once and returns the length-preserving code mask
-(`o_mask`), the final lexical state (`o_state`, one of `code`, `single_quote`,
+and dollar-quoted bodies once and returns the length-preserving code mask (`o_mask`), the final lexical state
+(`o_state`, one of `code`, `single_quote`,
 `double_quote`, `dollar_quote`, `line_comment` or `block_comment`), whether any
 statement code was seen (`o_has_statement`), and the first statement-protocol
 error in scan order (`second_terminator` or `trailing_code`, else NULL). The
@@ -1512,8 +1512,8 @@ RETURNS void
 `IMMUTABLE`, `SECURITY INVOKER`. Raises `invalid_parameter_value` (`22023`)
 unless `i_sql_text` is a single statement. It uses the shared
 `scan_sql_lexical` state machine, so a semicolon separates statements only
-outside a quoted literal, a quoted identifier, a dollar-quoted body or a
-(nested) comment; a terminator followed by only whitespace and comments is
+outside a quoted literal, a quoted identifier, a dollar-quoted body or a (nested) comment; a terminator followed by only
+whitespace and comments is
 accepted, so a trailing semicolon is allowed. A `$` that continues an identifier
 is text, not a dollar-quote opener, and a tag may contain non-ASCII characters
 as PostgreSQL allows (the check uses code points, not a locale-dependent
@@ -2218,7 +2218,9 @@ paths, and other templates use `replace_sql_code_tokens` (and
 template with `22023`. The caller validates the template separately with
 `assert_chunking_template`; a tokenless template is returned unchanged.
 
-### `dml_utils_lib.render_prepared_block_chunk_sql(i_template, i_schema_name, i_table_name, i_table_alias, i_start_block, i_end_block)`
+###
+
+`dml_utils_lib.render_prepared_block_chunk_sql(i_template, i_schema_name, i_table_name, i_table_alias, i_start_block, i_end_block)`
 
 ```sql
 i_template     dml_utils_data.non_null_text

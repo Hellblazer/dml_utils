@@ -67,11 +67,11 @@ BEGIN
     -- path while preserving the single-row invariant.
     WITH removed AS (
         DELETE
-        FROM dml_utils_data.migration_run_worker_progress AS progress
-        WHERE progress.run_id = i_run_id
-          AND progress.worker_pid <> 0
-    )
-    INSERT INTO dml_utils_data.migration_run_worker_progress AS progress
+            FROM dml_utils_data.migration_run_worker_progress AS progress
+                WHERE progress.run_id = i_run_id
+                    AND progress.worker_pid <> 0)
+    INSERT
+    INTO dml_utils_data.migration_run_worker_progress AS progress
         (run_id, worker_pid, completed_chunks, rows_affected)
     VALUES (i_run_id, 0, l_completed_chunks, l_rows_affected)
     ON CONFLICT (run_id, worker_pid) DO UPDATE

@@ -28,16 +28,16 @@ BEGIN
     -- transaction while preserving the boundary guard and shard atomicity.
     WITH completed AS (
         UPDATE dml_utils_data.migration_boundary AS boundary
-        SET started_at    = LEAST(i_started_at, l_completed_at),
-            completed_at  = l_completed_at,
-            rows_affected = i_rows_affected
-        WHERE boundary.run_id = i_run_id
-          AND boundary.boundary_no = i_boundary_no
-          AND boundary.completed_at IS NULL
-          AND boundary.cancelled_at IS NULL
-        RETURNING boundary.run_id, boundary.boundary_no
-    )
-    INSERT INTO dml_utils_data.migration_run_worker_progress AS progress
+            SET started_at = LEAST(i_started_at, l_completed_at),
+                completed_at = l_completed_at,
+                rows_affected = i_rows_affected
+            WHERE boundary.run_id = i_run_id
+                AND boundary.boundary_no = i_boundary_no
+                AND boundary.completed_at IS NULL
+                AND boundary.cancelled_at IS NULL
+            RETURNING boundary.run_id, boundary.boundary_no)
+    INSERT
+    INTO dml_utils_data.migration_run_worker_progress AS progress
         (run_id, worker_pid, completed_chunks, rows_affected)
     SELECT i_run_id, pg_catalog.pg_backend_pid(), 1, i_rows_affected
     FROM completed
