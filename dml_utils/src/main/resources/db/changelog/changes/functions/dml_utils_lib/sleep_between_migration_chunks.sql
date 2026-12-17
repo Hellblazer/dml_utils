@@ -20,11 +20,23 @@ BEGIN
     -- statement to notice pause, cancel or a deleted run.
     PERFORM dml_utils_lib.assert_read_committed();
 
+    -- Read the state up front so a zero delay (or an already cancelled/paused
+    -- run) reports it instead of skipping the loop and losing the signal.
+    SELECT run.cancelled_at, run.paused_at
+    INTO l_cancelled_at, l_paused_at
+    FROM dml_utils_data.migration_run AS run
+    WHERE run.run_id = i_run_id;
+    IF NOT FOUND THEN
+        RETURN l_cancelled_at;
+    END IF;
+
     -- Slice the sleep so cancellation and pause are noticed promptly. sleep_ms
     -- itself is not re-read here: it is restart-only adjustment, stored with the
     -- run. The return value is cancelled_at; a pause also stops the sleep, but the
     -- caller re-reads the run state to see it.
     WHILE l_sleep_remaining_ms > 0
+        AND l_cancelled_at IS NULL
+        AND l_paused_at IS NULL
         LOOP
             l_sleep_slice_ms := least(l_sleep_remaining_ms, 100);
             PERFORM pg_catalog.pg_sleep(l_sleep_slice_ms::double precision / 1000.0);
@@ -39,7 +51,6 @@ BEGIN
             -- sleep is in progress. Stop rather than looping on the previous
             -- iteration's values; a missing row has nothing left to wait for.
             EXIT WHEN NOT FOUND;
-            EXIT WHEN l_cancelled_at IS NOT NULL OR l_paused_at IS NOT NULL;
         END LOOP;
 
     RETURN l_cancelled_at;
