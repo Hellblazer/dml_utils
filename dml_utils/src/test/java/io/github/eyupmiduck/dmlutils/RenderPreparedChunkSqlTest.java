@@ -72,11 +72,11 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
 
         assertEquals(
                 "UPDATE public.src t SET processed = true"
-                        + " WHERE (t.created_at = '2026-01-01T00:00:00+00'::timestamptz"
+                        + " WHERE (t.created_at = '2026-01-01 00:00:00+00'::timestamptz"
                         + " AND t.id >= '1'::bigint"
-                        + " OR t.created_at > '2026-01-01T00:00:00+00'::timestamptz"
-                        + " AND t.created_at < '2026-01-02T00:00:00+00'::timestamptz"
-                        + " OR t.created_at = '2026-01-02T00:00:00+00'::timestamptz"
+                        + " OR t.created_at > '2026-01-01 00:00:00+00'::timestamptz"
+                        + " AND t.created_at < '2026-01-02 00:00:00+00'::timestamptz"
+                        + " OR t.created_at = '2026-01-02 00:00:00+00'::timestamptz"
                         + " AND t.id < '5'::bigint)",
                 rendered);
     }

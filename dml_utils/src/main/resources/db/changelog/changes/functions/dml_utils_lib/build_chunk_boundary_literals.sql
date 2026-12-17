@@ -204,6 +204,15 @@ BEGIN
                                                                           pg_catalog.encode(l_start_bytea, 'hex'));
                 o_end_literals := o_end_literals || pg_catalog.format('pg_catalog.decode(%L, ''hex'')',
                                                                       pg_catalog.encode(l_end_bytea, 'hex'));
+            ELSIF l_kind = 'timestamptz' THEN
+                -- Emit the parsed instant rendered under this function's pinned
+                -- UTC/ISO settings (with an explicit numeric offset), not the raw
+                -- input text: an offset-less or ambiguous input would otherwise be
+                -- re-parsed under the worker session's TimeZone/DateStyle.
+                o_start_literals := o_start_literals || pg_catalog.format('%L::timestamptz',
+                                                                          l_start_timestamptz);
+                o_end_literals := o_end_literals || pg_catalog.format('%L::timestamptz',
+                                                                      l_end_timestamptz);
             ELSE
                 o_start_literals := o_start_literals || pg_catalog.format('%L::%s',
                                                                           i_start_values[l_position],

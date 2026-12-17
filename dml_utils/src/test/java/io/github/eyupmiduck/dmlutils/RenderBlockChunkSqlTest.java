@@ -128,18 +128,18 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
     }
 
     /**
-     * The block renderer no longer validates the template itself; validation is
-     * the worker's responsibility at setup (and explain callers validate before
-     * planning), so a tokenless template is rendered verbatim and the worker
-     * start rejects it with {@code 22023}.
+     * A tokenless template is rejected by the renderer itself (fail closed, as in
+     * the key-strategy renderer), while the worker also validates its setup so a
+     * stored template cannot render predicate-less DML.
      *
      * @throws Exception if the run setup or worker launch fails
      */
     @Test
     void validatesTheTemplateInTheWorkerNotTheRenderer() throws Exception {
-        assertEquals("SELECT 1", Routines.renderBlockChunkSql(dsl.configuration(),
-                        "SELECT 1", PUBLIC_SCHEMA, "some_table", "t", 0L, 10L),
-                "render_block_chunk_sql substitutes what it finds without validating the template");
+        assertSqlState("22023", () -> Routines.renderBlockChunkSql(dsl.configuration(),
+                "SELECT 1", PUBLIC_SCHEMA, "some_table", "t", 0L, 10L));
+        assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(dsl.configuration(),
+                "SELECT 1", PUBLIC_SCHEMA, "some_table", "t", 0L, 10L));
 
         long runId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .populateMigrationBoundaries(dsl.configuration(), schema(), name(),

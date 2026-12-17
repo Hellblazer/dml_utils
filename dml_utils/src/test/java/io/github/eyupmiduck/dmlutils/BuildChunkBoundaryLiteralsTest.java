@@ -126,10 +126,10 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
 
         assertArrayEquals(new String[]{
                 "'00000000-0000-0000-0000-000000000001'::uuid",
-                "'2026-01-01T00:00:00Z'::timestamptz"}, result.getOStartLiterals());
+                "'2026-01-01 00:00:00+00'::timestamptz"}, result.getOStartLiterals());
         assertArrayEquals(new String[]{
                 "'00000000-0000-0000-0000-000000000002'::uuid",
-                "'2026-01-02T00:00:00Z'::timestamptz"}, result.getOEndLiterals());
+                "'2026-01-02 00:00:00+00'::timestamptz"}, result.getOEndLiterals());
         assertEquals(-1, result.getOFirstDifference());
         assertEquals(1, result.getOFirstDifferencePosition());
     }

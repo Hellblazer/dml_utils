@@ -33,6 +33,19 @@ BEGIN
             USING ERRCODE = '22023';
     END IF;
 
+    -- The prepared template must carry both sentinels. Without the checks a
+    -- tokenless template renders as predicate-less SQL (signalling the full
+    -- table once per chunk), and a missing table sentinel leaves any hard-coded
+    -- table in place. Match the key-strategy renderer's fail-closed contract.
+    IF pg_catalog.strpos(i_template, l_chunking_clause_sentinel) = 0 THEN
+        RAISE EXCEPTION 'prepared template is missing the chunking-clause placeholder'
+            USING ERRCODE = '22023';
+    END IF;
+    IF pg_catalog.strpos(i_template, l_driving_table_sentinel) = 0 THEN
+        RAISE EXCEPTION 'prepared template is missing the driving-table placeholder'
+            USING ERRCODE = '22023';
+    END IF;
+
     l_driving_table := pg_catalog.format('%I.%I %I', i_schema_name, i_table_name, i_table_alias);
     l_chunking_clause := pg_catalog.format(
             '((%I.ctid) >= (%L::tid) AND (%I.ctid) < (%L::tid))',
@@ -64,6 +77,7 @@ COMMENT ON FUNCTION dml_utils_lib.render_prepared_block_chunk_sql IS
         'the quoted table/alias and the half-open ctid range [i_start_block, '
         'i_end_block), without re-scanning the template or compiling the lexical '
         'scanner per chunk. Raises 22023 for a reversed or empty range, an end '
-        'block above 4294967295 (the largest tid block number), or a substituted '
-        'value containing a reserved substitution character. The caller prepares '
-        'the template once with prepare_block_chunk_sql_render.';
+        'block above 4294967295 (the largest tid block number), a template missing '
+        'either placeholder, or a substituted value containing a reserved '
+        'substitution character. The caller prepares the template once with '
+        'prepare_block_chunk_sql_render.';
