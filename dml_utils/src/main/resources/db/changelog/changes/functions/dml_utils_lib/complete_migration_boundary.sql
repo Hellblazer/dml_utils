@@ -20,14 +20,30 @@ BEGIN
     -- migration_boundary_time_order_check and abort an already-executed chunk.
     l_completed_at := pg_catalog.clock_timestamp();
 
-    UPDATE dml_utils_data.migration_boundary
-    SET started_at    = LEAST(i_started_at, l_completed_at),
-        completed_at  = l_completed_at,
-        rows_affected = i_rows_affected
-    WHERE run_id = i_run_id
-      AND boundary_no = i_boundary_no
-      AND completed_at IS NULL
-      AND cancelled_at IS NULL;
+    -- Complete the boundary and increment this worker's progress shard in one
+    -- data-modifying CTE statement. The shard insert consumes the updated row, so
+    -- a miss on the pending/cancelled guard produces no shard write and ROW_COUNT
+    -- stays 0; a second completion never double-increments. Keeping this in one
+    -- statement avoids a separate UPDATE + INSERT round trip in every chunk
+    -- transaction while preserving the boundary guard and shard atomicity.
+    WITH completed AS (
+        UPDATE dml_utils_data.migration_boundary AS boundary
+        SET started_at    = LEAST(i_started_at, l_completed_at),
+            completed_at  = l_completed_at,
+            rows_affected = i_rows_affected
+        WHERE boundary.run_id = i_run_id
+          AND boundary.boundary_no = i_boundary_no
+          AND boundary.completed_at IS NULL
+          AND boundary.cancelled_at IS NULL
+        RETURNING boundary.run_id, boundary.boundary_no
+    )
+    INSERT INTO dml_utils_data.migration_run_worker_progress AS progress
+        (run_id, worker_pid, completed_chunks, rows_affected)
+    SELECT i_run_id, pg_catalog.pg_backend_pid(), 1, i_rows_affected
+    FROM completed
+    ON CONFLICT (run_id, worker_pid) DO UPDATE
+        SET completed_chunks = progress.completed_chunks + 1,
+            rows_affected    = progress.rows_affected + EXCLUDED.rows_affected;
 
     GET DIAGNOSTICS l_updated = ROW_COUNT;
     IF l_updated = 0 THEN
@@ -50,25 +66,17 @@ BEGIN
             USING ERRCODE = 'P0C02';
     END IF;
 
-    -- Keep the worker's own progress shard in the same transaction as the
-    -- boundary completion so they cannot drift, without touching the shared
-    -- migration_run row. The shard key is this backend's PID: live workers
-    -- cannot share it, and a later backend that reuses a finished PID updates
-    -- the same row cumulatively because a completed chunk is never un-completed.
-    -- The ON CONFLICT update is safe even for consecutive completions from the
-    -- same worker (each sees its committed row) and never loses an increment.
-    INSERT INTO dml_utils_data.migration_run_worker_progress AS progress
-        (run_id, worker_pid, completed_chunks, rows_affected)
-    VALUES (i_run_id, pg_catalog.pg_backend_pid(), 1, i_rows_affected)
-    ON CONFLICT (run_id, worker_pid) DO UPDATE
-        SET completed_chunks = progress.completed_chunks + 1,
-            rows_affected    = progress.rows_affected + EXCLUDED.rows_affected;
+    -- The shard key is this backend's PID: live workers cannot share it, and a
+    -- later backend that reuses a finished PID updates the same row cumulatively
+    -- because a completed chunk is never un-completed. The ON CONFLICT update is
+    -- safe even for consecutive completions from the same worker (each sees its
+    -- committed row) and never loses an increment.
 END;
 $$;
 
 COMMENT ON FUNCTION dml_utils_lib.complete_migration_boundary IS
     'Records started_at/completed_at and rows_affected for one pending boundary '
-        'and atomically increments the current worker''s progress shard '
+        'and atomically increments the current worker''s progress shard in the same single statement '
         '(migration_run_worker_progress keyed by pg_backend_pid()) in the same '
         'transaction; the shared migration_run row is never updated per chunk. '
         'The pending/cancelled guards make a second call a P0C02 error without '

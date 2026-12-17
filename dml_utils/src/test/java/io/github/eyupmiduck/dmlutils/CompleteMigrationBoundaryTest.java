@@ -112,6 +112,32 @@ class CompleteMigrationBoundaryTest extends PostgresTestBase {
     }
 
     /**
+     * A second completion of the same boundary raises P0C02 and leaves both the
+     * recorded row count and the worker shard unchanged, so the combined
+     * boundary/shard statement never double-counts.
+     */
+    @Test
+    void rejectsASecondCompletionWithoutChangingTheShard() {
+        seedBigint(1, 2, 3);
+        long runId = populate();
+        Routines.completeMigrationBoundary(dsl.configuration(), runId, 0L,
+                OffsetDateTime.now(), 3L);
+
+        assertSqlState("P0C02", () -> Routines.completeMigrationBoundary(
+                dsl.configuration(), runId, 0L, OffsetDateTime.now(), 7L));
+
+        ShardTotals shards = shardTotals(runId);
+        assertEquals(1L, shards.completedChunks(), "the shard increments once");
+        assertEquals(3L, shards.rowsAffected(), "the second call must not add rows");
+        assertEquals(3L, dsl.select(MIGRATION_BOUNDARY.ROWS_AFFECTED)
+                        .from(MIGRATION_BOUNDARY)
+                        .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
+                        .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
+                        .fetchOne(MIGRATION_BOUNDARY.ROWS_AFFECTED),
+                "the boundary keeps the first recorded count");
+    }
+
+    /**
      * A future started_at is clamped to the completion timestamp, so the
      * boundary completes, only the worker's own progress shard advances, and the
      * shared migration_run counters stay untouched until finalization.

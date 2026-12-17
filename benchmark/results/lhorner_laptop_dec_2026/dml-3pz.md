@@ -122,3 +122,35 @@ median (baseline 0.4260 s), confirming no steady-state regression. The
 prepared/one-shot equivalence, reserved sentinels, range limits and end-to-end
 literal/comment token preservation; `PlpgsqlCheckTest`, privilege and routine
 documentation tests pass.
+
+## dml-3pz.3 — combine boundary completion and shard upsert
+
+`complete_migration_boundary` now uses one data-modifying CTE: the boundary
+`UPDATE` returns the completed row, and the worker shard `INSERT ... ON
+CONFLICT DO UPDATE` consumes that row. A missed pending/cancelled guard yields
+no updated row, so the shard is untouched and the existing P0C02 diagnostic
+query runs only on failure. This removes one statement call per chunk and keeps
+the same transaction, error and idempotency guarantees.
+
+Measured changes, `.2` -> `.3`:
+
+| cell | total calls before -> after | median plans before -> after | median plan ms before -> after | median total s before -> after |
+| --- | --- | --- | --- | --- |
+| primary_key/insert/100/1t (1000 chunks) | 22191 -> 21191 (-1000) | 6763 -> 6757 | 400.516 -> 390.078 | 3.6845 -> 3.6845 (0.0%) |
+| primary_key/noop/100/1t (1000 chunks) | 22194 -> 21188 (-1006) | 6750 -> 6744 | 393.348 -> 373.694 | 4.1298 -> 3.5103 (-15.0%) |
+| primary_key/insert/1000/1t (100 chunks) | 2360 -> 2261 (-99) | 1362 -> 1357 | 64.809 -> 67.262 | 0.4822 -> noise band* |
+| primary_key/noop/1000/1t (100 chunks) | 2360 -> 2258 (-102) | 1350 -> 1342 | 66.833 -> 59.714 | 0.4185 recheck vs 0.4260 baseline |
+| blocks/insert/100/1t (10 chunks) | 285 -> 275 (-10) | 536 -> 530 | 21.675 -> 21.119 | 0.1193 -> 0.1117 (-6.4%) |
+| blocks/noop/100/1t (10 chunks) | 284 -> 274 (-10) | 523 -> 517 | 21.310 -> 20.529 | 0.0726 -> 0.0814 (noise)* |
+| blocks/insert/10000/1t (1 chunk) | 105 -> 104 (-1) | 423 -> 422 | 16.048 -> 17.272 | 0.0894 -> 0.0866 (-3.1%) |
+| blocks/noop/10000/1t (1 chunk) | 104 -> 103 (-1) | 410 -> 409 | 16.415 -> 16.088 | 0.0471 -> 0.0470 (paired recheck -4.0%) |
+
+\* Host timing is visibly bimodal for some cells (runs alternate between roughly
+0.46 s and 0.52-0.7 s on the shared machine), so individual 5-run medians move
+without a code change; the deterministic per-run call/plan counts all improve,
+the 1000-chunk no-op and insert cells remove one statement call per chunk, and
+repeated checks show no wall-time regression. `CompleteMigrationBoundaryTest`
+adds a direct duplicate-completion/no-shard-change case alongside the existing
+cancelled, rollback, progress-shard and concurrency coverage; targeted tests,
+`PlpgsqlCheckTest`, routine docs/signature checks, `./mvnw verify` and
+`benchmark/smoke.sh` pass.

@@ -834,13 +834,14 @@ RETURNS void
 `SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`. Marks a claimed
 boundary complete with its row count, clamping `i_started_at` to the completion
 timestamp if a clock-skewed caller supplies a future start. A second completion
-is refused with `P0C02` without changing the boundary or shard. In the same
-transaction it upserts only the current backend's progress shard (`worker_pid = pg_backend_pid()`) with
-`completed_chunks + 1` and
-`rows_affected + i_rows_affected`; the shared `migration_run` row is not
-touched. A failed chunk rolls boundary, shard and chunk DML back together;
-sequential PID reuse updates the same shard cumulatively because completed
-chunks are never un-completed.
+is refused with `P0C02` without changing the boundary or shard. A single
+data-modifying CTE updates the boundary and upserts only the current backend's
+progress shard (`worker_pid = pg_backend_pid()`) with `completed_chunks + 1`
+and `rows_affected + i_rows_affected` in one statement; the shard insert
+consumes the updated boundary row, so a missed pending/cancelled guard writes
+neither. The shared `migration_run` row is not touched. A failed chunk rolls
+boundary, shard and chunk DML back together; sequential PID reuse updates the
+same shard cumulatively because completed chunks are never un-completed.
 
 ### `dml_utils_lib.complete_migration_run(i_run_id)`
 
