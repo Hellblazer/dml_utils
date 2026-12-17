@@ -57,6 +57,31 @@ class PgBackgroundRequirementsTest extends PostgresTestBase {
     }
 
     /**
+     * A direct call to the thread-limit validator on a fresh session still
+     * verifies pg_background and loads its GUC defaults, so direct callers keep
+     * the clear precondition behavior even though public entry points skip the
+     * duplicate catalog check after loading the defaults themselves.
+     */
+    @Test
+    void directThreadValidatorLoadsPgBackgroundDefaultsOnAFreshSession() throws Exception {
+        try (Connection connection = openTestConnection()) {
+            DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
+            assertNull(context.fetchOne(
+                            "SELECT pg_catalog.current_setting('pg_background.max_workers', true)")
+                    .get(0, String.class),
+                    "a fresh session has not loaded the pg_background GUC yet");
+
+            io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                    .assertThreadsWithinMaxWorkerProcesses(context.configuration(), 1);
+
+            assertNotNull(context.fetchOne(
+                            "SELECT pg_catalog.current_setting('pg_background.max_workers', true)")
+                    .get(0, String.class),
+                    "the direct validator must load pg_background defaults");
+        }
+    }
+
+    /**
      * A scratch database without pg_background halts the first changeset with a
      * clear precondition error before any schema is created; the undefined handle
      * type never surfaces as an opaque migration failure.

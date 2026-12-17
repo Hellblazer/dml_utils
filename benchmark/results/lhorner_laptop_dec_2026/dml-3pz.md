@@ -154,3 +154,37 @@ adds a direct duplicate-completion/no-shard-change case alongside the existing
 cancelled, rollback, progress-shard and concurrency coverage; targeted tests,
 `PlpgsqlCheckTest`, routine docs/signature checks, `./mvnw verify` and
 `benchmark/smoke.sh` pass.
+
+## dml-3pz.4 — deduplicate precondition checks and trim finalization setup
+
+- `assert_threads_within_max_worker_processes` now skips the
+  `assert_pg_background_available` catalog query when a public entry point has
+  already loaded `pg_background.max_workers` in the session; a direct
+  fresh-session call still invokes `assert_pg_background_available` (preserving
+  the clear 0A000/max_workers diagnostics), covered by a new
+  `PgBackgroundRequirementsTest` case.
+- `complete_migration_run` replaces the two finalization statements (delete all
+  shards, insert baseline) with one data-modifying CTE: delete nonzero shards
+  and upsert the `worker_pid = 0` baseline row. Run completion/update semantics,
+  idempotency, cancellation and exact totals are unchanged.
+
+`.3` -> `.4` measurements:
+
+| cell | total plans before -> after | total calls before -> after | median plan ms before -> after | median total s before -> after |
+| --- | --- | --- | --- | --- |
+| blocks/insert/10000/1t | 422 -> 421 | 104 -> 100 | 17.272 -> 17.103 | 0.0866 -> 0.0897 (+3.6%*) |
+| blocks/noop/10000/1t | 409 -> 408 | 103 -> 99 | 16.088 -> 16.259 | 0.0556 -> 0.0457 (-17.9%) |
+| blocks/noop/10000/4t | 409 -> 408 | 103 -> 99 | 16.278 -> 16.384 | 0.0619 -> 0.0487 (-21.3%) |
+| blocks/insert/100/1t | 530 -> 529 | 275 -> 271 | 21.119 -> 22.506 | 0.1117 -> 0.1223 (+9.5%*) |
+| blocks/noop/100/1t | 517 -> 516 | 274 -> 270 | 20.529 -> 21.061 | 0.0814 -> 0.0823 (+1.1%) |
+| primary_key/insert/1000/1t | 1357 -> 1355 | 2261 -> 2256 | 67.262 -> 64.062 | 0.5751 -> 0.4740 (-17.6%) |
+| primary_key/insert/1000/4t | 2256 -> 2255 | 2368 -> 2364 | 101.056 -> 100.653 | 0.2283 -> 0.2196 (-3.8%) |
+| primary_key/noop/1000/1t | 1342 -> 1341 | 2258 -> 2254 | 59.714 -> 61.736 | 0.4163 -> 0.4324 (+3.9%) |
+| primary_key/noop/1000/16t | 5570 -> 5557 | 2795 -> 2791 | 332.002 -> 335.418 | 0.1481 -> 0.1500 (+1.3%) |
+| ordered_key/insert/1000/1t | 1338 -> 1337 | 2231 -> 2227 | 60.104 -> 59.767 | 0.5209 -> 0.4695 (-9.9%) |
+
+\* Within the recurring host noise band; `compare.sh --max-regression-pct 10`
+against both `.3` and the original baseline reports **0 regressions** (all cells
+within 10%, most flat/improved). Every cell removes four to five statements per
+run (one-time duplicate extension check, finalization shard statement merge and
+related setup). `./mvnw verify` and `benchmark/smoke.sh` pass.

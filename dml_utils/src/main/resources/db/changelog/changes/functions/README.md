@@ -857,8 +857,9 @@ with a following boundary) remains incomplete; clears any pause in the same
 update. It derives the exact completed-chunk and rows-affected totals from the
 completed chunk-start `migration_boundary` rows (the terminal high-water boundary
 is not a chunk), writes them to `migration_run` atomically with `completed_at`,
-and replaces every progress shard with one exact reconciliation shard (`worker_pid = 0`). Idempotent, leaves a cancelled
-run unchanged.
+and replaces every progress shard with one exact reconciliation shard
+(`worker_pid = 0`) in one data-modifying CTE statement (delete nonzero shards,
+upsert the baseline). Idempotent, leaves a cancelled run unchanged.
 
 ### `dml_utils_lib.reconcile_migration_run_progress(i_run_id)`
 
@@ -1645,7 +1646,9 @@ RETURNS void
 ```
 
 `VOLATILE`, `SECURITY INVOKER`. Raises `feature_not_supported` (`0A000`) when
-`pg_background` 2.0+ is not installed in schema `public`, and
+`pg_background` 2.0+ is not installed in schema `public` (on a fresh session it
+validates the extension and loads its GUC defaults; when a public entry point
+already loaded `pg_background.max_workers`, that catalog check is skipped), and
 `invalid_parameter_value` (`22023`) when the requested worker count exceeds
 `max_worker_processes` or `pg_background.max_workers`. It is shared by
 `run_migration_chunks` (`resolve_migration_run`) and

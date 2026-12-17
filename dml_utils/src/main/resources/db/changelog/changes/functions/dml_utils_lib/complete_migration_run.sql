@@ -62,14 +62,21 @@ BEGIN
     -- Replace any per-worker or stale shards with one exact reconciliation
     -- shard in the same transaction as the finalized run totals, so progress
     -- and summary reads agree with completed_at even if earlier shards were
-    -- stale or missing.
-    DELETE
-    FROM dml_utils_data.migration_run_worker_progress
-    WHERE run_id = i_run_id;
-
-    INSERT INTO dml_utils_data.migration_run_worker_progress
+    -- stale or missing. Deleting nonzero shards and upserting the baseline in
+    -- one data-modifying CTE keeps this to one statement on the finalization
+    -- path while preserving the single-row invariant.
+    WITH removed AS (
+        DELETE
+        FROM dml_utils_data.migration_run_worker_progress AS progress
+        WHERE progress.run_id = i_run_id
+          AND progress.worker_pid <> 0
+    )
+    INSERT INTO dml_utils_data.migration_run_worker_progress AS progress
         (run_id, worker_pid, completed_chunks, rows_affected)
-    VALUES (i_run_id, 0, l_completed_chunks, l_rows_affected);
+    VALUES (i_run_id, 0, l_completed_chunks, l_rows_affected)
+    ON CONFLICT (run_id, worker_pid) DO UPDATE
+        SET completed_chunks = EXCLUDED.completed_chunks,
+            rows_affected    = EXCLUDED.rows_affected;
 END;
 $$;
 
@@ -79,7 +86,7 @@ COMMENT ON FUNCTION dml_utils_lib.complete_migration_run IS
         'chunk-start boundary remains, clearing any pause. It derives the exact '
         'completed-chunk and rows-affected totals from completed chunk-start '
         'migration_boundary rows, writes them to migration_run atomically with '
-        'completed_at, and replaces every progress shard with one exact '
+        'completed_at, and in one statement replaces every progress shard with one exact '
         'reconciliation shard (worker_pid = 0); the boundary calculation guard '
         'keeps an uncalculated partition-wise run from completing as 0 of 0. '
         'Idempotent, leaves a cancelled run unchanged. SECURITY DEFINER so the '
