@@ -199,10 +199,11 @@ reconciliation and finalization helpers whose `search_path` is pinned to
   chunk transaction; the shared `migration_run` row is untouched per chunk.
   Workers no longer queue on the same tuple/transactionid while holding a chunk
   snapshot. The post-fix sweep (`dml-kwh.9`, see
-  [`worker-progress-shards.md`](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md))
+  [
+  `worker-progress-shards.md`](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md))
   measured zero sampled lock waiters (including `migration_run` tuple and
-  transactionid waits) in all 180 runs, bounded worker snapshot durations
-  (max 41.3 ms overall; 9.9 ms at 16 threads), and 16-thread `primary_key` total
+  transactionid waits) in all 180 runs, bounded worker snapshot durations (max 41.3 ms overall; 9.9 ms at 16 threads),
+  and 16-thread `primary_key` total
   speedups of 1.21x-5.39x over the first after sweep with no regression at
   1-thread fixed overhead or 10,000-row `insert`.
 - Schema changes are additive: new table, comments, set_updated_at trigger,
@@ -223,5 +224,6 @@ reconciliation and finalization helpers whose `search_path` is pinned to
 
 - [ADR 0007: Chunk execution in long-lived `pg_background` workers](0007-chunk-execution-in-long-lived-workers.md)
 - [PR #297 after sweep](../../benchmark/results/lhorner_laptop_dec_2026/fixed_overhead/after.md)
-- [Post-fix sweep (`dml-kwh.9`)](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
+- [Post-fix sweep (
+  `dml-kwh.9`)](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
 - Beads `dml-kwh`, `dml-azl.13` and `dml-kwh.11`

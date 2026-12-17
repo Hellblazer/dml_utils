@@ -849,9 +849,9 @@ completed chunk-start `migration_boundary` rows, discarding any stale or partial
 progress shards in the same transaction. A run created under the sharded
 protocol already has its zero baseline row, so this is a no-op; concurrent calls
 serialize on the `migration_run` row and only one writes. Called when resuming a
-run and by the coordinator before launching workers, so an upgraded legacy run
-becomes shard-backed without double counting across attempts, thread changes or
-PID reuse.
+run and by the coordinator before launching workers when the baseline shard is
+missing, so an upgraded legacy run becomes shard-backed without double counting
+across attempts, thread changes or PID reuse.
 
 ### `dml_utils_lib.mark_migration_run_cancelled(i_run_id)`
 
@@ -1377,10 +1377,11 @@ RETURNS void
 (`22023`) unless `i_sql_text` is one statement (delegating to
 `assert_single_statement`), contains no reserved substitution character (chr (1)/chr (2)), and contains
 `<driving_table>` and `<chunking_clause>` exactly once
-each in **executable SQL**. Tokens are counted on `mask_sql_non_code`'s text, so
-occurrences only inside comments, string literals, quoted identifiers or
-dollar-quoted bodies do not satisfy the contract; the renderers preserve them
-instead of substituting them.
+each in **executable SQL**. Templates without quote, comment or dollar-quote
+syntax take a direct fast path (all characters are executable SQL); otherwise
+tokens are counted on `mask_sql_non_code`'s text, so occurrences only inside
+comments, string literals, quoted identifiers or dollar-quoted bodies do not
+satisfy the contract; the renderers preserve them instead of substituting them.
 
 ### `dml_utils_lib.mask_sql_non_code(i_sql_text)`
 
@@ -1409,11 +1410,13 @@ RETURNS text
 
 `STABLE`, `SECURITY INVOKER`, with `search_path` and
 `standard_conforming_strings = on` pinned. Replaces `<driving_table>` and
-`<chunking_clause>` only at code-state positions (using `mask_sql_non_code`);
-occurrences inside comments, string literals, quoted identifiers and
-dollar-quoted bodies are copied unchanged. Used by `prepare_chunk_sql_render` and
-`render_block_chunk_sql` so validation and rendering share one lexical definition
-of code.
+`<chunking_clause>` only at code-state positions. Templates without quote,
+comment or dollar-quote syntax use plain replacements directly; otherwise
+positions are derived from `mask_sql_non_code`. Occurrences inside comments,
+string literals, quoted identifiers and dollar-quoted bodies are copied
+unchanged. Used by `prepare_chunk_sql_render` and `render_block_chunk_sql` (the
+latter also has an equivalent inline fast path for simple templates) so
+validation and rendering share one lexical definition of code.
 
 ### `dml_utils_lib.assert_migration_leaf_key_collations(i_run_id, i_schema_name, i_table_name)`
 

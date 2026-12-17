@@ -89,14 +89,12 @@ BEGIN
             USING ERRCODE = 'P0002';
     END IF;
 
-    -- Fail closed before preparing the render context if a key column's
-    -- collation no longer matches the snapshot the boundaries were built under.
-    PERFORM dml_utils_lib.assert_migration_run_key_collations(i_run_id => i_run_id);
-
     -- The worker prepares the render context once and reuses it for every chunk
     -- of its assigned leaves; this is the same run-invariant context the
     -- coordinator used to prepare. A blocks run has no key context and validates
-    -- the template once here.
+    -- the template once here. For key strategies migration_run_boundary_key
+    -- checks the stored key and its collations before returning it, so the
+    -- worker does not repeat that check (blocks runs have no key snapshot).
     IF l_chunk_by = 'blocks' THEN
         l_key_columns := ARRAY ['ctid']::name[];
         l_key_kinds := ARRAY ['bigint']::text[];

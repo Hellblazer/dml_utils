@@ -11,7 +11,8 @@ Post-implementation real-routine benchmark: [
 `noop` chunks (-78%, criterion met) and 4.36x lower total time, with the
 high-thread `backend_xmin` contention miss explained in a follow-up (`dml-azl.13`)
 and resolved by ADR 0008's
-[post-fix sweep (`dml-kwh.9`)](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
+[post-fix sweep (
+`dml-kwh.9`)](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
 (zero sampled `migration_run` lock waits; 16-thread `primary_key` totals improved
 1.21x-5.39x over `after.md`). The stripped-down probe measurements
 in ADR 0007 show the
@@ -412,7 +413,8 @@ The design probe numbers are in [ADR 0007](../adr/0007-chunk-execution-in-long-l
 The follow-up fix for the shared completion-row contention measured in the
 post-implementation sweep is recorded in
 [ADR 0008: Boundary-authoritative progress with sharded worker counters](../adr/0008-boundary-authoritative-progress.md);
-its [post-fix benchmark sweep (`dml-kwh.9`)](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
+its [post-fix benchmark sweep (
+`dml-kwh.9`)](../../benchmark/results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
 records the contention removal and remaining limits.
 
 ## Suggested work items

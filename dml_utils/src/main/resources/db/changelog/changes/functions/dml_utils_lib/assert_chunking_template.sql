@@ -28,16 +28,32 @@ BEGIN
             USING ERRCODE = '22023';
     END IF;
 
-    -- The run path executes the template with dynamic SQL, which runs every
-    -- statement in a multi-statement string. Reject anything other than one
-    -- statement before the tokens or the run are considered.
-    PERFORM dml_utils_lib.assert_single_statement(i_sql_text => i_sql_text);
+    -- Fast path: without quotes, dollar quotes, comments, semicolons or
+    -- reserved sentinels, every character is executable SQL and the text holds
+    -- at most one statement. Avoiding the lexical scanner helpers on the common
+    -- hot path keeps their PL/pgSQL compilation off every fresh run session.
+    IF pg_catalog.btrim(i_sql_text, E' \t\n\r\f\v') <> ''
+        AND pg_catalog.strpos(i_sql_text, '''') = 0
+        AND pg_catalog.strpos(i_sql_text, '"') = 0
+        AND pg_catalog.strpos(i_sql_text, '$') = 0
+        AND pg_catalog.strpos(i_sql_text, ';') = 0
+        AND pg_catalog.strpos(i_sql_text, '--') = 0
+        AND pg_catalog.strpos(i_sql_text, '/*') = 0
+    THEN
+        l_code := i_sql_text;
+    ELSE
+        -- The run path executes the template with dynamic SQL, which runs every
+        -- statement in a multi-statement string. Reject anything other than one
+        -- statement before the tokens or the run are considered.
+        PERFORM dml_utils_lib.assert_single_statement(i_sql_text => i_sql_text);
 
-    -- Count the tokens only in executable SQL. mask_sql_non_code preserves
-    -- character positions and replaces comments, literals, quoted identifiers
-    -- and dollar-quoted bodies with spaces, so a token mentioned in a comment
-    -- or data cannot satisfy the contract or be rewritten by the renderer.
-    l_code := dml_utils_lib.mask_sql_non_code(i_sql_text => i_sql_text);
+        -- Count the tokens only in executable SQL. mask_sql_non_code preserves
+        -- character positions and replaces comments, literals, quoted
+        -- identifiers and dollar-quoted bodies with spaces, so a token
+        -- mentioned in a comment or data cannot satisfy the contract or be
+        -- rewritten by the renderer.
+        l_code := dml_utils_lib.mask_sql_non_code(i_sql_text => i_sql_text);
+    END IF;
 
     l_probe := pg_catalog.replace(l_code, l_driving_table_token, '');
     l_driving_table_count :=

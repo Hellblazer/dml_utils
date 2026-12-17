@@ -74,11 +74,24 @@ BEGIN
 
     -- Replace each token in executable SQL with its sentinel first, then expand
     -- the sentinels. Tokens inside comments or literals stay data, and the
-    -- substituted values are inserted last and are never re-scanned.
-    l_rendered := dml_utils_lib.replace_sql_code_tokens(
-            i_sql_text => i_sql_text,
-            i_driving_table_replacement => l_driving_table_sentinel,
-            i_chunking_clause_replacement => l_chunking_clause_sentinel);
+    -- substituted values are inserted last and are never re-scanned. Without
+    -- quote, comment or dollar-quote syntax every position is executable SQL;
+    -- doing the replacements here avoids compiling the scanner helper in every
+    -- fresh blocks worker.
+    IF pg_catalog.strpos(i_sql_text, '''') = 0
+        AND pg_catalog.strpos(i_sql_text, '"') = 0
+        AND pg_catalog.strpos(i_sql_text, '$') = 0
+        AND pg_catalog.strpos(i_sql_text, '--') = 0
+        AND pg_catalog.strpos(i_sql_text, '/*') = 0
+    THEN
+        l_rendered := pg_catalog.replace(i_sql_text, '<driving_table>', l_driving_table_sentinel);
+        l_rendered := pg_catalog.replace(l_rendered, '<chunking_clause>', l_chunking_clause_sentinel);
+    ELSE
+        l_rendered := dml_utils_lib.replace_sql_code_tokens(
+                i_sql_text => i_sql_text,
+                i_driving_table_replacement => l_driving_table_sentinel,
+                i_chunking_clause_replacement => l_chunking_clause_sentinel);
+    END IF;
     l_rendered := pg_catalog.replace(l_rendered, l_driving_table_sentinel, l_driving_table);
     l_rendered := pg_catalog.replace(l_rendered, l_chunking_clause_sentinel, l_chunking_clause);
 
