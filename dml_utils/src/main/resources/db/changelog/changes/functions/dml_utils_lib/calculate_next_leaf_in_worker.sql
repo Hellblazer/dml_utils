@@ -11,7 +11,9 @@ DECLARE
     l_ordinal        integer;
     l_leaf_ordinal   integer;
     l_info           public.pg_background_result_info;
-    l_error          public.pg_background_error;
+    l_error_sqlstate text;
+    l_error_message  text;
+    l_unknown_outcome boolean := false;
     l_record_outcome record;
 BEGIN
     -- One leaf per worker transaction: calculate_migration_leaf claims the first
@@ -57,15 +59,30 @@ BEGIN
 
     IF COALESCE(l_info.has_error, false) THEN
         BEGIN
-            l_error := public.pg_background_error_info(
-                    l_handle.pid, l_handle.cookie);
+            SELECT error.sqlstate, error.message
+            INTO l_error_sqlstate, l_error_message
+            FROM public.pg_background_error_info(
+                    l_handle.pid, l_handle.cookie) AS error;
         EXCEPTION
             -- A cancel here must not replace the worker's own error, which is
             -- re-raised below; the fallbacks in the recording call still work.
             WHEN QUERY_CANCELED OR OTHERS THEN
-                l_error := NULL;
+                l_error_sqlstate := NULL;
+                l_error_message := NULL;
         END;
+        l_error_sqlstate := COALESCE(l_error_sqlstate, 'XX000');
+        l_error_message := COALESCE(l_error_message, 'worker failed');
+    ELSIF l_info.completed IS NOT TRUE OR l_info.finished_at IS NULL THEN
+        -- A worker killed without redirecting a result (for example by
+        -- transaction_timeout) reports completed = true, has_error = false and
+        -- finished_at = NULL. It did not deliver a result, so treat it as a
+        -- synthetic failure instead of falling through to pg_background_result.
+        l_unknown_outcome := true;
+        l_error_sqlstate := 'XX000';
+        l_error_message := 'worker ended without an outcome';
+    END IF;
 
+    IF l_error_sqlstate IS NOT NULL THEN
         -- The failed leaf transaction rolled back its claim, so the first
         -- non-calculated leaf is the one it claimed. Record the error on the
         -- manifest in its own worker transaction before re-raising.
@@ -85,14 +102,21 @@ BEGIN
                 INTO l_record_outcome
                 FROM public.pg_background_run(pg_catalog.format(
                         'SELECT dml_utils_lib.record_migration_leaf_error(%L, %L, %L, %L)',
-                        i_run_id, l_leaf_ordinal,
-                        COALESCE(l_error.sqlstate, 'XX000'),
-                        COALESCE(l_error.message, 'worker failed'))
+                        i_run_id, l_leaf_ordinal, l_error_sqlstate, l_error_message)
                      ) AS outcome;
 
                 -- Do not raise: the original worker SQLSTATE is re-raised below.
+                -- Verify the persisted effect too, because a worker that dies
+                -- without an outcome still reports completed = true and no error.
                 IF NOT COALESCE(l_record_outcome.completed, false)
                     OR COALESCE(l_record_outcome.has_error, false)
+                    OR NOT EXISTS (SELECT 1
+                                   FROM dml_utils_data.migration_run_leaf AS leaf
+                                   WHERE leaf.run_id = i_run_id
+                                     AND leaf.leaf_ordinal = l_leaf_ordinal
+                                     AND leaf.state = 'failed'
+                                     AND leaf.error_sqlstate = l_error_sqlstate
+                                     AND leaf.error_message = l_error_message)
                 THEN
                     RAISE WARNING
                         'could not record the failure of leaf % of run %: % (%)',
@@ -108,6 +132,15 @@ BEGIN
                         l_leaf_ordinal, i_run_id, SQLERRM, SQLSTATE;
             END;
         END IF;
+    END IF;
+
+    IF l_unknown_outcome THEN
+        PERFORM dml_utils_lib.cleanup_background_worker(
+                i_pid => l_handle.pid::dml_utils_data.positive_integer,
+                i_cookie => l_handle.cookie::dml_utils_data.non_null_bigint,
+                i_cancel => false);
+        RAISE EXCEPTION 'leaf calculation worker for run % ended without an outcome', i_run_id
+            USING ERRCODE = 'XX000';
     END IF;
 
     -- Consume the result. On the error path this re-raises the worker's SQLSTATE;
@@ -138,7 +171,9 @@ COMMENT ON FUNCTION dml_utils_lib.calculate_next_leaf_in_worker IS
         'left). A worker-reported failure is recorded on the manifest in its own '
         'worker transaction before the worker error is re-raised; a wait or '
         'result-materialisation failure cancels/detaches the handle without '
-        'blaming an unattempted leaf. QUERY_CANCELED is caught explicitly (WHEN '
+        'blaming an unattempted leaf. A worker that ends without an outcome '
+        '(finished_at IS NULL and no reported error) is recorded as a synthetic '
+        'XX000 failure and detached before raising. QUERY_CANCELED is caught explicitly (WHEN '
         'OTHERS does not catch it) in the wait, result-info and result handlers '
         'and their cleanups, so a cancel still detaches the handle and cannot mask '
         'the worker''s error.';
