@@ -16,6 +16,7 @@ Everything needed to reproduce a run lives in this directory.
 - [Fixed per-chunk overhead baseline](results/lhorner_laptop_dec_2026/fixed_overhead/fixed-overhead.md)
 - [Worker-pool after sweep](results/lhorner_laptop_dec_2026/fixed_overhead/after.md)
 - [Boundary-authoritative progress post-fix sweep](results/lhorner_laptop_dec_2026/worker_progress_shards/worker-progress-shards.md)
+- [dml-3pz planning and overhead follow-ups](results/lhorner_laptop_dec_2026/dml-3pz.md)
 
 The design decisions and measured outcomes are described in
 [ADR 0007](../docs/adr/0007-chunk-execution-in-long-lived-workers.md) and

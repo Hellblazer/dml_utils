@@ -188,3 +188,32 @@ against both `.3` and the original baseline reports **0 regressions** (all cells
 within 10%, most flat/improved). Every cell removes four to five statements per
 run (one-time duplicate extension check, finalization shard statement merge and
 related setup). `./mvnw verify` and `benchmark/smoke.sh` pass.
+
+## dml-3pz.6 — consolidate duplicated lexical SQL scanners
+
+`scan_sql_lexical` is now the single PL/pgSQL lexical state machine shared by
+`mask_sql_non_code` and `assert_single_statement`. It returns the
+length-preserving mask, final lexical state, `o_has_statement` and the first
+statement-protocol error in historical scan order; the two public wrappers
+raise the same `22023` messages/hints and preserve string/E-string, dollar-quote
+(including non-ASCII/digit tags), quoted-identifier `""`, nested block comment,
+CR/LF line-comment and trailing-code semantics. Literal-bearing lexical
+templates now compile one scanner instead of two.
+
+Measured pre-`.6` (`.4`) -> `.6` on a literal/comment-bearing blocks insert
+template (`literal value` and `/* keep comment */` in the template):
+
+| cell | median plans before -> after | median plan ms before -> after | median total s before -> after |
+| --- | --- | --- | --- |
+| blocks/literal-insert/100/1t | 745 -> 680 (-8.7%) | 29.147 -> 27.159 (-6.8%) | 0.1692 -> 0.1310 (-22.5%) |
+| blocks/literal-insert/10000/1t | 636 -> 571 (-10.2%) | 21.377 -> 21.707 (+1.5%*) | 0.1005 -> 0.0996 (-0.9%) |
+
+\* Plan-time measurement noise; plan count and total time improve. The standard
+profile cells (quoted/simple templates that bypass the lexical scanner) are
+effectively unchanged: `compare.sh --max-regression-pct 10` against `.4`
+reports **0 regressions** (plans within 0-1 per cell, all timing ratios
+0.894x-1.033x). All `AssertSingleStatementTest`, `TemplateValidationTest`,
+render, documentation, signature, privilege and `plpgsql_check` tests pass.
+`./mvnw verify` and `benchmark/smoke.sh` pass.
+
+The async-commit option remains deferred in `dml-azl.10`.

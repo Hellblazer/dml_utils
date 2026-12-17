@@ -376,6 +376,8 @@ GRANT EXECUTE ON FUNCTION dml_utils_lib.build_function_chunk_template(
     ) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_chunking_template(dml_utils_data.non_null_text) FROM public;
 GRANT EXECUTE ON FUNCTION dml_utils_lib.assert_chunking_template(dml_utils_data.non_null_text) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.scan_sql_lexical(dml_utils_data.non_null_text) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.scan_sql_lexical(dml_utils_data.non_null_text) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.assert_single_statement(dml_utils_data.non_null_text) FROM public;
 GRANT EXECUTE ON FUNCTION dml_utils_lib.assert_single_statement(dml_utils_data.non_null_text) TO dml_utils_caller;
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.mask_sql_non_code(dml_utils_data.non_null_text) FROM public;

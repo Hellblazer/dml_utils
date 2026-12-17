@@ -1415,6 +1415,27 @@ occurrences only inside comments, string literals, quoted identifiers or
 dollar-quoted bodies do not satisfy the contract; the renderers preserve them
 instead of substituting them.
 
+### `dml_utils_lib.scan_sql_lexical(i_sql_text)`
+
+```sql
+i_sql_text dml_utils_data.non_null_text
+RETURNS record
+    (o_mask text, o_state text, o_has_statement boolean,
+     o_statement_error text)
+```
+
+`IMMUTABLE`, `SECURITY INVOKER`, with `search_path` and
+`standard_conforming_strings = on` pinned. The shared lexical scanner behind
+`assert_single_statement` and `mask_sql_non_code`: walks comments, single-quoted
+literals (including `E'...'` escapes), quoted identifiers, nested block comments
+and dollar-quoted bodies once and returns the length-preserving code mask
+(`o_mask`), the final lexical state (`o_state`, one of `code`, `single_quote`,
+`double_quote`, `dollar_quote`, `line_comment` or `block_comment`), whether any
+statement code was seen (`o_has_statement`), and the first statement-protocol
+error in scan order (`second_terminator` or `trailing_code`, else NULL). The
+public wrappers raise the exact `22023` diagnostics; the scanner itself does not
+raise on unterminated constructs.
+
 ### `dml_utils_lib.mask_sql_non_code(i_sql_text)`
 
 ```sql
@@ -1426,10 +1447,10 @@ RETURNS text
 `standard_conforming_strings = on` pinned. Replaces every character that is not
 executable SQL (comments, single-quoted literals including `E'...'`, quoted
 identifiers and dollar-quoted bodies) with a space while preserving the text's
-length and character positions. Rejects text ending inside an unterminated
-literal, quoted identifier, dollar-quoted body or block comment with `22023`.
-Used by `assert_chunking_template`, `replace_sql_code_tokens` and the filter
-validator.
+length and character positions, using the shared `scan_sql_lexical` state
+machine. Rejects text ending inside an unterminated literal, quoted identifier,
+dollar-quoted body or block comment with `22023`. Used by
+`assert_chunking_template`, `replace_sql_code_tokens` and the filter validator.
 
 ### `dml_utils_lib.replace_sql_code_tokens(i_sql_text, i_driving_table_replacement, i_chunking_clause_replacement)`
 
@@ -1489,19 +1510,20 @@ RETURNS void
 ```
 
 `IMMUTABLE`, `SECURITY INVOKER`. Raises `invalid_parameter_value` (`22023`)
-unless `i_sql_text` is a single statement. The scan is lexical, so a semicolon
-separates statements only outside a quoted literal, a quoted identifier, a
-dollar-quoted body or a (nested) comment; a terminator followed by only
-whitespace and comments is accepted, so a trailing semicolon is allowed. A `$`
-that continues an identifier is text, not a dollar-quote opener, and a tag may
-contain non-ASCII characters as PostgreSQL allows (the check uses code points,
-not a locale-dependent character class). Text with no statement, and text that
-ends inside an unterminated literal, quoted identifier, dollar-quoted body or
-block comment, is rejected too. It reads `standard_conforming_strings` so
-backslash escapes are scanned with `standard_conforming_strings = on`
-semantics; `explain_query_plan` pins that setting so the guard and its
-`EXECUTE` agree. Used by `explain_query_plan`, because PL/pgSQL's `EXECUTE`
-would otherwise run the statements that follow the first one.
+unless `i_sql_text` is a single statement. It uses the shared
+`scan_sql_lexical` state machine, so a semicolon separates statements only
+outside a quoted literal, a quoted identifier, a dollar-quoted body or a
+(nested) comment; a terminator followed by only whitespace and comments is
+accepted, so a trailing semicolon is allowed. A `$` that continues an identifier
+is text, not a dollar-quote opener, and a tag may contain non-ASCII characters
+as PostgreSQL allows (the check uses code points, not a locale-dependent
+character class). Text with no statement, and text that ends inside an
+unterminated literal, quoted identifier, dollar-quoted body or block comment, is
+rejected too with the scanner's exact `22023` messages and error precedence.
+Backslash escapes are scanned with `standard_conforming_strings = on` semantics;
+`explain_query_plan` pins that setting so the guard and its `EXECUTE` agree. Used
+by `explain_query_plan`, because PL/pgSQL's `EXECUTE` would otherwise run the
+statements that follow the first one.
 
 ###
 
