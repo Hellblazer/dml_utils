@@ -28,6 +28,26 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
     }
 
     /**
+     * Simple double-quoted identifiers (including escaped {@code ""} quotes)
+     * stay on the fast path: tokens inside them are data and are preserved,
+     * while the real driving-table and chunking-clause tokens are replaced.
+     */
+    @Test
+    void preservesTokensInsideDoubleQuotedIdentifiers() {
+        String template = "INSERT INTO \"bench\"\"schema\".\"bench_target\""
+                + " (\"k1\", \"<chunking_clause>\")"
+                + " SELECT t.k1, \"<driving_table>\" FROM <driving_table> WHERE <chunking_clause>";
+
+        String sql = Routines.renderBlockChunkSql(dsl.configuration(), template,
+                PUBLIC_SCHEMA, "some_table", "t", 0L, 10L);
+
+        assertEquals("INSERT INTO \"bench\"\"schema\".\"bench_target\""
+                + " (\"k1\", \"<chunking_clause>\")"
+                + " SELECT t.k1, \"<driving_table>\" FROM public.some_table t"
+                + " WHERE ((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(10,0)'::tid))", sql);
+    }
+
+    /**
      * A NULL, reversed or empty block range is rejected with {@code 22023}.
      */
     @Test

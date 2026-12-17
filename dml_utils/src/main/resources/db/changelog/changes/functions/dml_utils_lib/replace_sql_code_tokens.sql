@@ -21,14 +21,19 @@ DECLARE
     l_table_length                   integer;
     l_clause_length                  integer;
     l_output                         text[]  := ARRAY []::text[];
+    l_parts                          text[];
+    l_quoted                         text[];
+    l_quoted_count                   integer;
 BEGIN
-    -- Fast path: with no quote, comment or dollar-quote syntax every position
-    -- is executable SQL, so plain replacements are equivalent and avoid
-    -- compiling the lexical scanner in a fresh worker session. Guard the
-    -- replacements too, so inserting one replacement cannot feed the other
-    -- token replacement (the slow path walks the original positions once).
+    -- Fast path: with no single quote, dollar-quote or comment syntax the only
+    -- non-code constructs can be ordinary double-quoted identifiers (including
+    -- "" escapes). Plain replacements cover the no-quote case, and the quoted
+    -- case replaces tokens only between identifiers and copies the identifiers
+    -- back verbatim. Both avoid compiling the lexical scanner in a fresh worker
+    -- session. Guard the replacements too, so inserting one replacement cannot
+    -- feed the other token replacement (the slow path walks the original
+    -- positions once).
     IF pg_catalog.strpos(i_sql_text, '''') = 0
-        AND pg_catalog.strpos(i_sql_text, '"') = 0
         AND pg_catalog.strpos(i_sql_text, '$') = 0
         AND pg_catalog.strpos(i_sql_text, '--') = 0
         AND pg_catalog.strpos(i_sql_text, '/*') = 0
@@ -37,12 +42,48 @@ BEGIN
         AND pg_catalog.strpos(i_chunking_clause_replacement, '<driving_table>') = 0
         AND pg_catalog.strpos(i_chunking_clause_replacement, '<chunking_clause>') = 0
     THEN
-        RETURN pg_catalog.replace(
-                pg_catalog.replace(i_sql_text,
-                                   '<driving_table>',
-                                   i_driving_table_replacement),
-                '<chunking_clause>',
-                i_chunking_clause_replacement);
+        IF pg_catalog.strpos(i_sql_text, '"') = 0 THEN
+            RETURN pg_catalog.replace(
+                    pg_catalog.replace(i_sql_text,
+                                       '<driving_table>',
+                                       i_driving_table_replacement),
+                    '<chunking_clause>',
+                    i_chunking_clause_replacement);
+        ELSIF pg_catalog.strpos(i_sql_text, ';') = 0 THEN
+            l_parts := pg_catalog.regexp_split_to_array(
+                    i_sql_text, '"(?:[^"]|"")*"');
+            -- An unmatched or unterminated quote remains in a code segment; let
+            -- the lexical path reject it with its usual 22023 diagnostic unless
+            -- every quote is part of a valid double-quoted identifier.
+            IF pg_catalog.strpos(
+                       pg_catalog.array_to_string(l_parts, ''), '"') = 0
+            THEN
+                SELECT pg_catalog.array_agg(match[1])
+                INTO l_quoted
+                FROM pg_catalog.regexp_matches(
+                        i_sql_text, '("(?:[^"]|"")*")', 'g') AS m(match);
+                l_quoted_count := coalesce(
+                        pg_catalog.array_length(l_quoted, 1), 0);
+                l_output := ARRAY []::text[];
+                FOR l_index IN 1..pg_catalog.array_length(l_parts, 1)
+                    LOOP
+                        l_output := pg_catalog.array_append(
+                                l_output,
+                                pg_catalog.replace(
+                                        pg_catalog.replace(
+                                                l_parts[l_index],
+                                                '<driving_table>',
+                                                i_driving_table_replacement),
+                                        '<chunking_clause>',
+                                        i_chunking_clause_replacement));
+                        IF l_index <= l_quoted_count THEN
+                            l_output := pg_catalog.array_append(
+                                    l_output, l_quoted[l_index]);
+                        END IF;
+                    END LOOP;
+                RETURN pg_catalog.array_to_string(l_output, '');
+            END IF;
+        END IF;
     END IF;
 
     -- Replace the template tokens only where they occur in executable SQL.

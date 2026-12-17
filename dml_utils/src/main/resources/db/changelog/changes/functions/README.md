@@ -1405,11 +1405,13 @@ RETURNS void
 (`22023`) unless `i_sql_text` is one statement (delegating to
 `assert_single_statement`), contains no reserved substitution character (chr (1)/chr (2)), and contains
 `<driving_table>` and `<chunking_clause>` exactly once
-each in **executable SQL**. Templates without quote, comment or dollar-quote
-syntax take a direct fast path (all characters are executable SQL); otherwise
-tokens are counted on `mask_sql_non_code`'s text, so occurrences only inside
-comments, string literals, quoted identifiers or dollar-quoted bodies do not
-satisfy the contract; the renderers preserve them instead of substituting them.
+each in **executable SQL**. Templates without single-quote, comment or
+dollar-quote syntax take a direct fast path: ordinary double-quoted identifiers
+(including `""` escapes) are blanked for counting, and every other character is
+executable SQL; otherwise tokens are counted on `mask_sql_non_code`'s text, so
+occurrences only inside comments, string literals, quoted identifiers or
+dollar-quoted bodies do not satisfy the contract; the renderers preserve them
+instead of substituting them.
 
 ### `dml_utils_lib.mask_sql_non_code(i_sql_text)`
 
@@ -1438,12 +1440,16 @@ RETURNS text
 
 `STABLE`, `SECURITY INVOKER`, with `search_path` and
 `standard_conforming_strings = on` pinned. Replaces `<driving_table>` and
-`<chunking_clause>` only at code-state positions. Templates without quote,
-comment or dollar-quote syntax use plain replacements directly; otherwise
-positions are derived from `mask_sql_non_code`. Occurrences inside comments,
-string literals, quoted identifiers and dollar-quoted bodies are copied
-unchanged. Used by `prepare_chunk_sql_render` and `render_block_chunk_sql` (the
-latter also has an equivalent inline fast path for simple templates) so
+`<chunking_clause>` only at code-state positions. Templates without
+single-quote, comment or dollar-quote syntax take a direct fast path: plain
+replacements when there are no double quotes, otherwise tokens are replaced only
+in the code segments between ordinary double-quoted identifiers (including `""`
+escapes), which are copied back verbatim; a semicolon in that quoted path falls
+back to the lexical scanner. Otherwise positions are derived from
+`mask_sql_non_code`. Occurrences inside comments, string literals, quoted
+identifiers and dollar-quoted bodies are copied unchanged. Used by
+`prepare_chunk_sql_render` and `render_block_chunk_sql` (the latter also has an
+equivalent inline fast path for simple and double-quoted templates) so
 validation and rendering share one lexical definition of code.
 
 ### `dml_utils_lib.assert_migration_leaf_key_collations(i_run_id, i_schema_name, i_table_name)`
@@ -2155,7 +2161,11 @@ RETURNS text
 `standard_conforming_strings = on` pinned. Substitutes `<driving_table>` and a
 half-open ctid range for `<chunking_clause>` only at code-state positions (tokens inside comments/literals are
 preserved), for example
-`((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(1000,0)'::tid))`. Every chunk,
+`((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(1000,0)'::tid))`. Templates with
+only ordinary double-quoted identifiers (including `""` escapes) replace tokens
+inline in the code segments without compiling the lexical scanner; single
+quotes, comments, dollar quotes or a quoted semicolon template fall back to
+`replace_sql_code_tokens`. Every chunk,
 including the terminal one, uses a half-open range; the terminal end is the
 one-past-end block count. Rejects a reversed or empty range, an end block above
 `4294967295` (tid's block space) and a reserved substitution character (`22023`);
