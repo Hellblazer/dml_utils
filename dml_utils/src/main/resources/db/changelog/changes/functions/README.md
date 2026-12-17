@@ -2631,6 +2631,34 @@ ordinary function, returns void and takes exactly the primary-key column types i
 key order (`22023` otherwise). `build_function_chunk_template` owns the statement
 text.
 
+### `dml_utils_lib.resolve_explain_chunk_target(i_driving_table_schema_name, i_driving_table_name, i_chunk_by, i_boundary_key_index, i_partition_wise, i_leaf_ordinal, i_reject_blocks)`
+
+```sql
+i_driving_table_schema_name dml_utils_data.non_null_text
+i_driving_table_name        dml_utils_data.non_null_text
+i_chunk_by                  dml_utils_data.chunking_strategy
+i_boundary_key_index        name
+i_partition_wise            dml_utils_data.non_null_boolean
+i_leaf_ordinal              integer
+i_reject_blocks             dml_utils_data.non_null_boolean
+RETURNS record
+    (o_plan_schema_name text, o_plan_table_name text,
+     o_leaf_schema_name text, o_leaf_name text, o_leaf_ordinal integer,
+     o_key_columns name[], o_key_kinds text[])
+```
+
+`VOLATILE`, `SECURITY INVOKER`. Resolves the target shared by
+`dml_utils.explain_migration_chunk` and `dml_utils.explain_migration_chunks`:
+validates the driving schema/table and the strategy/index rule, resolves the
+partition leaf schema/table/ordinal for a partition-wise call (rejecting an
+unknown ordinal or a leaf selector on a non-partition-wise call with `22023`),
+and returns the key columns and kinds for `primary_key`, `ordered_key` or
+`blocks`. With `i_reject_blocks` true a `blocks` strategy is rejected with
+`0A000` before the strategy/index check (the explicit-chunk contract); with it
+false, `blocks` validates a plain heap on the resolved relation and returns
+`ctid`/`bigint` placeholders. The callers validate the template separately with
+`assert_chunking_template`.
+
 ### `dml_utils_lib.explain_block_chunk_plans(i_sql_text, i_schema_name, i_table_name, i_table_alias, i_chunk_size)`
 
 ```sql

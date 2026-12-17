@@ -850,6 +850,24 @@ GRANT EXECUTE ON FUNCTION dml_utils_lib.explain_chunk_plan(
     text[],
     dml_utils_data.non_null_boolean
     ) TO dml_utils_caller;
+REVOKE EXECUTE ON FUNCTION dml_utils_lib.resolve_explain_chunk_target(
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.chunking_strategy,
+    name,
+    dml_utils_data.non_null_boolean,
+    integer,
+    dml_utils_data.non_null_boolean
+    ) FROM public;
+GRANT EXECUTE ON FUNCTION dml_utils_lib.resolve_explain_chunk_target(
+    dml_utils_data.non_null_text,
+    dml_utils_data.non_null_text,
+    dml_utils_data.chunking_strategy,
+    name,
+    dml_utils_data.non_null_boolean,
+    integer,
+    dml_utils_data.non_null_boolean
+    ) TO dml_utils_caller;
 
 REVOKE EXECUTE ON PROCEDURE dml_utils_lib.coordinate_migration_chunks(
     dml_utils_data.non_null_text,
