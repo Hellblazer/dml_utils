@@ -234,8 +234,8 @@ the default per-chunk durability is unchanged (`migration_run.synchronous_commit
 defaults to true/on) and a crash leaves pending boundaries to be redone on
 resume. An unfinished run can opt into `synchronous_commit = off` through the
 entry-point argument or `set_migration_run_synchronous_commit`; the worker then
-sets its session `synchronous_commit` from the stored value. Whole transactions
-(chunk DML plus completion mark) may be lost on a crash and redone on resume,
+sets its session `synchronous_commit` from the stored value. Whole transactions (chunk DML plus completion mark) may be
+lost on a crash and redone on resume,
 external side effects in chunk SQL can repeat, and synchronous standby waits are
 skipped.
 
