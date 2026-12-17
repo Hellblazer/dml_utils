@@ -270,8 +270,8 @@ on resume with a notice (the stored values win).
 so an ordered-key or partition-wise function run works like a template run; the
 function still receives the primary-key columns in key order. `i_max_retries` and
 `i_retry_backoff_ms` seed a new run's transient-retry policy; a resumed run uses
-the stored values. `i_synchronous_commit` seeds the run's commit durability
-(true, the default, keeps durable synchronous commits; false is forwarded to the
+the stored values. `i_synchronous_commit` seeds the run's commit durability (true, the default, keeps durable
+synchronous commits; false is forwarded to the
 worker session as `synchronous_commit = off` with the same crash-durability
 trade-off and resume semantics as `run_migration_chunks`), and a resumed run
 uses the stored value.

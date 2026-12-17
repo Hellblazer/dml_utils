@@ -1385,7 +1385,8 @@ threads, sleep and chunking strategy (the stored values for a resumed run,
 ignoring differing inputs with a notice), whether the run is partition-wise, and
 the effective transient-retry policy and `synchronous_commit` setting (the
 caller's values for a new run; the stored values on resume, where a differing
-input is ignored with a notice), plus the boundary key columns and kinds (the stored ordered-key descriptor for `ordered_key`,
+input is ignored with a notice), plus the boundary key columns and kinds (the stored ordered-key descriptor for
+`ordered_key`,
 the real primary key for
 `primary_key`, or a single `bigint` block number for `blocks`). The lookup
 outcome is materialized in one flag before any other statement, and the whole
