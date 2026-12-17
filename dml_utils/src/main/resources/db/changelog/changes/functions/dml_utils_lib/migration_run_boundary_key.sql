@@ -63,6 +63,22 @@ BEGIN
             OR pg_catalog.cardinality(l_ordered_key_columns) NOT BETWEEN 1 AND 4
             OR pg_catalog.cardinality(l_ordered_key_kinds)
                <> pg_catalog.cardinality(l_ordered_key_columns)
+            OR pg_catalog.array_ndims(l_ordered_key_columns) IS DISTINCT FROM 1
+            OR pg_catalog.array_lower(l_ordered_key_columns, 1) IS DISTINCT FROM 1
+            OR pg_catalog.array_ndims(l_ordered_key_kinds) IS DISTINCT FROM 1
+            OR pg_catalog.array_lower(l_ordered_key_kinds, 1) IS DISTINCT FROM 1
+            OR (CASE
+                    WHEN pg_catalog.array_ndims(l_ordered_key_columns) = 1
+                        THEN pg_catalog.array_position(l_ordered_key_columns, NULL::name) IS NOT NULL
+                    ELSE TRUE
+                    END)
+            OR (CASE
+                    WHEN pg_catalog.array_ndims(l_ordered_key_kinds) = 1
+                        THEN pg_catalog.array_position(l_ordered_key_kinds, NULL::text) IS NOT NULL
+                    ELSE TRUE
+                    END)
+            OR NOT (l_ordered_key_kinds
+                    <@ ARRAY ['bigint', 'text', 'uuid', 'timestamptz', 'bytea']::text[])
         THEN
             RAISE EXCEPTION 'ordered-key run % has no valid stored key descriptor', i_run_id
                 USING ERRCODE = '55000';
@@ -110,8 +126,10 @@ BEGIN
         EXCEPTION
             WHEN undefined_table
                 OR invalid_schema_name
-                OR invalid_parameter_value THEN
-                -- A dropped/renamed table or schema, or a key that became
+                OR invalid_parameter_value
+                OR wrong_object_type
+                OR feature_not_supported THEN
+                -- A dropped/renamed/replaced table or schema, or a key that became
                 -- unusable (no primary key, too many columns, unsupported type),
                 -- is the snapshotted key becoming unusable. Report it as the
                 -- run-state failure rather than leaking the resolver's code. A

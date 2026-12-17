@@ -143,7 +143,9 @@ BEGIN
             EXCEPTION
                 WHEN undefined_table
                     OR invalid_schema_name
-                    OR invalid_parameter_value THEN
+                    OR invalid_parameter_value
+                    OR wrong_object_type
+                    OR feature_not_supported THEN
                     -- No primary key (or more than four columns) is the other
                     -- way the stored key becomes unusable; report it as this
                     -- resume's stable code with the resolver's message.

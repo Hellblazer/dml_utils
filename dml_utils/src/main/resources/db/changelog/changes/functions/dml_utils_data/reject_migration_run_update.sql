@@ -19,13 +19,15 @@ BEGIN
         OR NEW.ordered_key_kinds IS DISTINCT FROM OLD.ordered_key_kinds
         OR NEW.primary_key_columns IS DISTINCT FROM OLD.primary_key_columns
         OR NEW.primary_key_kinds IS DISTINCT FROM OLD.primary_key_kinds
+        OR NEW.primary_key_collations IS DISTINCT FROM OLD.primary_key_collations
+        OR NEW.ordered_key_collations IS DISTINCT FROM OLD.ordered_key_collations
         OR NEW.driving_table_schema_name IS DISTINCT FROM OLD.driving_table_schema_name
         OR NEW.driving_table_name IS DISTINCT FROM OLD.driving_table_name
         OR NEW.driving_table_alias IS DISTINCT FROM OLD.driving_table_alias
         OR NEW.driving_table_relation_filepath IS DISTINCT FROM OLD.driving_table_relation_filepath
     THEN
         RAISE EXCEPTION 'migration_run label, chunk_size, chunk_by, partition_wise, '
-            'key descriptors and driving table are immutable'
+            'key descriptors (including collation snapshots) and driving table are immutable'
             USING ERRCODE = '22023';
     END IF;
 
@@ -148,7 +150,9 @@ COMMENT ON FUNCTION dml_utils_data.reject_migration_run_update IS
     'BEFORE UPDATE trigger that rejects any change to migration_run.label, '
         'migration_run.chunk_size, migration_run.chunk_by, '
         'migration_run.partition_wise, the ordered-key descriptor '
-        '(ordered_key_index, ordered_key_columns, ordered_key_kinds), the driving '
+        '(ordered_key_index, ordered_key_columns, ordered_key_kinds, '
+        'ordered_key_collations), the primary-key descriptor '
+        '(primary_key_columns, primary_key_kinds, primary_key_collations), the driving '
         'table schema/name/alias or the driving table relation filepath. It also '
         'rejects clearing or moving migration_run.started_at once set, rejects a '
         'change to migration_run.manifest_snapshotted_at once set, rejects a '

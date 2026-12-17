@@ -869,6 +869,11 @@ class MigrationTablesTest extends PostgresTestBase {
                 .set(MIGRATION_RUN.ORDERED_KEY_KINDS, new String[]{"bigint"})
                 .where(MIGRATION_RUN.RUN_ID.eq(run))
                 .execute());
+        assertSqlState("22023", () -> dsl.update(MIGRATION_RUN)
+                .set(MIGRATION_RUN.ORDERED_KEY_COLLATIONS,
+                        new String[]{"pg_catalog.C", "pg_catalog.C"})
+                .where(MIGRATION_RUN.RUN_ID.eq(run))
+                .execute());
     }
 
     /**
@@ -1699,6 +1704,10 @@ class MigrationTablesTest extends PostgresTestBase {
                 .execute());
         assertSqlState("22023", () -> dsl.update(MIGRATION_RUN)
                 .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "other")
+                .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                .execute());
+        assertSqlState("22023", () -> dsl.update(MIGRATION_RUN)
+                .set(MIGRATION_RUN.PRIMARY_KEY_COLLATIONS, new String[]{"pg_catalog.C"})
                 .where(MIGRATION_RUN.RUN_ID.eq(runId))
                 .execute());
         assertSqlState("22023", () -> dsl.update(MIGRATION_RUN)
