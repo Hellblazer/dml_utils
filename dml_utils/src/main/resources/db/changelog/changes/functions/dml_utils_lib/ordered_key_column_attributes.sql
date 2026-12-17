@@ -15,6 +15,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.ordered_key_column_attributes(
     LANGUAGE plpgsql
     STABLE
     SECURITY INVOKER
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 DECLARE

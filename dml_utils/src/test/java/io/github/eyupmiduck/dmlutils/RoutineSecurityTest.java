@@ -61,8 +61,11 @@ class RoutineSecurityTest extends RoutineSecurityContract {
     protected Set<String> catalogRoutines() {
         return Set.of(
                 "dml_utils_lib.assert_partitioned_table",
+                "dml_utils_lib.assert_plain_heap",
+                "dml_utils_lib.build_key_render_columns",
                 "dml_utils_lib.ordered_key_attributes_for_index",
-                "dml_utils_lib.populate_single_relation_boundaries");
+                "dml_utils_lib.populate_single_relation_boundaries",
+                "dml_utils_lib.relation_filepath");
     }
 
     /**

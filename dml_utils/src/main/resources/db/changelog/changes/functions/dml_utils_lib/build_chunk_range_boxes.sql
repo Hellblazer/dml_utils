@@ -9,6 +9,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.build_chunk_range_boxes(
     LANGUAGE plpgsql
     STABLE
     SECURITY INVOKER
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 DECLARE
