@@ -13,9 +13,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Verifies {@code dml_utils_lib.assert_migration_leaf_unchanged}: an unchanged
- * manifest leaf passes, while a missing run/leaf, a detached or rebound leaf, a
- * replaced leaf (different OID) and a rewritten blocks heap all fail closed with
- * {@code 55000}.
+ * manifest leaf passes, while a missing leaf ordinal, a detached or rebound
+ * leaf, a replaced leaf (different OID) and a rewritten blocks heap all fail
+ * closed with {@code 55000} (an unknown run reports {@code P0002}).
  */
 class AssertMigrationLeafUnchangedTest extends PartitionTestBase {
 

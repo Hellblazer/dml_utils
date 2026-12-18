@@ -119,14 +119,14 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
     }
 
     /**
-     * The run-row lock serializes two sessions: a second claim waits while the
-     * first session holds its transaction, then claims the next leaf after the
-     * holder commits.
+     * The leaf-row lock serializes two sessions: a second claim waits while the
+     * first session holds the FOR NO KEY UPDATE claim lock on leaf 1, then
+     * reclaims that calculating leaf once the holder commits.
      *
      * @throws Exception if the connections fail
      */
     @Test
-    void serializesTwoSessionsOnTheRunRow() throws Exception {
+    void serializesTwoSessionsOnTheLeafRow() throws Exception {
         long runId = populatePartitionWise("claim-leaf-two-sessions", PARTITIONED_RANGE,
                 TEMPLATE, ChunkingStrategy.primary_key, 2, null);
 
@@ -138,7 +138,7 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
             DSLContext waiterDsl = DSL.using(waiter, SQLDialect.POSTGRES);
 
             assertEquals(1, claimOne(holderDsl, runId).getOLeafOrdinal(),
-                    "the holder claims the first leaf and holds the run row");
+                    "the holder claims the first leaf and holds its leaf-row lock");
 
             // A short timeout makes the serialization visible without hanging.
             setStatementTimeout(waiter, "250ms");
@@ -148,7 +148,7 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
             holder.commit();
             setStatementTimeout(waiter, "5s");
             assertEquals(1, claimOne(waiterDsl, runId).getOLeafOrdinal(),
-                    "a calculating leaf is retryable, so the second session reclaims it");
+                    "a calculating leaf is retryable, so the second session reclaims that leaf");
             waiter.commit();
 
             markCalculated(runId, 1);
@@ -232,11 +232,11 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
      */
     private void markLeaf(long runId, int ordinal, String state, String sqlstate,
                           String message) {
-        // The table checks require no calculated_at, no boundary count and both
-        // error fields only for a failed leaf.
+        // The table checks require calculated_at = NULL and boundary_count = 0
+        // for every non-calculated state, and both error fields only for a
+        // failed leaf.
         dsl.update(MIGRATION_RUN_LEAF)
                 .set(MIGRATION_RUN_LEAF.STATE, state)
-                .set(MIGRATION_RUN_LEAF.BOUNDARY_COUNT, 0L)
                 .set(MIGRATION_RUN_LEAF.ERROR_SQLSTATE, sqlstate)
                 .set(MIGRATION_RUN_LEAF.ERROR_MESSAGE, message)
                 .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))

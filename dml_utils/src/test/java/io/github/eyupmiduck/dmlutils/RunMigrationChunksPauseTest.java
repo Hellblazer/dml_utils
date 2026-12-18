@@ -221,18 +221,18 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
 
 
     /**
-     * Waits until the first chunk has completed and the coordinator is inside the
+     * Waits until the first chunk has completed and a worker is inside the
      * throttle's {@code pg_sleep}, so the pause genuinely interrupts the sleep
      * rather than being seen at the next launch gate. A completed chunk alone does
-     * not prove that: the coordinator may not have reached the sleep yet.
+     * not prove that: the worker may not have reached the sleep yet.
      *
      * @param label the run label
      * @return the run id
-     * @throws InterruptedException if the wait is interrupted
+     * @throws Exception if the probe connection fails or the wait is interrupted
      */
     private long awaitThrottleSleep(String label) throws Exception {
-        // Probe as the owner: the coordinator runs on an owner connection, and
-        // another role cannot read its query text from pg_stat_activity.
+        // Probe as the owner: the worker is launched by the owner connection, and
+        // another role cannot read its state from pg_stat_activity.
         try (Connection probeConnection = openOwnerConnection()) {
             DSLContext probe = DSL.using(probeConnection, SQLDialect.POSTGRES);
             for (int attempt = 0; attempt < 400; attempt++) {
@@ -243,16 +243,16 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
                         && Boolean.TRUE.equals(probe.fetchOne(
                                 "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity AS a"
                                         + " WHERE a.datname = pg_catalog.current_database()"
-                                        + " AND a.application_name = ?"
+                                        + " AND a.application_name LIKE ?"
                                         + " AND a.wait_event = 'PgSleep')",
-                                "dml_utils run " + runId + " worker 1")
+                                "dml_utils run " + runId + " worker %")
                         .get(0, Boolean.class))) {
                     return runId;
                 }
                 Thread.sleep(25);
             }
         }
-        return fail("the coordinator never entered the throttle sleep for " + label);
+        return fail("the worker never entered the throttle sleep for " + label);
     }
 
 

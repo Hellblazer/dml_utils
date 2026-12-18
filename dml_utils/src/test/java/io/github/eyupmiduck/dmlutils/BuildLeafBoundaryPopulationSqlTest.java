@@ -15,7 +15,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Verifies {@code dml_utils_lib.build_leaf_boundary_population_sql}: the returned
  * statement scans one named leaf in boundary-key order and appends its chunk
  * starts after the boundaries already committed for the run, tagged with the
- * leaf ordinal. Bad inputs are rejected with {@code 22023}.
+ * leaf ordinal. NULL or non-positive arguments fail their domains with
+ * {@code 23514}; mismatched key arrays and unsupported kinds are rejected with
+ * {@code 22023}.
  */
 class BuildLeafBoundaryPopulationSqlTest extends PartitionTestBase {
 
@@ -103,8 +105,10 @@ class BuildLeafBoundaryPopulationSqlTest extends PartitionTestBase {
     }
 
     /**
-     * A NULL run id, a non-positive chunk size, a leaf ordinal below one,
-     * mismatched key arrays and an unsupported kind are rejected.
+     * A NULL run id, a NULL or non-positive chunk size, a NULL or non-positive
+     * leaf ordinal, mismatched key arrays and an unsupported kind are rejected
+     * (the NULL and bound-domain cases with {@code 23514}, the body checks with
+     * {@code 22023}).
      */
     @Test
     void rejectsBadInputs() {

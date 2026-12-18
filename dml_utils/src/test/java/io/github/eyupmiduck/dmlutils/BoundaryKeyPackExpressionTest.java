@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * Verifies {@code dml_utils_lib.boundary_key_pack_expression}: each key kind is
  * placed in its position-aligned migration_key array, unpopulated arrays are
- * NULL, and malformed or unsupported kind arrays are rejected with {@code 22023}.
+ * NULL, malformed or unsupported kind arrays are rejected with {@code 22023},
+ * and malformed array shapes or NULL elements fail the argument domain with
+ * {@code 23514}.
  */
 class BoundaryKeyPackExpressionTest extends PostgresTestBase {
 

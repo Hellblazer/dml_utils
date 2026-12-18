@@ -16,8 +16,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Verifies {@code dml_utils_lib.build_chunk_boundary_literals}: boundary values
  * become typed SQL literals, the first differing column and its direction are
  * reported (text under the supplied collation), equal values report no
- * difference, and NULL, invalid or malformed values are rejected with
- * {@code 22023}.
+ * difference, invalid or malformed value arrays and unsupported kinds are
+ * rejected with {@code 22023}, and malformed column/kind domains or NULL kind
+ * elements are rejected with {@code 23514}.
  */
 class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
 
@@ -201,7 +202,8 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
 
     /**
      * A NULL boundary value, an invalid literal for its kind and an unsupported
-     * or NULL kind are all rejected.
+     * kind are rejected with {@code 22023}; a NULL kind element fails the
+     * argument domain with {@code 23514}.
      */
     @Test
     void rejectsNullAndInvalidValues() {
@@ -264,12 +266,12 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
     }
 
     /**
-     * A collation whose schema needs quoting is accepted: quote_ident can emit
-     * {@code "MySchema".mycoll}, and rejecting that would fail a legitimate
+     * A collation whose name needs quoting is accepted: quote_ident emits
+     * {@code "en-x-icu"}, and rejecting a quoted name would fail a legitimate
      * catalog collation at render time.
      */
     @Test
-    void acceptsACollationQualifiedByAQuotedSchema() {
+    void acceptsACollationWithAQuotedName() {
         BuildChunkBoundaryLiterals result = literals(new String[]{"t.a"},
                 new String[]{"text"}, new String[]{"\"pg_catalog\".\"en-x-icu\""},
                 new String[]{"a"}, new String[]{"b"});
@@ -340,7 +342,9 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
     }
 
     /**
-     * Non-1-D and non-1-based arrays are rejected through raw SQL.
+     * Non-1-D and non-1-based arrays are rejected through raw SQL: malformed
+     * column/kind domains raise {@code 23514}, while the plain value arrays keep
+     * their {@code 22023} shape check.
      */
     @Test
     void rejectsNonOneDimensionalArrays() {

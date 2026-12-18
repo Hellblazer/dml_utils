@@ -13,10 +13,10 @@ import java.util.List;
  * text) with the bytea column third.
  *
  * <p>Every (model, tenant, collection) combination holds the same set of hashes:
- * 20 md5-derived 16-byte values plus keys that stress unsigned byte order (the
- * empty key, bytes either side of the sign bit, a prefix and its extension). The
- * set is deterministic, so a run's chunk boundaries repeat from one run to the
- * next.
+ * 20 32-byte values built from two concatenated md5 digests plus keys that
+ * stress unsigned byte order (the empty key, bytes either side of the sign bit,
+ * a prefix and its extension). The set is deterministic, so a run's chunk
+ * boundaries repeat from one run to the next.
  */
 final class ChunksFixture {
 
@@ -72,10 +72,10 @@ final class ChunksFixture {
     }
 
     /**
-     * Seeds {@link #ROWS} rows into one of the two fixture tables.
+     * Seeds {@link #ROWS} rows into one of the fixture tables.
      *
      * @param dsl   the test role's context
-     * @param table {@link #PLAIN} or {@link #PARTITIONED}
+     * @param table {@link #PLAIN}, {@link #PARTITIONED} or {@link #BYTEA_FIRST}
      */
     static void seed(DSLContext dsl, String table) {
         dsl.execute("INSERT INTO " + SCHEMA + "." + table
@@ -108,7 +108,7 @@ final class ChunksFixture {
      * Returns every row of a seeded table as {@link #ROW_EXPRESSION} text, sorted.
      *
      * @param dsl   the test role's context
-     * @param table {@link #PLAIN} or {@link #PARTITIONED}
+     * @param table {@link #PLAIN}, {@link #PARTITIONED} or {@link #BYTEA_FIRST}
      * @return the sorted row texts
      */
     static List<String> allRows(DSLContext dsl, String table) {

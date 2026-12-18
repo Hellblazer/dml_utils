@@ -42,7 +42,8 @@ class AssertBoundaryKeyIndexTest extends PostgresTestBase {
 
     /**
      * A blank index name is treated as invalid even when ordered_key is selected,
-     * rather than reaching the catalog lookup as a missing index.
+     * so callers get the parameter error instead of a later missing-index 42704
+     * from the index-usable checks.
      */
     @Test
     void rejectsABlankIndexName() {

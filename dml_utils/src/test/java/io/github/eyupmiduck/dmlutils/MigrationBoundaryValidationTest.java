@@ -116,7 +116,8 @@ class MigrationBoundaryValidationTest extends PostgresTestBase {
     }
 
     /**
-     * A NULL sleep is rejected with 22023 before any run is created.
+     * A NULL sleep is rejected by the non-negative-integer domain before any run
+     * is created.
      */
     @Test
     void rejectsANullSleep() {
@@ -482,7 +483,11 @@ class MigrationBoundaryValidationTest extends PostgresTestBase {
         try (Connection connection = openTestConnection()) {
             DSLContext escape = DSL.using(connection, SQLDialect.POSTGRES);
             escape.execute("SET bytea_output = 'escape'");
-            tryDisableStandardConformingStrings(escape);
+            if (tryDisableStandardConformingStrings(escape)) {
+                assertEquals("off", escape.fetchOne("SHOW standard_conforming_strings")
+                                .get(0, String.class),
+                        "the session really runs with string escapes enabled");
+            }
 
             assertEquals("\\336\\255\\000", escape.fetchOne(asText).get(0, String.class),
                     "the session really prints bytea in escape form");

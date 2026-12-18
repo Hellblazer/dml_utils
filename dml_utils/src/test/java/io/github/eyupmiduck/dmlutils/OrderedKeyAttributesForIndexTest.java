@@ -13,8 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  * Verifies {@code dml_utils_lib.ordered_key_attributes_for_index}: an index OID
  * is validated against every ordered-key shape rule and resolves to its key
  * columns, types and collapsed kinds in index order. The caller-supplied names
- * are used only for error messages, which is exercised through the mismatched-OID
- * case.
+ * are validated against the OID and used in diagnostics, which the mismatched-OID
+ * case exercises.
  */
 class OrderedKeyAttributesForIndexTest extends PartitionTestBase {
 
@@ -70,10 +70,25 @@ class OrderedKeyAttributesForIndexTest extends PartitionTestBase {
     }
 
     /**
-     * The single-column uuid, text and timestamptz keys each resolve to one row.
+     * The single-column bigint, bytea, uuid, text and timestamptz keys each
+     * resolve to one row.
      */
     @Test
     void resolvesSingleColumnKeysOfEverySupportedKind() {
+        List<OrderedKeyAttributesForIndexRecord> bigint =
+                attributes("test_bigint", "test_bigint_pkey");
+        assertEquals(1, bigint.size());
+        assertEquals("id", bigint.getFirst().getColumnName());
+        assertEquals("bigint", bigint.getFirst().getKeyKind());
+        assertColumnType(bigint.getFirst(), "bigint");
+
+        List<OrderedKeyAttributesForIndexRecord> bytea =
+                attributes("test_bytea_pk", "test_bytea_pk_pkey");
+        assertEquals(1, bytea.size());
+        assertEquals("chash", bytea.getFirst().getColumnName());
+        assertEquals("bytea", bytea.getFirst().getKeyKind());
+        assertColumnType(bytea.getFirst(), "bytea");
+
         List<OrderedKeyAttributesForIndexRecord> uuid =
                 attributes(TABLE, "test_ordered_key_external_id_idx");
         assertEquals(1, uuid.size());
@@ -150,8 +165,8 @@ class OrderedKeyAttributesForIndexTest extends PartitionTestBase {
 
 
     /**
-     * A missing index OID and an OID that belongs to a different table are
-     * rejected with {@code 42704}; the supplied names only affect the message.
+     * A missing index OID and an OID that belongs to a different table than the
+     * supplied name are rejected with {@code 42704}.
      */
     @Test
     void rejectsAMissingOrMismatchedIndexOid() {

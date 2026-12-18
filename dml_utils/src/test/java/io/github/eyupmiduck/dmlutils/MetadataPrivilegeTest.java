@@ -64,10 +64,12 @@ class MetadataPrivilegeTest extends PostgresTestBase {
                     .execute());
             assertSqlState("42501", () -> caller.deleteFrom(MIGRATION_RUN_WORKER_PROGRESS)
                     .execute());
-            assertSqlState("42501", () -> caller.execute(
-                    "INSERT INTO dml_utils_data.migration_error"
-                            + " (run_id, boundary_no, sqlstate, message)"
-                            + " VALUES (0, 0, '22012', 'x')"));
+            assertSqlState("42501", () -> caller.insertInto(MIGRATION_ERROR)
+                    .set(MIGRATION_ERROR.RUN_ID, 0L)
+                    .set(MIGRATION_ERROR.BOUNDARY_NO, 0L)
+                    .set(MIGRATION_ERROR.SQLSTATE, "22012")
+                    .set(MIGRATION_ERROR.MESSAGE, "x")
+                    .execute());
         }
     }
 

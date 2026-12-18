@@ -10,8 +10,8 @@ import java.util.List;
 
 /**
  * Applies the shared {@link JooqSqlUsageContract} to dml_utils: Java test
- * sources may execute raw SQL only in the documented exceptions, not against
- * the generated dml_utils schemas, tables or routines.
+ * sources may not execute raw SQL against the generated schemas, tables or
+ * routines except in the explicitly allow-listed cases below.
  */
 class JooqSqlUsageTest extends JooqSqlUsageContract {
 
@@ -77,13 +77,19 @@ class JooqSqlUsageTest extends JooqSqlUsageContract {
                 allowed("ChunkRenderingTestBase.java",
                         "dml_utils_lib.migration_key_pair_values",
                         "set-wise render query uses OUT parameters and cannot round-trip an empty bytea array element through jOOQ"),
+                allowed("LeafTerminalBoundaryIdTest.java",
+                        "dml_utils_lib.leaf_terminal_boundary_id",
+                        "casting the composite result to text distinguishes SQL NULL from an all-NULL row"),
                 allowed("MigrationBoundaryValidationTest.java",
                         "dml_utils_lib.migration_key_values",
                         "malformed and empty-bytea composite keys need raw SQL literals"),
+                allowed("MigrationErrorTest.java",
+                        "OVERRIDING SYSTEM VALUE",
+                        "explicit identity values for error_id ordering need OVERRIDING SYSTEM VALUE, which jOOQ does not emit"),
                 allowed("MigrationKeyPairValuesTest.java",
                         "dml_utils_lib.migration_key_pair_values",
                         "malformed composite keys need raw SQL array literals"),
-                allowed("MigrationRunProgressTest.java", "extract(epoch FROM",
+                allowed("MigrationRunProgressTest.java", "pg_catalog.date_part('epoch'",
                         "PostgreSQL interval arithmetic has no clear jOOQ DSL equivalent"),
                 allowed("MigrationTablesTest.java",
                         "INSERT INTO dml_utils_data.migration_run",

@@ -89,10 +89,12 @@ class RunMigrationChunksEdgeCasesTest extends PostgresTestBase {
     }
 
     /**
-     * An unexpected coordinator-side render failure must drain the worker that is
-     * already in flight, then re-raise the render error. The run's first boundary
-     * is valid and slow; the second boundary is reversed, so rendering its range
-     * raises 22023 while the first worker is still running.
+     * An unexpected render failure in one worker must not leave the other worker
+     * half-way: the coordinator drains the worker that is already in flight and
+     * then re-raises the failing worker's 22023. The run's first chunk
+     * (boundary 0 -> 1) is valid and slow; the second chunk (boundary 1 -> 2) is
+     * reversed, so rendering its range raises 22023 while the first worker is
+     * still running.
      */
     @Test
     void unexpectedRenderFailureDrainsTheInFlightWorker() throws Exception {

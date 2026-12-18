@@ -33,9 +33,9 @@ class FormatBoundaryPopulationSqlTest extends PostgresTestBase {
 
     /**
      * Every argument that would render an unusable statement is rejected by its
-     * domain at the call: a NULL run id, a non-positive chunk size, and each blank
-     * identifier or fragment (schema, table, select list, id list, pack expression
-     * and both order-by forms).
+     * domain at the call: a NULL run id, a non-positive chunk size, and each NULL
+     * or blank identifier or fragment (schema, table, select list, id list, pack
+     * expression and both order-by forms).
      */
     @Test
     void rejectsInvalidRunInputs() {
@@ -45,6 +45,12 @@ class FormatBoundaryPopulationSqlTest extends PostgresTestBase {
         assertDomainViolation(() -> Routines.formatBoundaryPopulationSql(
                 dsl.configuration(), "id AS id1", "id", schema(TEST_BIGINT),
                 name(TEST_BIGINT), "id1", PACK, "id1 DESC", 42L, 0L));
+        assertDomainViolation(() -> Routines.formatBoundaryPopulationSql(
+                dsl.configuration(), "id AS id1", "id", schema(TEST_BIGINT),
+                name(TEST_BIGINT), "id1", PACK, "id1 DESC", 42L, -1L));
+        assertDomainViolation(() -> Routines.formatBoundaryPopulationSql(
+                dsl.configuration(), null, "id", schema(TEST_BIGINT),
+                name(TEST_BIGINT), "id1", PACK, "id1 DESC", 42L, 2L));
         assertDomainViolation(() -> Routines.formatBoundaryPopulationSql(
                 dsl.configuration(), " \t", "id", schema(TEST_BIGINT),
                 name(TEST_BIGINT), "id1", PACK, "id1 DESC", 42L, 2L));

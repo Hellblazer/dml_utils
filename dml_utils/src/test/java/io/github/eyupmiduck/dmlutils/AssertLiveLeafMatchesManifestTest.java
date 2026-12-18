@@ -158,8 +158,9 @@ class AssertLiveLeafMatchesManifestTest extends PartitionTestBase {
     }
 
     /**
-     * A NULL schema/name is a caller argument error ({@code 22023}), not the
-     * opaque EXECUTE failure a NULL format() argument would produce.
+     * A NULL schema/name fails on the argument's non-null domain, exactly like
+     * the leaf bound, not the opaque EXECUTE failure a NULL format() argument
+     * would produce.
      */
     @Test
     void rejectsANullLeafName() {

@@ -8,7 +8,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -26,13 +25,11 @@ class SynchronousCommitTest extends PostgresTestBase {
                     + " WHERE <chunking_clause>";
 
     /**
-     * Empties the fixture and migration metadata and drops the probe function
-     * left by an earlier test.
+     * Empties the fixture and migration metadata between tests.
      */
     @BeforeEach
     void resetFixtures() {
-        dsl.deleteFrom(MIGRATION_RUN).execute();
-        dsl.truncate(TEST_BIGINT).execute();
+        resetRunsAndBigint();
     }
 
     /**

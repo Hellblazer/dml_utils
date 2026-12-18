@@ -86,19 +86,18 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
     }
 
     /**
-     * A leaf whose tail was deleted after calculation is processed against its
-     * stored high-water snapshot, so an empty/regressed leaf does not abort the
-     * run.
+     * A leaf emptied after calculation is processed against its stored high-water
+     * snapshot, so an emptied/regressed leaf does not abort the run.
      */
     @Test
-    void terminalSnapshotSurvivesTailDeletion() {
+    void terminalSnapshotSurvivesEmptyingTheLeaf() {
         insertRangeRows(0L, 1L, 2L, 100L, 101L, 200L, 201L, 202L);
-        String label = uniqueLabel("partition-wise-delete-tail");
+        String label = uniqueLabel("partition-wise-empty-leaf");
         long runId = populate(PARTITIONED_RANGE, label, 2, ChunkingStrategy.primary_key, null, true);
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .calculateMigrationRunBoundaries(dsl.configuration(), runId);
 
-        // The low leaf's rows disappear between calculation and processing.
+        // The low leaf is emptied between calculation and processing.
         dsl.deleteFrom(TEST_PARTITIONED_RANGE)
                 .where(TEST_PARTITIONED_RANGE.ID.lt(100L))
                 .execute();

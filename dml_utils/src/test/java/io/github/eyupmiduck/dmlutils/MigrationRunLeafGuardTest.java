@@ -214,11 +214,12 @@ class MigrationRunLeafGuardTest extends PostgresTestBase {
     }
 
     /**
-     * The high-water snapshot may be written once with the calculated state and
-     * is frozen afterwards.
+     * The high-water terminal boundary key may be written once with the
+     * calculated state and is frozen once set; only this key is frozen, not the
+     * rest of the leaf's calculation state.
      */
     @Test
-    void freezesTheTerminalSnapshotOnceSet() {
+    void freezesTheTerminalBoundaryKeyOnceSet() {
         long runId = insertRun(true, ChunkingStrategy.primary_key);
         insertLeaf(runId, 1, null);
 

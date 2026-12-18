@@ -481,13 +481,14 @@ class RenderChunkSqlTest extends PostgresTestBase {
     }
 
     /**
-     * A NULL primary-key column name is rejected: {@code %I} on NULL would
-     * render a degenerate identifier that only fails when a worker parses the
-     * chunk SQL.
+     * A NULL primary-key column name is rejected by the
+     * {@code non_null_element_name_array} domain with {@code 23514}:
+     * {@code %I} on NULL would render a degenerate identifier that only fails
+     * when a worker parses the chunk SQL.
      */
     @Test
     void rejectsANullPrimaryKeyColumnName() {
-        assertSqlState("23514", () -> Routines.renderChunkSql(
+        assertDomainViolation(() -> Routines.renderChunkSql(
                 dsl.configuration(), TEMPLATE, "public", "src", "t",
                 new String[]{null}, new String[]{"bigint"},
                 new String[]{"1"}, new String[]{"2"}, false));
@@ -551,8 +552,8 @@ class RenderChunkSqlTest extends PostgresTestBase {
     }
 
     /**
-     * A NULL {@code i_is_final} is rejected with 22023 instead of silently
-     * taking the non-final (exclusive) branch.
+     * A NULL {@code i_is_final} is rejected by the non-null boolean domain with
+     * {@code 23514} instead of silently taking the non-final (exclusive) branch.
      */
     @Test
     void rejectsANullFinalFlag() {
@@ -627,8 +628,9 @@ class RenderChunkSqlTest extends PostgresTestBase {
     }
 
     /**
-     * A NULL columns/kinds/start/end array, or a NULL element inside the kinds
-     * array, is rejected with 22023.
+     * A NULL columns/kinds/start/end array is rejected with 22023 by the body
+     * checks; a NULL element inside the kinds array fails the
+     * {@code non_null_element_text_array} domain with 23514.
      */
     @Test
     void rejectsNullArraysAndNullKindElements() {
@@ -644,14 +646,14 @@ class RenderChunkSqlTest extends PostgresTestBase {
         assertSqlState("22023", () -> Routines.renderChunkSql(
                 dsl.configuration(), TEMPLATE, "public", "src", "t",
                 new String[]{"id"}, new String[]{"bigint"}, new String[]{"1"}, null, false));
-        assertSqlState("23514", () -> Routines.renderChunkSql(
+        assertDomainViolation(() -> Routines.renderChunkSql(
                 dsl.configuration(), TEMPLATE, "public", "src", "t",
                 new String[]{"id", "id2"}, new String[]{"bigint", null},
                 new String[]{"1", "2"}, new String[]{"3", "4"}, false));
     }
 
     /**
-     * An empty or NULL primary-key column name is rejected with 22023 instead of
+     * An empty primary-key column name is rejected with 22023 instead of
      * rendering a degenerate quoted identifier.
      */
     @Test

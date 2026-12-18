@@ -9,8 +9,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies {@code dml_utils_lib.manifest_leaf_identity}: the stored identity of a
- * manifest leaf is returned field by field for a key run and a blocks run, and a
- * missing run or leaf raises {@code 55000}.
+ * manifest leaf is returned field by field for a key run and a blocks run; an
+ * unknown run raises {@code P0002} and a missing leaf raises {@code 55000}.
  */
 class ManifestLeafIdentityTest extends PartitionTestBase {
 

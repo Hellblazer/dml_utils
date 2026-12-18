@@ -115,7 +115,7 @@ class MigrationTablesTest extends PostgresTestBase {
     }
 
     /**
-     * The migration tables exist in the {@code dml_utils} schema with the
+     * The migration tables exist in the {@code dml_utils_data} schema with the
      * expected columns.
      */
     @Test

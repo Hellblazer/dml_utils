@@ -18,9 +18,11 @@ import static org.junit.jupiter.api.Assertions.*;
  * and kinds in index order, while every unsafe index or table shape is rejected
  * with a documented SQLSTATE.
  *
- * <p>The not-valid/not-ready/not-live branch ({@code 55000}) is deliberately not
- * exercised: it needs catalog surgery the test role cannot perform, and exists
- * as a fail-closed guard for a failed concurrent build.
+ * <p>The not-valid/not-ready/not-live branch ({@code 55000}) lives in the shared
+ * validator and is exercised in {@code OrderedKeyAttributesForIndexTest} with an
+ * {@code ON ONLY} index; this class does not repeat it because a failed
+ * {@code CREATE INDEX CONCURRENTLY} cannot run inside the transactional test
+ * harness.
  */
 class OrderedKeyCatalogTest extends PostgresTestBase {
 

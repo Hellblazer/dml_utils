@@ -12,8 +12,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Verifies {@code dml_utils_lib.boundary_key_descriptor_sql}: a one-to-four
  * column boundary key is rendered as aliased {@code idN} select terms, matching
  * id and order lists, a fully descending order list and the
- * {@code migration_key} pack expression; malformed arrays and unsupported kinds
- * are rejected with {@code 22023}.
+ * {@code migration_key} pack expression; malformed arrays or NULL column/kind
+ * elements fail on the argument domains with {@code 23514}, while empty,
+ * mismatched, oversized or unsupported inputs are rejected with {@code 22023}.
  */
 class BoundaryKeyDescriptorSqlTest extends PostgresTestBase {
 
@@ -175,8 +176,9 @@ class BoundaryKeyDescriptorSqlTest extends PostgresTestBase {
     }
 
     /**
-     * An unsupported kind, a NULL kind and a NULL or blank column name are
-     * rejected before any fragment is built.
+     * An unsupported kind and a blank column name are rejected with {@code 22023}
+     * before any fragment is built; a NULL kind or column name fails the
+     * argument domain with {@code 23514}.
      */
     @Test
     void rejectsUnsupportedKindsAndBlankColumnNames() {

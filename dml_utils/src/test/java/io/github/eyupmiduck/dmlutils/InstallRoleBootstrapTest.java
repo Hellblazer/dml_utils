@@ -21,8 +21,8 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Verifies the install changelog's role bootstrap: it creates
  * {@code ddl_utils_caller} when the connecting user is a superuser, and a
- * concurrent install in another database of the same cluster does not fail on
- * the duplicate.
+ * concurrent install does not fail on the duplicate (the test runs both racers
+ * against the same database; the role-name conflict is cluster-wide).
  */
 class InstallRoleBootstrapTest extends PostgresTestBase {
 

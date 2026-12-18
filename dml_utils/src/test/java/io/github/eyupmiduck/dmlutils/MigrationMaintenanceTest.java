@@ -164,11 +164,13 @@ class MigrationMaintenanceTest extends PostgresTestBase {
         assertNotNull(Routines.archiveMigrationRun(dsl.configuration(), label));
 
         // Simulate the boundary a worker had claimed when the run was cancelled:
-        // cancel marks the unclaimed ones, leaving this one pending.
+        // cancel marks the unclaimed ones, leaving the claimed chunk start pending
+        // with its trailing boundary after it.
         dsl.insertInto(MIGRATION_BOUNDARY)
                 .columns(MIGRATION_BOUNDARY.RUN_ID, MIGRATION_BOUNDARY.BOUNDARY_NO,
                         MIGRATION_BOUNDARY.BOUNDARY_ID)
                 .values(runId, 99L, new MigrationKeyRecord(new Long[]{99L}, null, null, null, null))
+                .values(runId, 100L, new MigrationKeyRecord(new Long[]{100L}, null, null, null, null))
                 .execute();
 
         assertEquals(0, Routines.deleteArchivedMigrationRuns(dsl.configuration(), label, 1000),

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -82,15 +83,17 @@ class PostgresExtensionsTest extends ExtensionContract {
         try (java.sql.Connection owner = openOwnerConnection()) {
             org.jooq.DSLContext ownerDsl = org.jooq.impl.DSL.using(
                     owner, org.jooq.SQLDialect.POSTGRES);
-            Long runId = ownerDsl.fetchOne("""
-                            INSERT INTO dml_utils_data.migration_run
-                                (label, sql_text, chunk_size, threads,
-                                 driving_table_schema_name, driving_table_name, started_at)
-                            VALUES (?, 'SELECT 1', 1, 1, 'public', 't',
-                                    pg_catalog.clock_timestamp())
-                            RETURNING run_id
-                            """, label)
-                    .get(0, Long.class);
+            Long runId = ownerDsl.insertInto(MIGRATION_RUN)
+                    .set(MIGRATION_RUN.LABEL, label)
+                    .set(MIGRATION_RUN.SQL_TEXT, "SELECT 1")
+                    .set(MIGRATION_RUN.CHUNK_SIZE, 1)
+                    .set(MIGRATION_RUN.THREADS, 1)
+                    .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "public")
+                    .set(MIGRATION_RUN.DRIVING_TABLE_NAME, "t")
+                    .set(MIGRATION_RUN.STARTED_AT, java.time.OffsetDateTime.now())
+                    .returningResult(MIGRATION_RUN.RUN_ID)
+                    .fetchOne(MIGRATION_RUN.RUN_ID);
+            assertNotNull(runId, "the run insert returns its id");
             try {
                 try (java.sql.Connection callerConnection = openTestConnection()) {
                     callerConnection.setAutoCommit(true);
@@ -99,16 +102,16 @@ class PostgresExtensionsTest extends ExtensionContract {
                             callerConnection, org.jooq.SQLDialect.POSTGRES);
                     Routines.markMigrationRunCancelledInWorker(caller.configuration(), runId);
                 }
-                Boolean cancelled = ownerDsl.fetchOne(
-                                "SELECT cancelled_at IS NOT NULL"
-                                        + " FROM dml_utils_data.migration_run WHERE run_id = ?",
-                                runId)
-                        .get(0, Boolean.class);
+                Boolean cancelled = ownerDsl.select(MIGRATION_RUN.CANCELLED_AT.isNotNull())
+                        .from(MIGRATION_RUN)
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .fetchOne(MIGRATION_RUN.CANCELLED_AT.isNotNull());
                 assertTrue(Boolean.TRUE.equals(cancelled),
                         "the helper cancelled the run in its autonomous worker");
             } finally {
-                ownerDsl.execute(
-                        "DELETE FROM dml_utils_data.migration_run WHERE run_id = ?", runId);
+                ownerDsl.deleteFrom(MIGRATION_RUN)
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .execute();
             }
         }
         assertDoesNotThrow(() -> Routines.markMigrationRunCancelledInWorker(

@@ -83,8 +83,9 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
     }
 
     /**
-     * A NULL run id, a non-positive chunk size, mismatched columns/kinds and an
-     * unsupported kind are all rejected with {@code 22023}.
+     * A NULL run id and a non-positive chunk size fail their argument domains
+     * with {@code 23514}; mismatched columns/kinds and an unsupported kind are
+     * rejected with {@code 22023}.
      */
     @Test
     void rejectsBadInputs() {
@@ -92,6 +93,8 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
                 schema(), name(), new String[]{"id"}, new String[]{"bigint"}, null, 2L));
         assertDomainViolation(() -> Routines.buildBoundaryPopulationSql(dsl.configuration(),
                 schema(), name(), new String[]{"id"}, new String[]{"bigint"}, 1L, 0L));
+        assertDomainViolation(() -> Routines.buildBoundaryPopulationSql(dsl.configuration(),
+                schema(), name(), new String[]{"id"}, new String[]{"bigint"}, 1L, -1L));
         assertSqlState("22023", () -> Routines.buildBoundaryPopulationSql(dsl.configuration(),
                 schema(), name(), new String[]{"id", "id2"}, new String[]{"bigint"}, 1L, 2L));
         assertSqlState("22023", () -> Routines.buildBoundaryPopulationSql(dsl.configuration(),
@@ -99,10 +102,10 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
     }
 
     /**
-     * The validation branches that direct callers can reach are rejected with
-     * {@code 22023}: empty arrays, a non-1 lower bound, multidimensional arrays,
-     * a NULL or empty column name, a NULL kind, and a key longer than four
-     * columns.
+     * The validation branches that direct callers can reach are rejected: empty
+     * arrays, an empty column name and a key longer than four columns with
+     * {@code 22023}; a non-1 lower bound, multidimensional arrays and NULL array
+     * elements by the argument domains with {@code 23514}.
      */
     @Test
     void rejectsMalformedColumnAndKindArrays() {

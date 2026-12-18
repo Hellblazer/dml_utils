@@ -9,7 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * Verifies the {@code dml_utils_data.non_null_boolean} domain: it accepts both
  * boolean values, rejects NULL, and is used by the partition-wise flag argument
- * so an omitted flag fails fast.
+ * (which defaults to false when omitted) so an explicitly passed NULL fails fast
+ * instead of silently falling through three-valued logic.
  */
 class NonNullBooleanDomainTest extends PostgresTestBase {
 

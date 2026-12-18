@@ -235,11 +235,12 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
     }
 
     /**
-     * A schema, table or alias containing a reserved substitution character is
-     * rejected before the substitution.
+     * A schema, table or alias containing a reserved substitution character, or
+     * a boundary value whose rendered clause contains one, is rejected before the
+     * substitution.
      */
     @Test
-    void rejectsAnIdentifierWithASentinelCharacter() {
+    void rejectsAnIdentifierOrClauseWithASentinelCharacter() {
         PrepareChunkSqlRender prepared = Routines.prepareChunkSqlRender(
                 dsl.configuration(), TEMPLATE, "public", "src", "t",
                 new String[]{"a"}, new String[]{"bigint"});
@@ -251,6 +252,30 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
                         prepared.getOColumnNames(), new String[]{"bigint"},
                         prepared.getOKeyCollations(), new String[]{"1"}, new String[]{"2"},
                         false));
+        assertSqlStateAndMessage("22023", "contains a reserved substitution character",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), prepared.getOTemplate(),
+                        "public" + DRIVING_TABLE_SENTINEL, "src", "t",
+                        prepared.getOColumnNames(), new String[]{"bigint"},
+                        prepared.getOKeyCollations(), new String[]{"1"}, new String[]{"2"},
+                        false));
+        assertSqlStateAndMessage("22023", "contains a reserved substitution character",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), prepared.getOTemplate(), "public", "src",
+                        "t" + DRIVING_TABLE_SENTINEL,
+                        prepared.getOColumnNames(), new String[]{"bigint"},
+                        prepared.getOKeyCollations(), new String[]{"1"}, new String[]{"2"},
+                        false));
+
+        PrepareChunkSqlRender textPrepared = Routines.prepareChunkSqlRender(
+                dsl.configuration(), TEMPLATE, "public", "src", "t",
+                new String[]{"a"}, new String[]{"text"});
+        assertSqlStateAndMessage("22023", "the chunking clause contains a reserved",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), textPrepared.getOTemplate(), "public", "src", "t",
+                        textPrepared.getOColumnNames(), new String[]{"text"},
+                        textPrepared.getOKeyCollations(),
+                        new String[]{"a" + CLAUSE_SENTINEL}, new String[]{"b"}, false));
     }
 
     /**

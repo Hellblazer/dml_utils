@@ -102,8 +102,8 @@ class AssertCallerCanSelectRelationTest extends PostgresTestBase {
     }
 
     /**
-     * Creates the RLS fixture table and a superuser-owned definer probe that calls
-     * the assertion on it.
+     * Creates the RLS fixture table and an owner-owned (non-superuser) definer
+     * probe that calls the assertion on it.
      *
      * @param force whether ROW LEVEL SECURITY is forced on the owner
      * @throws Exception if the DDL fails
