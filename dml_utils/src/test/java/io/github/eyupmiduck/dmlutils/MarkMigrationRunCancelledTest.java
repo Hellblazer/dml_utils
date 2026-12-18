@@ -73,8 +73,10 @@ class MarkMigrationRunCancelledTest extends PostgresTestBase {
 
         Routines.markMigrationRunCancelled(dsl.configuration(), runId);
 
-        assertNull(migrationRun(runId).getPausedAt(), "cancelling clears the pause");
-        assertNotNull(migrationRun(runId).getCancelledAt());
+        MigrationRunRecord run = migrationRun(runId);
+        assertNull(run.getPausedAt(), "cancelling clears the pause");
+        assertNotNull(run.getCancelledAt());
+        assertNull(run.getCompletedAt(), "cancelling does not complete the run");
     }
 
     /**

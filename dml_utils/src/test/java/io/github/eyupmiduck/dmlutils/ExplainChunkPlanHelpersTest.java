@@ -46,6 +46,8 @@ class ExplainChunkPlanHelpersTest extends PostgresTestBase {
                 plans.get(2).getOSqlText());
         for (ExplainBlockChunkPlansRecord plan : plans) {
             assertNotNull(plan.getOPlan(), "every row carries a JSON plan");
+            assertEquals("ModifyTable", planNodeType(plan.getOPlan()),
+                    "the plan belongs to the rendered DML: " + plan.getOPlan());
         }
     }
 
@@ -63,10 +65,16 @@ class ExplainChunkPlanHelpersTest extends PostgresTestBase {
                 plans.stream().map(ExplainKeyChunkPlansRecord::getOPlanKind).toList());
         assertTrue(plans.get(0).getOSqlText()
                 .contains("INSERT INTO dml_utils_data.migration_boundary"));
-        assertTrue(plans.get(1).getOSqlText().contains("t.id"));
-        assertTrue(plans.get(2).getOSqlText().contains("t.id"));
+        assertTrue(plans.get(1).getOSqlText()
+                        .contains("t.id >= '0'::bigint AND t.id < '2'::bigint"),
+                plans.get(1).getOSqlText());
+        assertTrue(plans.get(2).getOSqlText()
+                        .contains("t.id >= '0'::bigint AND t.id <= '2'::bigint"),
+                plans.get(2).getOSqlText());
         for (ExplainKeyChunkPlansRecord plan : plans) {
             assertNotNull(plan.getOPlan(), "every row carries a JSON plan");
+            assertEquals("ModifyTable", planNodeType(plan.getOPlan()),
+                    "the plan belongs to the rendered DML: " + plan.getOPlan());
         }
     }
 }

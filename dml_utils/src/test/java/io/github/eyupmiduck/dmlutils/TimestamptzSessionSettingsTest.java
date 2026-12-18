@@ -12,6 +12,7 @@ import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.Migration
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedTime.TEST_PARTITIONED_TIME;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestTimestamptzPk.TEST_TIMESTAMPTZ_PK;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -28,6 +29,7 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
             "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>";
     private static final String WRAPPER = "public.dml_test_render_run_chunk";
     private static final String HOSTILE_WRAPPER = "public.dml_test_render_hostile";
+    private static final int HOSTILE_E2E_ROWS = 48;
 
     /**
      * Empties the timestamptz fixtures and migration metadata before each test.
@@ -131,7 +133,7 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
     void endToEndTimestamptzRunProcessesEveryRowUnderHostileSessionSettings() throws Exception {
         dsl.execute("INSERT INTO " + SCHEMA + ".test_timestamptz_pk (created_at)"
                 + " SELECT '2026-01-01 00:00:00+00'::timestamptz + g * interval '1 hour'"
-                + " FROM generate_series(0, 47) AS g");
+                + " FROM generate_series(0, " + (HOSTILE_E2E_ROWS - 1) + ") AS g");
         String label = uniqueLabel("ts-hostile-e2e");
 
         // Run the CALL in a background worker launched from a function whose
@@ -164,7 +166,7 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
             executeAsOwner("DROP FUNCTION IF EXISTS public.dml_test_hostile_run(text)");
         }
 
-        assertEquals(48, dsl.fetchCount(TEST_TIMESTAMPTZ_PK,
+        assertEquals(HOSTILE_E2E_ROWS, dsl.fetchCount(TEST_TIMESTAMPTZ_PK,
                 TEST_TIMESTAMPTZ_PK.PAYLOAD.eq("done")), "every row must be processed");
         assertTrue(runCompleted(label), "the run must complete");
     }
@@ -231,7 +233,12 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
                 + " LANGUAGE plpgsql"
                 + " SET datestyle = 'SQL, MDY'"
                 + " SET timezone = 'Asia/Shanghai'"
-                + " AS $wrap$ BEGIN RETURN " + WRAPPER + "(p_run_id, p_boundary_no); END $wrap$");
+                + " AS $wrap$ BEGIN"
+                + " IF current_setting('DateStyle') <> 'SQL, MDY'"
+                + " OR current_setting('TimeZone') <> 'Asia/Shanghai' THEN"
+                + " RAISE EXCEPTION 'hostile wrapper GUCs not effective: % / %',"
+                + " current_setting('DateStyle'), current_setting('TimeZone'); END IF;"
+                + " RETURN " + WRAPPER + "(p_run_id, p_boundary_no); END $wrap$");
         executeAsOwner("GRANT EXECUTE ON FUNCTION " + WRAPPER
                 + "(bigint, bigint) TO " + TEST_USER + ", dml_utils_caller");
         executeAsOwner("GRANT EXECUTE ON FUNCTION " + HOSTILE_WRAPPER
@@ -248,8 +255,10 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
      */
     private String renderChunk(long runId, long boundaryNo, boolean hostile) {
         String function = hostile ? HOSTILE_WRAPPER : WRAPPER;
-        return dsl.select(DSL.function(DSL.name(function.split("\\.")), String.class,
+        String rendered = dsl.select(DSL.function(DSL.name(function.split("\\.")), String.class,
                         DSL.val(runId), DSL.val(boundaryNo)))
                 .fetchOne(0, String.class);
+        assertNotNull(rendered, () -> function + " must render a SQL string");
+        return rendered;
     }
 }

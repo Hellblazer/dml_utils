@@ -89,15 +89,26 @@ class AssertPartitionedOrderedKeyLeavesTest extends PartitionTestBase {
 
     /**
      * The supplied name must be the run's stored ordered_key_index, so a caller
-     * cannot validate a different unique index on the same table ({@code 22023}).
+     * cannot validate a different real unique index on the same table
+     * ({@code 22023}).
+     *
+     * @throws Exception if the other index cannot be created or dropped
      */
     @Test
-    void rejectsAnIndexThatIsNotTheRunsStoredIndex() {
+    void rejectsAnIndexThatIsNotTheRunsStoredIndex() throws Exception {
         long runId = populatePartitionWise("key-leaves-mismatch", PARTITIONED_RANGE, TEMPLATE,
                 ChunkingStrategy.ordered_key, 1, PARENT_INDEX);
+        String otherIndex = "test_partitioned_range_other_unique_idx";
 
-        assertSqlState("22023", () -> Routines.assertPartitionedOrderedKeyLeaves(
-                dsl.configuration(), runId, "some_other_ordered_key_idx"));
+        withCleanup(
+                () -> {
+                    executeAsOwner("CREATE UNIQUE INDEX " + otherIndex + " ON "
+                            + PARTITION_SCHEMA + "." + PARTITIONED_RANGE + " (id, payload)");
+                    assertSqlState("22023", () -> Routines.assertPartitionedOrderedKeyLeaves(
+                            dsl.configuration(), runId, otherIndex));
+                },
+                () -> executeAsOwner("DROP INDEX IF EXISTS " + PARTITION_SCHEMA + "."
+                        + otherIndex));
     }
 
     /**

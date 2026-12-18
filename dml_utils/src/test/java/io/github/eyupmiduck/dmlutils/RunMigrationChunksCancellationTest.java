@@ -2,6 +2,7 @@ package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationBoundaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.util.List;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.concurrent.CompletableFuture;
@@ -91,14 +93,15 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
                     .fetchOne();
             assertNotNull(record.getCancelledAt(), "the run is cancelled");
             assertNull(record.getCompletedAt(), "the cancelled run did not complete");
-            assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
-                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                    .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNotNull())),
-                    "an in-flight chunk is cancelled, not completed");
-            assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
-                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                    .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
-                    "the remaining boundaries are marked cancelled");
+            List<MigrationBoundaryRecord> boundaries = boundaries(runId);
+            assertEquals(3, boundaries.size(),
+                    "the run has two chunk starts plus its terminal boundary");
+            for (MigrationBoundaryRecord boundary : boundaries) {
+                assertNull(boundary.getCompletedAt(),
+                        "boundary " + boundary.getBoundaryNo() + " is cancelled, not completed");
+                assertNotNull(boundary.getCancelledAt(),
+                        "boundary " + boundary.getBoundaryNo() + " is marked cancelled");
+            }
             blocker.rollback();
         }
     }

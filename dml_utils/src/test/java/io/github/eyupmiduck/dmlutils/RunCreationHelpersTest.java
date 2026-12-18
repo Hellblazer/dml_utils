@@ -170,6 +170,11 @@ class RunCreationHelpersTest extends PartitionTestBase {
                     + PARTITION_SCHEMA + ".test_partitioned_range_low TO "
                     + TEST_USER + ", dml_utils_caller");
         }
+
+        // The rejected call must not have burned the manifest marker or left
+        // leaf rows behind: the same run snapshots once the grant is back.
+        Routines.snapshotPartitionLeafManifest(dsl.configuration(), runId,
+                PARTITION_SCHEMA, "test_partitioned_range", ChunkingStrategy.primary_key, null);
     }
 
     /**
@@ -250,6 +255,11 @@ class RunCreationHelpersTest extends PartitionTestBase {
                 dsl.configuration(), runId, schema(TEST_BIGINT), name(TEST_BIGINT),
                 ChunkingStrategy.primary_key, new String[]{"id", "id2"},
                 new String[]{"bigint", "bigint"}, 2));
+        assertSqlState("22023", () -> Routines.populateSingleRelationBoundaries(
+                dsl.configuration(), runId, schema(TEST_BIGINT), name(TEST_BIGINT),
+                ChunkingStrategy.primary_key, new String[]{"id"}, new String[]{"text"}, 2));
+        assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY, MIGRATION_BOUNDARY.RUN_ID.eq(runId)),
+                "rejected descriptors must not persist boundaries");
 
         // The matching descriptor still works.
         Routines.populateSingleRelationBoundaries(dsl.configuration(), runId,

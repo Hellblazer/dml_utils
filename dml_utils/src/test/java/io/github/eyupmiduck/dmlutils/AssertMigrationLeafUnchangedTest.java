@@ -9,6 +9,7 @@ import java.util.List;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunLeaf.MIGRATION_RUN_LEAF;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Verifies {@code dml_utils_lib.assert_migration_leaf_unchanged}: an unchanged
@@ -38,7 +39,10 @@ class AssertMigrationLeafUnchangedTest extends PartitionTestBase {
     void acceptsEveryManifestLeaf() {
         long runId = populatePartitionWise("leaf-unchanged-primary_key", PARENT, TEMPLATE, ChunkingStrategy.primary_key, 2, null);
 
-        for (int ordinal : leafOrdinals(runId)) {
+        List<Integer> ordinals = leafOrdinals(runId);
+        assertEquals(List.of(1, 2, 3), ordinals,
+                "the range fixture should yield three manifest leaves");
+        for (int ordinal : ordinals) {
             assertDoesNotThrow(() -> Routines.assertMigrationLeafUnchanged(
                     dsl.configuration(), runId, ordinal));
         }
@@ -138,6 +142,8 @@ class AssertMigrationLeafUnchangedTest extends PartitionTestBase {
         long runId = populatePartitionWise("leaf-unchanged-blocks", PARENT, TEMPLATE, ChunkingStrategy.blocks, 2, null);
         int lowOrdinal = leafOrdinal(runId, "test_partitioned_range_low");
 
+        assertDoesNotThrow(() -> Routines.assertMigrationLeafUnchanged(
+                dsl.configuration(), runId, lowOrdinal));
         executeAsOwner("VACUUM FULL " + PARTITION_SCHEMA + ".test_partitioned_range_low");
 
         assertSqlState("55000", () -> Routines.assertMigrationLeafUnchanged(

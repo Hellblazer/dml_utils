@@ -643,19 +643,19 @@ COMMENT ON COLUMN dml_utils_fixtures.test_partitioned_list.id IS
 COMMENT ON COLUMN dml_utils_fixtures.test_partitioned_list.payload IS
     'Fixture payload column.';
 
-CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_partitioned_list_b
+CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_partitioned_list_a
     PARTITION OF dml_utils_fixtures.test_partitioned_list
         FOR VALUES IN (3);
 
-COMMENT ON TABLE dml_utils_fixtures.test_partitioned_list_b IS
-    'Fixture: the list leaf for 3, created before the leaf for 1 and 2.';
+COMMENT ON TABLE dml_utils_fixtures.test_partitioned_list_a IS
+    'Fixture: the list leaf for 3, created before the leaf for 1 and 2; its name sorts first but its bound sorts last.';
 
-CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_partitioned_list_a
+CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_partitioned_list_z
     PARTITION OF dml_utils_fixtures.test_partitioned_list
         FOR VALUES IN (1, 2);
 
-COMMENT ON TABLE dml_utils_fixtures.test_partitioned_list_a IS
-    'Fixture: the list leaf for 1 and 2.';
+COMMENT ON TABLE dml_utils_fixtures.test_partitioned_list_z IS
+    'Fixture: the list leaf for 1 and 2; its name sorts last but its bound sorts first.';
 
 CREATE TABLE IF NOT EXISTS dml_utils_fixtures.test_partitioned_empty
 (

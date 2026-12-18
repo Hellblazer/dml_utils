@@ -166,6 +166,11 @@ class SetMigrationRunRetriesTest extends PostgresTestBase {
                 dsl.configuration(), label, -1, 1));
         assertDomainViolation(() -> Routines.setMigrationRunRetries(
                 dsl.configuration(), label, 1, -1));
+
+        MigrationRunRecord run = migrationRun(runId(label));
+        assertEquals(RETRIES, run.getMaxRetries(), "the created retry count is unchanged");
+        assertEquals(RETRY_BACKOFF_MS, run.getRetryBackoffMs(),
+                "the created retry backoff is unchanged");
     }
 
     /**

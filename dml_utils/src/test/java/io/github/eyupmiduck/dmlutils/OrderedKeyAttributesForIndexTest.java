@@ -32,6 +32,24 @@ class OrderedKeyAttributesForIndexTest extends PartitionTestBase {
     }
 
     /**
+     * Asserts a row's column OID and resolved regtype match the expected kind.
+     *
+     * @param row  the resolved attribute row
+     * @param kind the expected PostgreSQL type name
+     */
+    private void assertColumnType(OrderedKeyAttributesForIndexRecord row, String kind) {
+        Long expectedOid = dsl.fetchOne("SELECT ?::regtype::oid", kind).get(0, Long.class);
+        assertEquals(expectedOid, row.getColumnOid(),
+                "column OID resolves the " + kind + " type");
+        String expectedDisplay = switch (kind) {
+            case "timestamptz" -> "timestamp with time zone";
+            default -> kind;
+        };
+        assertEquals(expectedDisplay, String.valueOf(row.getColumnType()),
+                "column_type resolves the " + kind + " regtype");
+    }
+
+    /**
      * The two-column (timestamptz, bigint) key resolves in index order with each
      * column's oid, type and collapsed kind.
      */
@@ -44,11 +62,11 @@ class OrderedKeyAttributesForIndexTest extends PartitionTestBase {
         assertEquals(1, rows.get(0).getOrdinality());
         assertEquals("created_at", rows.get(0).getColumnName());
         assertEquals("timestamptz", rows.get(0).getKeyKind());
-        assertNotNull(rows.get(0).getColumnOid());
+        assertColumnType(rows.get(0), "timestamptz");
         assertEquals(2, rows.get(1).getOrdinality());
         assertEquals("id", rows.get(1).getColumnName());
         assertEquals("bigint", rows.get(1).getKeyKind());
-        assertNotNull(rows.get(1).getColumnOid());
+        assertColumnType(rows.get(1), "bigint");
     }
 
     /**
@@ -61,12 +79,14 @@ class OrderedKeyAttributesForIndexTest extends PartitionTestBase {
         assertEquals(1, uuid.size());
         assertEquals("external_id", uuid.getFirst().getColumnName());
         assertEquals("uuid", uuid.getFirst().getKeyKind());
+        assertColumnType(uuid.getFirst(), "uuid");
 
         List<OrderedKeyAttributesForIndexRecord> text =
                 attributes("test_ordered_key_text", "test_ordered_key_text_pkey");
         assertEquals(1, text.size());
         assertEquals("natural_key", text.getFirst().getColumnName());
         assertEquals("text", text.getFirst().getKeyKind());
+        assertColumnType(text.getFirst(), "text");
 
         List<OrderedKeyAttributesForIndexRecord> timestamptz =
                 attributes("test_ordered_key_timestamptz",
@@ -74,6 +94,7 @@ class OrderedKeyAttributesForIndexTest extends PartitionTestBase {
         assertEquals(1, timestamptz.size());
         assertEquals("created_at", timestamptz.getFirst().getColumnName());
         assertEquals("timestamptz", timestamptz.getFirst().getKeyKind());
+        assertColumnType(timestamptz.getFirst(), "timestamptz");
     }
 
     /**

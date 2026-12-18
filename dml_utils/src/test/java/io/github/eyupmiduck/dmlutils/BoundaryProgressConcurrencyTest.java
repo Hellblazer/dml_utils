@@ -156,14 +156,15 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
      */
     @Test
     void highThreadRunAggregatesShardsAndCompletesExactlyOnce() throws Exception {
-        int maxWorkers = dsl.fetchOne("SELECT current_setting('max_worker_processes')::int")
-                .get(0, Integer.class);
-        assertTrue(maxWorkers >= 1, "the test container must allow at least one worker");
+        int fourThreads = threadsUpTo(4, 2);
+        int cappedThreads = threadsUpTo(16, 2);
         Set<Integer> threadCounts = new LinkedHashSet<>();
-        if (maxWorkers >= 4) {
-            threadCounts.add(4);
+        threadCounts.add(fourThreads);
+        if (cappedThreads != fourThreads) {
+            threadCounts.add(cappedThreads);
         }
-        threadCounts.add(Math.min(16, maxWorkers));
+        assertFalse(threadCounts.isEmpty(),
+                "the test must exercise at least one worker count; capped=" + cappedThreads);
 
         String template = "UPDATE <driving_table>"
                 + " SET payload = (SELECT 'done' FROM pg_sleep(0.01))"

@@ -109,6 +109,9 @@ class TerminalLeafForRunTest extends PartitionTestBase {
         assertEquals(150L, terminal.getOBigintValues()[0].longValue(),
                 "the returned value is the leaf's stored high-water key");
         assertNull(terminal.getOTextValues());
+        assertNull(terminal.getOUuidValues());
+        assertNull(terminal.getOTimestamptzValues());
+        assertNull(terminal.getOByteaValues());
     }
 
     /**
@@ -131,5 +134,6 @@ class TerminalLeafForRunTest extends PartitionTestBase {
         assertNull(terminal.getOTextValues());
         assertNull(terminal.getOUuidValues());
         assertNull(terminal.getOTimestamptzValues());
+        assertNull(terminal.getOByteaValues());
     }
 }

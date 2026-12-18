@@ -182,6 +182,9 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
         assertEquals(1L, boundaries.get(1).getBoundaryId().getBigintValues()[1].longValue());
         assertEquals(2L, boundaries.get(2).getBoundaryId().getBigintValues()[0].longValue());
         assertEquals(2L, boundaries.get(2).getBoundaryId().getBigintValues()[1].longValue());
+        assertEquals(0L, boundaries.get(0).getBoundaryNo().longValue(), "boundary_no 0");
+        assertEquals(1L, boundaries.get(1).getBoundaryNo().longValue(), "boundary_no 1");
+        assertEquals(2L, boundaries.get(2).getBoundaryNo().longValue(), "boundary_no 2");
     }
 
     /**
@@ -206,6 +209,9 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
         assertMixed(boundaries.get(0), 1L, "x");
         assertMixed(boundaries.get(1), 2L, "x");
         assertMixed(boundaries.get(2), 3L, "z");
+        assertEquals(0L, boundaries.get(0).getBoundaryNo().longValue(), "boundary_no 0");
+        assertEquals(1L, boundaries.get(1).getBoundaryNo().longValue(), "boundary_no 1");
+        assertEquals(2L, boundaries.get(2).getBoundaryNo().longValue(), "boundary_no 2");
     }
 
     /**
@@ -227,6 +233,10 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
         assertTimestamptzBigint(boundaries.get(1), 2, 3L);
         assertTimestamptzBigint(boundaries.get(2), 3, 5L);
         assertTimestamptzBigint(boundaries.get(3), 3, 5L);
+        assertEquals(0L, boundaries.get(0).getBoundaryNo().longValue(), "boundary_no 0");
+        assertEquals(1L, boundaries.get(1).getBoundaryNo().longValue(), "boundary_no 1");
+        assertEquals(2L, boundaries.get(2).getBoundaryNo().longValue(), "boundary_no 2");
+        assertEquals(3L, boundaries.get(3).getBoundaryNo().longValue(), "boundary_no 3");
     }
 
     private void executeBuild(Table<?> table, String[] columns, String[] kinds, long runId,

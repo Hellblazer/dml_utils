@@ -297,7 +297,10 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             OffsetDateTime terminatedAt = dbClock();
             assertTrue(terminateBackend(coordinatorPid(label)),
                     "the coordinator backend accepted termination");
-            assertThrows(ExecutionException.class, () -> call.get(30, TimeUnit.SECONDS));
+            ExecutionException failure = assertThrows(ExecutionException.class,
+                    () -> call.get(30, TimeUnit.SECONDS));
+            assertEquals("57P01", sqlState(failure.getCause()),
+                    "the terminated coordinator reports admin_shutdown: " + failure.getCause());
             awaitProcessingLockReleased(runId);
 
             blocker.rollback();

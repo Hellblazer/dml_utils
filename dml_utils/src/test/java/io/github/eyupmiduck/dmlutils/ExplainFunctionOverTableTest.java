@@ -251,9 +251,11 @@ class ExplainFunctionOverTableTest extends PostgresTestBase {
         assertEquals(3, plans.size());
         assertTrue(plans.get(1).getOSqlText().contains("SELECT public.mark_ordered_key(t.id)"),
                 "the chunk plan still calls the function with the primary-key column");
-        assertTrue(plans.get(1).getOSqlText()
-                        .matches("(?s).*t\\.created_at\\s*[><]=?.*"),
-                "the range predicate uses the ordered key column, not just mentions it");
+        String rangeSql = plans.get(1).getOSqlText();
+        assertTrue(rangeSql.contains("t.created_at = '2026-01-01 00:00:00+00'::timestamptz")
+                        && rangeSql.contains("t.id >= '0'::bigint"),
+                "the range predicate uses the ordered key columns in the chunk clause: "
+                        + rangeSql);
     }
 
     /**

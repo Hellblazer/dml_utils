@@ -221,6 +221,8 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
                     "the cancellation happened before the full backoff deadline");
             assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
                     "cancellation during backoff records no error row");
+            assertEquals(1L, sequenceValue(SEQ),
+                    "the cancelled boundary is not retried after cancellation");
         } finally {
             cleanUpRunCall(label, run);
         }

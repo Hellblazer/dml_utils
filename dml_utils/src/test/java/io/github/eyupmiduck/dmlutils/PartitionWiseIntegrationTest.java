@@ -264,7 +264,14 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
         String secondLabel = uniqueLabel("integration-detach-second");
         run(PARTITIONED_RANGE, secondLabel, 2, 1, ChunkingStrategy.primary_key, null);
 
-        assertNotNull(migrationRun(secondLabel).getCompletedAt());
+        long secondRunId = runId(secondLabel);
+        MigrationRunRecord secondRun = migrationRun(secondRunId);
+        assertNotNull(secondRun.getCompletedAt());
+        assertEquals(3, leaves(secondRunId).size(),
+                "the restored tree is snapshotted with every leaf attached");
+        for (MigrationRunLeafRecord leaf : leaves(secondRunId)) {
+            assertEquals("calculated", leaf.getState());
+        }
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
                 TEST_PARTITIONED_RANGE.PAYLOAD.ne("done")));
     }

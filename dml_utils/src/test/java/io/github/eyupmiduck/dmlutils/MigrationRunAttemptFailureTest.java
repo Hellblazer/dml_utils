@@ -149,8 +149,11 @@ class MigrationRunAttemptFailureTest extends PostgresTestBase {
         }
         FirstMigrationAttemptError sameTimeFirst = Routines.firstMigrationAttemptError(
                 dsl.configuration(), tieRunId, attempt);
+        // The supporting (run_id, created_at, error_id) index also emits ties in
+        // error_id order, so this observable result is consistent with the
+        // tie-break but does not independently prove the explicit ORDER BY.
         assertEquals("first same-time", sameTimeFirst.getOMessage(),
-                "error_id breaks a created_at tie");
+                "the earliest same-time error is returned");
     }
 
     /**
@@ -224,6 +227,7 @@ class MigrationRunAttemptFailureTest extends PostgresTestBase {
                          JOIN pg_catalog.pg_attribute AS a
                               ON a.attrelid = i.indrelid AND a.attnum = k.attnum
                 WHERE n.nspname = 'dml_utils_data'
+                  AND i.indrelid = 'dml_utils_data.migration_error'::regclass
                   AND c.relname = 'migration_error_run_created_error_idx'
                 ORDER BY k.ordinality
                 """).getValues(0, String.class);
@@ -236,6 +240,7 @@ class MigrationRunAttemptFailureTest extends PostgresTestBase {
                          JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
                          JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
                 WHERE n.nspname = 'dml_utils_data'
+                  AND i.indrelid = 'dml_utils_data.migration_error'::regclass
                   AND c.relname = 'migration_error_run_created_error_idx'
                 """);
         assertNotNull(commentRow, "the attempt failure index must exist");

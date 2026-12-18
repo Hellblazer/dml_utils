@@ -316,10 +316,11 @@ class MigrationRunProgressTest extends PartitionTestBase {
      * cancelled state on the unclaimed boundaries.
      */
     @Test
-    void reportsACancelledRun() {
+    void reportsACancelledRun() throws Exception {
         String label = uniqueLabel("progress-cancelled");
         long runId = populateSingle(label, 2, 1L, 2L, 3L, 4L, 5L);
         completeBoundary(runId, 0L, 4L);
+        Thread.sleep(5);
         assertEquals(runId, Routines.cancelMigrationRun(dsl.configuration(), label));
 
         MigrationRunProgressRecord progress = runProgress(runId);
@@ -330,6 +331,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
         assertEquals(1L, progress.getCompletedChunks());
         assertEquals(2L, progress.getRemainingChunks());
         assertEquals(33.33, progress.getPercentComplete(), 0.01);
+        assertTrue(progress.getElapsedMs() > 0, "the cancelled run has positive elapsed time");
         assertNotNull(progress.getChunksPerSecond());
         assertNull(progress.getEstimatedRemainingMs(),
                 "a cancelled run will not make more progress");
@@ -489,7 +491,8 @@ class MigrationRunProgressTest extends PartitionTestBase {
      */
     private long completedElapsedMs(long runId) {
         return dsl.fetchOne("""
-                        SELECT (extract(epoch FROM completed_at - started_at) * 1000)::bigint
+                        SELECT (pg_catalog.date_part('epoch',
+                                completed_at - started_at) * 1000)::bigint
                         FROM dml_utils_data.migration_run
                         WHERE run_id = ?
                         """, runId)
@@ -505,7 +508,7 @@ class MigrationRunProgressTest extends PartitionTestBase {
      */
     private long databaseElapsedMs(long runId) {
         return dsl.fetchOne("""
-                        SELECT (extract(epoch FROM
+                        SELECT (pg_catalog.date_part('epoch',
                                 pg_catalog.clock_timestamp() - started_at) * 1000)::bigint
                         FROM dml_utils_data.migration_run
                         WHERE run_id = ?

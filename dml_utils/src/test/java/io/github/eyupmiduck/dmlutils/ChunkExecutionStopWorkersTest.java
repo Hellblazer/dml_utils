@@ -75,9 +75,9 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
                 OffsetDateTime after = dbClock();
 
                 awaitWorkerGone(handle.pid(), 5_000);
-                assertTrue(Duration.between(before, after).toSeconds() < 10,
-                        "stop_migration_workers returned promptly, not after the 30s chunk: "
-                                + Duration.between(before, after));
+                assertTrue(Duration.between(before, after).toMillis() < 2_000 + 3_000,
+                        "stop_migration_workers returned within its 2000 ms wait budget, not"
+                                + " after the 30s chunk: " + Duration.between(before, after));
                 assertFalse(warnings.stream().anyMatch(message ->
                                 message.contains("did not stop in time")),
                         "no worker timed out: " + warnings);

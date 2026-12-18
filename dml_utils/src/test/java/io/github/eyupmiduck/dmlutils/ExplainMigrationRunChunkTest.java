@@ -64,6 +64,10 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
         assertEquals("chunk_non_final", plan.getOPlanKind());
         assertEquals(runnerSql(runId, 0L), plan.getOSqlText(),
                 "the explained SQL matches the coordinator's render");
+        assertTrue(plan.getOSqlText()
+                        .contains("t.id >= '1'::bigint AND t.id < '3'::bigint"),
+                "the first chunk renders the concrete half-open key range: "
+                        + plan.getOSqlText());
         assertTrue(plan.getOSqlText().contains("UPDATE "),
                 "the stored template is rendered");
         assertNotNull(plan.getOPlan(), "the row carries the JSON plan");
@@ -88,8 +92,10 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
         assertEquals("chunk_final", plan.getOPlanKind());
         assertEquals(runnerSql(runId, finalChunk), plan.getOSqlText(),
                 "the final chunk matches the coordinator's inclusive render");
-        assertTrue(plan.getOSqlText().contains("<="),
-                () -> "the final chunk uses an inclusive upper bound: " + plan.getOSqlText());
+        assertTrue(plan.getOSqlText()
+                        .contains("t.id >= '5'::bigint AND t.id <= '6'::bigint"),
+                () -> "the final chunk renders the inclusive upper bound: "
+                        + plan.getOSqlText());
     }
 
     /**
@@ -106,8 +112,12 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
 
         assertEquals("chunk_non_final", plan.getOPlanKind());
         assertEquals(runnerSql(runId, 0L), plan.getOSqlText());
-        assertTrue(plan.getOSqlText().contains("::timestamptz"),
-                "the ordered key casts its timestamptz column");
+        assertTrue(plan.getOSqlText()
+                        .contains("t.created_at = '2026-01-01 00:00:01+00'::timestamptz"),
+                "the ordered key casts its timestamptz column and uses the stored start key");
+        assertTrue(plan.getOSqlText().contains("t.id >= '1'::bigint")
+                        && plan.getOSqlText().contains("t.id < '3'::bigint"),
+                "the ordered key renders the concrete composite range bounds");
         assertNotNull(plan.getOPlan());
     }
 
@@ -125,8 +135,10 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
 
         assertEquals("chunk_non_final", plan.getOPlanKind());
         assertEquals(runnerSql(runId, 0L), plan.getOSqlText());
-        assertTrue(plan.getOSqlText().contains("ctid"),
-                "a block chunk filters on the physical ctid range");
+        assertTrue(plan.getOSqlText()
+                        .contains("((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(1,0)'::tid))"),
+                "a block chunk renders the concrete half-open ctid range: "
+                        + plan.getOSqlText());
         assertNotNull(plan.getOPlan());
     }
 
@@ -172,10 +184,12 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
         assertEquals("chunk_non_final", plan.getOPlanKind());
         assertEquals(runnerSql(runId, 0L), plan.getOSqlText(),
                 "the composite-key predicate matches the runner");
-        assertTrue(plan.getOSqlText().contains("t.a"),
-                "the first key column is qualified and quoted");
-        assertTrue(plan.getOSqlText().contains("t.b"),
-                "the second key column is qualified and quoted");
+        assertTrue(plan.getOSqlText().contains("t.a = "),
+                "the first key column is qualified and prefix-equality is rendered");
+        assertTrue(plan.getOSqlText().contains("t.a < "),
+                "the first key column carries the upper bound");
+        assertTrue(plan.getOSqlText().contains("t.b >= "),
+                "the second key column carries the residual lower bound");
     }
 
     /**

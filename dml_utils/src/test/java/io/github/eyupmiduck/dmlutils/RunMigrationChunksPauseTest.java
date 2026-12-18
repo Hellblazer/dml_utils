@@ -134,12 +134,17 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
         });
 
         long runId = awaitThrottleSleep(label);
+        long pauseStartNanos = System.nanoTime();
         assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
 
         // The throttle is 60s, so a coordinator that does not abort it on pause
         // cannot finish inside this deadline: the test fails if the sleep is not
         // interrupted, not merely later.
         run.get(10, TimeUnit.SECONDS);
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - pauseStartNanos);
+        assertTrue(elapsedMillis < 10_000,
+                "pause and coordinator return must not wait out the 60s sleep: "
+                        + elapsedMillis + " ms");
 
         MigrationRunRecord record = migrationRun(runId);
         assertNotNull(record.getPausedAt(), "the sleeping run is paused");

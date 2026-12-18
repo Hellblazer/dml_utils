@@ -126,7 +126,7 @@ class LeafPartitionsTest extends PostgresTestBase {
         List<LeafPartitionsRecord> leaves = leaves("test_partitioned_list",
                 ChunkingStrategy.primary_key);
 
-        assertEquals(List.of("test_partitioned_list_a", "test_partitioned_list_b"),
+        assertEquals(List.of("test_partitioned_list_z", "test_partitioned_list_a"),
                 leaves.stream().map(LeafPartitionsRecord::getLeafName).toList());
         assertEquals(List.of("FOR VALUES IN (1, 2)", "FOR VALUES IN (3)"),
                 leaves.stream().map(LeafPartitionsRecord::getLeafBound).toList());
@@ -219,19 +219,19 @@ class LeafPartitionsTest extends PostgresTestBase {
      */
     @Test
     void rejectsALeafTheCallerCannotRead() throws Exception {
-        executeAsOwner("REVOKE SELECT ON " + SCHEMA + ".test_partitioned_list_a"
+        executeAsOwner("REVOKE SELECT ON " + SCHEMA + ".test_partitioned_list_z"
                 + " FROM " + TEST_USER + ", dml_utils_caller");
         try {
             assertEquals(Boolean.FALSE, dsl.fetchOne(
                                     "SELECT pg_catalog.has_table_privilege(?::regclass, 'SELECT')",
-                                    SCHEMA + ".test_partitioned_list_a")
+                                    SCHEMA + ".test_partitioned_list_z")
                             .get(0, Boolean.class),
                     "the revoke should remove the test role's SELECT privilege");
             assertSqlState("42501", () -> leaves("test_partitioned_list",
                     ChunkingStrategy.primary_key));
         } finally {
             executeAsOwner("GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON "
-                    + SCHEMA + ".test_partitioned_list_a TO " + TEST_USER + ", dml_utils_caller");
+                    + SCHEMA + ".test_partitioned_list_z TO " + TEST_USER + ", dml_utils_caller");
         }
     }
 

@@ -6,6 +6,7 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.Migratio
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.LeafPartitionsRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.MigrationRunBoundaryKeyRecord;
+import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -265,7 +266,12 @@ class PartitionBoundaryCalculationTest extends PartitionTestBase {
         executeAsOwner("ALTER TABLE " + SCHEMA + ".test_partitioned_range"
                 + " DETACH PARTITION " + SCHEMA + ".test_partitioned_range_mid");
         try {
-            assertSqlState("55000", () -> calculate(runId));
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> calculate(runId));
+            assertEquals("55000", sqlState(failure));
+            assertTrue(failure.getMessage().contains(
+                            "leaf dml_utils_fixtures.test_partitioned_range_mid partition bound changed"),
+                    () -> "the failure identifies the detached leaf: " + failure.getMessage());
         } finally {
             restoreMidPartition();
         }

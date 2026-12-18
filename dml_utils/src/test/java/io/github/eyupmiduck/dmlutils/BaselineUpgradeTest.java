@@ -8,6 +8,7 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import liquibase.resource.ClassLoaderResourceAccessor;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
@@ -185,7 +186,8 @@ class BaselineUpgradeTest extends UpgradeContract {
                 try (Connection caller = openTestConnection(database)) {
                     DSLContext callerDsl = DSL.using(caller, SQLDialect.POSTGRES);
                     Routines.runMigrationChunks(callerDsl.configuration(),
-                            "UPDATE <driving_table> SET payload = 'x' WHERE <chunking_clause>",
+                            "UPDATE <driving_table> SET payload = coalesce(payload, '') || 'x'"
+                                    + " WHERE <chunking_clause>",
                             "public", "upg_four", label, 2, 1, "t",
                             ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
                 }
@@ -267,25 +269,78 @@ class BaselineUpgradeTest extends UpgradeContract {
         for (String constraint : List.of("migration_run_ordered_key_shape_check",
                 "migration_run_primary_key_shape_check")) {
             var check = upgradeDsl().fetchOne(
-                    "SELECT convalidated, pg_catalog.pg_get_constraintdef(oid) AS definition"
+                    "SELECT convalidated"
                             + " FROM pg_catalog.pg_constraint"
                             + " WHERE conname = '" + constraint + "'"
                             + " AND conrelid = 'dml_utils_data.migration_run'::regclass");
             assertNotNull(check, "the upgraded " + constraint + " should exist");
             assertTrue(check.get("convalidated", Boolean.class),
                     "the upgraded " + constraint + " is validated");
-            assertTrue(check.get("definition", String.class).contains("'bytea'::text"),
-                    "the upgraded " + constraint + " admits bytea");
-            assertTrue(check.get("definition", String.class).contains("<= 4"),
-                    "the upgraded " + constraint + " admits four columns");
         }
-        assertEquals(5, upgradeDsl().fetchOne(
-                                "SELECT count(*) FROM pg_catalog.pg_attribute"
-                                        + " WHERE attrelid = (SELECT typrelid FROM pg_catalog.pg_type"
+        assertKeyShapeConstraintsAreBehavioral();
+        assertEquals(List.of("bigint_values:bigint[]", "text_values:text[]",
+                        "uuid_values:uuid[]", "timestamptz_values:timestamp with time zone[]",
+                        "bytea_values:bytea[]"),
+                upgradeDsl().fetch(
+                                "SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod)"
+                                        + " AS type_name"
+                                        + " FROM pg_catalog.pg_attribute AS a"
+                                        + " WHERE a.attrelid = (SELECT typrelid"
+                                        + " FROM pg_catalog.pg_type"
                                         + " WHERE oid = 'dml_utils_data.migration_key'::regtype)"
-                                        + " AND attnum > 0 AND NOT attisdropped")
-                        .get(0, Integer.class),
-                "the upgraded migration_key has the bytea attribute");
+                                        + " AND a.attnum > 0 AND NOT a.attisdropped"
+                                        + " ORDER BY a.attnum")
+                        .map(row -> row.get("attname", String.class)
+                                + ":" + row.get("type_name", String.class)),
+                "the upgraded migration_key has the expected attributes and types");
+    }
+
+    /**
+     * Proves the upgraded key-shape constraints admit bytea keys and reject
+     * five-column keys behaviorally instead of matching deparsed SQL text.
+     */
+    private void assertKeyShapeConstraintsAreBehavioral() {
+        String orderedLabel = "upgrade-ordered-bytea-" + UUID.randomUUID();
+        String primaryLabel = "upgrade-primary-bytea-" + UUID.randomUUID();
+        try {
+            upgradeDsl().execute("INSERT INTO dml_utils_data.migration_run"
+                            + " (label, sql_text, chunk_size, threads,"
+                            + " driving_table_schema_name, driving_table_name, chunk_by,"
+                            + " ordered_key_index, ordered_key_columns, ordered_key_kinds)"
+                            + " VALUES (?, 'SELECT 1', 1, 1, 'public', 't', 'ordered_key',"
+                            + " 'ordered_idx', ARRAY['k']::name[], ARRAY['bytea']::text[])",
+                    orderedLabel);
+            upgradeDsl().execute("INSERT INTO dml_utils_data.migration_run"
+                            + " (label, sql_text, chunk_size, threads,"
+                            + " driving_table_schema_name, driving_table_name,"
+                            + " primary_key_columns, primary_key_kinds)"
+                            + " VALUES (?, 'SELECT 1', 1, 1, 'public', 't',"
+                            + " ARRAY['k']::name[], ARRAY['bytea']::text[])",
+                    primaryLabel);
+            assertThrows(DataAccessException.class, () -> upgradeDsl().execute(
+                    "INSERT INTO dml_utils_data.migration_run"
+                            + " (label, sql_text, chunk_size, threads,"
+                            + " driving_table_schema_name, driving_table_name, chunk_by,"
+                            + " ordered_key_index, ordered_key_columns, ordered_key_kinds)"
+                            + " VALUES (?, 'SELECT 1', 1, 1, 'public', 't', 'ordered_key',"
+                            + " 'ordered_idx', ARRAY['k1','k2','k3','k4','k5']::name[],"
+                            + " ARRAY['bigint','bigint','bigint','bigint','bigint']::text[])",
+                    "upgrade-ordered-five-" + UUID.randomUUID()),
+                    "the ordered key shape constraint rejects five columns");
+            assertThrows(DataAccessException.class, () -> upgradeDsl().execute(
+                    "INSERT INTO dml_utils_data.migration_run"
+                            + " (label, sql_text, chunk_size, threads,"
+                            + " driving_table_schema_name, driving_table_name,"
+                            + " primary_key_columns, primary_key_kinds)"
+                            + " VALUES (?, 'SELECT 1', 1, 1, 'public', 't',"
+                            + " ARRAY['k1','k2','k3','k4','k5']::name[],"
+                            + " ARRAY['bigint','bigint','bigint','bigint','bigint']::text[])",
+                    "upgrade-primary-five-" + UUID.randomUUID()),
+                    "the primary key shape constraint rejects five columns");
+        } finally {
+            upgradeDsl().execute("DELETE FROM dml_utils_data.migration_run"
+                    + " WHERE label IN (?, ?)", orderedLabel, primaryLabel);
+        }
     }
 
     /**

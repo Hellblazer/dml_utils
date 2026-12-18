@@ -152,7 +152,10 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
                         TEST_PARTITIONED_RANGE.PAYLOAD.eq("done")),
                 "no chunk should run after cancellation");
-        for (MigrationBoundaryRecord boundary : boundaries(runId)) {
+        List<MigrationBoundaryRecord> cancelled = boundaries(runId);
+        assertFalse(cancelled.isEmpty(),
+                "the leaf should have committed at least one boundary before cancellation");
+        for (MigrationBoundaryRecord boundary : cancelled) {
             assertNull(boundary.getCompletedAt());
             assertNotNull(boundary.getCancelledAt(),
                     "the leaf's committed starts should be cancelled");

@@ -68,8 +68,10 @@ class PartitionedOrderedKeyAttributesTest extends PartitionTestBase {
                 "test_partitioned_multi", "test_partitioned_multi_ordered_key_idx");
 
         assertEquals(2, rows.size());
-        assertEquals("id", rows.get(0).getColumnName());
-        assertEquals("bigint", rows.get(0).getKeyKind());
+        assertEquals(1, rows.getFirst().getOrdinality());
+        assertEquals("id", rows.getFirst().getColumnName());
+        assertEquals("bigint", rows.getFirst().getKeyKind());
+        assertEquals(2, rows.get(1).getOrdinality());
         assertEquals("bucket", rows.get(1).getColumnName());
         assertEquals("bigint", rows.get(1).getKeyKind());
     }

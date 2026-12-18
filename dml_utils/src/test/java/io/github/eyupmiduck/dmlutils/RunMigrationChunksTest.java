@@ -1376,7 +1376,13 @@ class RunMigrationChunksTest extends PostgresTestBase {
         routine.execute(dsl.configuration());
 
         assertEquals(4, doneCount(TEST_BIGINT), "the default alias t should be used");
-        assertTrue(runCompleted(runId(label)), "the run should be marked complete");
+        long runId = runId(label);
+        assertEquals("t", dsl.select(MIGRATION_RUN.DRIVING_TABLE_ALIAS)
+                        .from(MIGRATION_RUN)
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .fetchOne(MIGRATION_RUN.DRIVING_TABLE_ALIAS),
+                "the default alias of t should be stored");
+        assertTrue(runCompleted(runId), "the run should be marked complete");
     }
 
     /**
@@ -1389,8 +1395,15 @@ class RunMigrationChunksTest extends PostgresTestBase {
 
         runRoutine(label).execute(dsl.configuration());
 
-        assertEquals(4, doneCount(TEST_BIGINT), "every row should be processed with the default chunk size");
-        assertTrue(runCompleted(runId(label)), "the run should be marked complete");
+        assertEquals(4, doneCount(TEST_BIGINT),
+                "every row should be processed with the default chunk size");
+        long runId = runId(label);
+        assertEquals(1000, dsl.select(MIGRATION_RUN.CHUNK_SIZE)
+                        .from(MIGRATION_RUN)
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .fetchOne(MIGRATION_RUN.CHUNK_SIZE),
+                "the default chunk size of 1000 should be stored");
+        assertTrue(runCompleted(runId), "the run should be marked complete");
     }
 
     /**

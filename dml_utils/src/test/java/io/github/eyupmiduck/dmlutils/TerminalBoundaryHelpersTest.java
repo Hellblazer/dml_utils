@@ -4,6 +4,7 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationBoundaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.TerminalLeafForRun;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,8 +13,10 @@ import java.time.OffsetDateTime;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunLeaf.MIGRATION_RUN_LEAF;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -90,6 +93,43 @@ class TerminalBoundaryHelpersTest extends PartitionTestBase {
                     + PARTITION_SCHEMA + ".test_partitioned_range_high TO "
                     + TEST_USER + ", dml_utils_caller");
         }
+
+        // Null out the calculated terminal snapshot to exercise the snapshot guard
+        // distinctly from the not-the-terminal-leaf guard. The table check couples
+        // a calculated non-empty leaf to its snapshot and the trigger freezes the
+        // snapshot, so temporarily lift both around the fixture update.
+        var originalSnapshot = leaf(runId, terminal.getOLeafOrdinal()).getTerminalBoundaryId();
+        executeAsOwner("ALTER TABLE dml_utils_data.migration_run_leaf"
+                + " DISABLE TRIGGER migration_run_leaf_check");
+        executeAsOwner("ALTER TABLE dml_utils_data.migration_run_leaf"
+                + " DROP CONSTRAINT migration_run_leaf_terminal_check");
+        try {
+            assertEquals(1, dsl.update(MIGRATION_RUN_LEAF)
+                            .set(MIGRATION_RUN_LEAF.TERMINAL_BOUNDARY_ID,
+                                    (io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord) null)
+                            .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
+                            .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(terminal.getOLeafOrdinal()))
+                            .execute());
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.appendTerminalBoundary(dsl.configuration(), runId,
+                            terminal.getOLeafOrdinal()));
+            assertEquals("55000", sqlState(failure));
+            assertTrue(failure.getMessage().contains("has no terminal snapshot"),
+                    () -> "the snapshot guard must reject the missing snapshot: "
+                            + failure.getMessage());
+        } finally {
+            dsl.update(MIGRATION_RUN_LEAF)
+                    .set(MIGRATION_RUN_LEAF.TERMINAL_BOUNDARY_ID, originalSnapshot)
+                    .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
+                    .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(terminal.getOLeafOrdinal()))
+                    .execute();
+            executeAsOwner("ALTER TABLE dml_utils_data.migration_run_leaf"
+                    + " ENABLE TRIGGER migration_run_leaf_check");
+            executeAsOwner("ALTER TABLE dml_utils_data.migration_run_leaf"
+                    + " ADD CONSTRAINT migration_run_leaf_terminal_check CHECK ("
+                    + " (state = 'calculated' AND boundary_count > 0)"
+                    + " = (terminal_boundary_id IS DISTINCT FROM NULL))");
+        }
     }
 
     /**
@@ -142,8 +182,11 @@ class TerminalBoundaryHelpersTest extends PartitionTestBase {
         long runId = populatePartitionWise("terminal-helpers", TABLE, TEMPLATE,
                 ChunkingStrategy.primary_key, 1, null);
 
-        assertSqlState("55000", () -> Routines.appendTerminalBoundary(
-                dsl.configuration(), runId, 1));
+        DataAccessException failure = assertThrows(DataAccessException.class,
+                () -> Routines.appendTerminalBoundary(dsl.configuration(), runId, 1));
+        assertEquals("55000", sqlState(failure));
+        assertTrue(failure.getMessage().contains("still has uncalculated leaves"),
+                () -> "the uncalculated-leaf guard must fire: " + failure.getMessage());
     }
 
     /**

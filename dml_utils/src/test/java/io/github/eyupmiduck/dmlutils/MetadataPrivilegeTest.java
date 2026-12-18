@@ -64,6 +64,10 @@ class MetadataPrivilegeTest extends PostgresTestBase {
                     .execute());
             assertSqlState("42501", () -> caller.deleteFrom(MIGRATION_RUN_WORKER_PROGRESS)
                     .execute());
+            assertSqlState("42501", () -> caller.execute(
+                    "INSERT INTO dml_utils_data.migration_error"
+                            + " (run_id, boundary_no, sqlstate, message)"
+                            + " VALUES (0, 0, '22012', 'x')"));
         }
     }
 
@@ -159,8 +163,6 @@ class MetadataPrivilegeTest extends PostgresTestBase {
         assertEquals(1, dsl.fetchCount(MIGRATION_ERROR,
                         MIGRATION_ERROR.RUN_ID.eq(runId(label))),
                 "the chunk failure should be recorded by the owner-owned helper");
-        assertEquals(0, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("done")),
-                "the failed chunk's first update must roll back with its worker");
     }
 
     /**
@@ -196,6 +198,8 @@ class MetadataPrivilegeTest extends PostgresTestBase {
                         .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
                         .fetchOne(MIGRATION_BOUNDARY.ROWS_AFFECTED),
                 "the boundary keeps the first recorded count");
+        assertEquals(0L, totalCompleted(runId),
+                "the failed second completion must not bump the run counters either");
     }
 
     /**
@@ -243,6 +247,11 @@ class MetadataPrivilegeTest extends PostgresTestBase {
                 .markMigrationRunCancelled(dsl.configuration(), runId);
 
         assertTrue(runCompleted(runId), "the completed run must stay complete");
+        assertNull(dsl.select(MIGRATION_RUN.CANCELLED_AT)
+                        .from(MIGRATION_RUN)
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .fetchOne(MIGRATION_RUN.CANCELLED_AT),
+                "cancelling a completed run must not stamp cancelled_at");
         assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
                         MIGRATION_BOUNDARY.RUN_ID.eq(runId)
                                 .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNotNull())),

@@ -87,20 +87,21 @@ class AssertReadCommittedTest extends PostgresTestBase {
      */
     @Test
     void runMigrationChunksRejectsATransactionBlock() throws Exception {
+        String label = uniqueLabel("probe-in-tx");
         try (Connection connection = openTestConnection()) {
             connection.setAutoCommit(false);
             DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
             DataAccessException failure = assertThrows(DataAccessException.class,
                     () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines
                             .runMigrationChunks(context.configuration(), "SELECT 1", "public",
-                                    "no_such_table", "probe-in-tx", 1, 1, "t",
+                                    "no_such_table", label, 1, 1, "t",
                                     ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
             assertEquals("2D000", sqlState(failure),
                     "invalid_transaction_termination is the transaction-block failure");
             connection.rollback();
         }
         assertEquals(0, dsl.fetchCount(MIGRATION_RUN,
-                        MIGRATION_RUN.LABEL.eq("probe-in-tx")),
+                        MIGRATION_RUN.LABEL.eq(label)),
                 "a misplaced CALL must not create a run");
     }
 
@@ -157,8 +158,13 @@ class AssertReadCommittedTest extends PostgresTestBase {
      */
     @Test
     void sleepBetweenChunksRejectsANonReadCommittedTransaction() {
+        long startNanos = System.nanoTime();
         assertSqlState("0A000", () -> inIsolation("repeatable read", tx ->
-                Routines.sleepBetweenMigrationChunks(tx.configuration(), 1L, 100)));
+                Routines.sleepBetweenMigrationChunks(tx.configuration(), 1L, 5_000)));
+        long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
+        assertTrue(elapsedMs < 2_000,
+                "the guard fails before sleeping the requested 5000 ms, took " + elapsedMs
+                        + " ms");
     }
 
     /**

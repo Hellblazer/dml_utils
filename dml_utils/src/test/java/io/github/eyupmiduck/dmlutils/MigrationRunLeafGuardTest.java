@@ -301,6 +301,9 @@ class MigrationRunLeafGuardTest extends PostgresTestBase {
                 holder.rollback();
             }
         }
+        assertNull(dsl.fetchValue(MIGRATION_RUN.CANCELLED_AT,
+                        MIGRATION_RUN.RUN_ID.eq(runId)),
+                "the rolled-back closer left the run open");
     }
 
     /**

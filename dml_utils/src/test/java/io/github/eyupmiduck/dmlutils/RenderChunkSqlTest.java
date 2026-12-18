@@ -20,6 +20,7 @@ import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestCompositePk.
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestCompositeThree.TEST_COMPOSITE_THREE;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestOrderedKey.TEST_ORDERED_KEY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -804,9 +805,8 @@ class RenderChunkSqlTest extends PostgresTestBase {
      * A mid-table chunk over a multi-column key is estimated accurately rather
      * than as a large fraction of the table: the box disjunction's EXPLAIN row
      * estimate is within a small factor of the actual row count, and the plan
-     * stays on the index rather than degrading to a sequential scan. The
-     * equivalent single row-value comparison estimates the same chunk an order of
-     * magnitude too high, which is what tips a large table into a full scan.
+     * stays on the primary-key index through an index condition rather than
+     * degrading to a sequential scan.
      */
     @Test
     void estimatesAMidTableChunkAccurately() {
@@ -827,21 +827,23 @@ class RenderChunkSqlTest extends PostgresTestBase {
                     "SELECT 1 FROM <driving_table> WHERE <chunking_clause>",
                     "dml_utils_fixtures", "test_composite_pk", "t",
                     new String[]{"a", "b"}, new String[]{"bigint", "bigint"}, start, end, false);
-            String tupleSql = "SELECT 1 FROM dml_utils_fixtures.test_composite_pk t WHERE"
-                    + " (t.a, t.b) >= (" + range[0] + ", " + range[1] + ")"
-                    + " AND (t.a, t.b) < (" + range[2] + ", " + range[3] + ")";
-
             long actual = countRows(boxSql);
             long boxEstimate = estimateRows(boxSql);
-            long tupleEstimate = estimateRows(tupleSql);
+            String boxPlan = explainPlan(boxSql);
 
-            // Planner estimates are not exact: assert a generous upper bound for
-            // the boxes and that the tuple range estimates strictly more rows.
             assertTrue(boxEstimate <= Math.max(50, actual * 10),
                     "the box estimate " + boxEstimate + " should be in the same order as the actual " + actual);
-            assertTrue(tupleEstimate > boxEstimate * 2,
-                    "the row-value estimate " + tupleEstimate + " should exceed the boxes' "
-                            + boxEstimate + " by more than rounding");
+            assertTrue(boxPlan.contains("\"Node Type\": \"Index Scan\"")
+                            || boxPlan.contains("\"Node Type\": \"Index Only Scan\"")
+                            || (boxPlan.contains("\"Node Type\": \"Bitmap Heap Scan\"")
+                            && boxPlan.contains("\"Node Type\": \"Bitmap Index Scan\"")),
+                    "the box predicate stays on the primary-key index: " + boxPlan);
+            assertTrue(boxPlan.contains("test_composite_pk_pkey"),
+                    "the box predicate uses the composite primary-key index: " + boxPlan);
+            assertTrue(boxPlan.contains("\"Index Cond\""),
+                    "the box predicate is an index condition: " + boxPlan);
+            assertFalse(boxPlan.contains("\"Node Type\": \"Seq Scan\""),
+                    "the box predicate does not degrade to a sequential scan: " + boxPlan);
         }
     }
 
@@ -977,8 +979,12 @@ class RenderChunkSqlTest extends PostgresTestBase {
                 .get(0).get(0, Long.class);
     }
 
+    private String explainPlan(String sql) {
+        return dsl.fetch("EXPLAIN (FORMAT JSON) " + sql).get(0).get(0, String.class);
+    }
+
     private long estimateRows(String sql) {
-        String plan = dsl.fetch("EXPLAIN (FORMAT JSON) " + sql).get(0).get(0, String.class);
+        String plan = explainPlan(sql);
         Matcher matcher = Pattern.compile("\"Plan Rows\":\\s*(\\d+)").matcher(plan);
         assertTrue(matcher.find(), "the plan should report a row estimate");
         return Long.parseLong(matcher.group(1));

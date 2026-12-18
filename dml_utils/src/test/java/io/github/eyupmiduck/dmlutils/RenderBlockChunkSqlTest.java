@@ -80,6 +80,15 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
                         "prepared and one-shot block render must agree: " + template);
             }
         }
+        assertEquals("INSERT INTO target (id, payload)"
+                        + " SELECT t.id, '<chunking_clause>; <driving_table>',"
+                        + " $$<driving_table>$$"
+                        + " FROM public.some_table t"
+                        + " WHERE ((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(10,0)'::tid))"
+                        + " /* keep <chunking_clause> */",
+                Routines.renderBlockChunkSql(dsl.configuration(), templates[1],
+                        PUBLIC_SCHEMA, "some_table", "t", 0L, 10L),
+                "tokens inside literals, dollar quotes and comments are preserved");
         assertEquals("SELECT 1", Routines.prepareBlockChunkSqlRender(dsl.configuration(), "SELECT 1"),
                 "a tokenless template is prepared unchanged");
     }
@@ -151,11 +160,12 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
                         "bad-block-template-" + java.util.UUID.randomUUID(), TEMPLATE, 1, 1,
                         io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy.blocks,
                         "t", 0, null, false, 3, 1000, true);
-        dsl.update(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN)
+        int updated = dsl.update(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN)
                 .set(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN.SQL_TEXT,
                         "SELECT 1")
                 .where(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN.RUN_ID.eq(runId))
                 .execute();
+        assertEquals(1, updated, "the seeded run's template must be replaced");
         java.time.OffsetDateTime attempt = dsl.fetchOne(
                 "SELECT pg_catalog.clock_timestamp()").get(0, java.time.OffsetDateTime.class);
         try (Connection launcherConnection = openTestConnection()) {

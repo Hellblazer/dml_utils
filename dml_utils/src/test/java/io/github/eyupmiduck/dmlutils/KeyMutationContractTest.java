@@ -94,7 +94,8 @@ class KeyMutationContractTest extends PostgresTestBase {
         dsl.insertInto(TEST_PARTITIONED_LIST, TEST_PARTITIONED_LIST.ID)
                 .values(1).values(2).values(3).execute();
         String label = uniqueLabel("partition-key-mutation");
-        String template = "UPDATE <driving_table> SET id = 3 WHERE id = 1 AND <chunking_clause>";
+        String template = "UPDATE <driving_table> SET id = 3, payload = 'done'"
+                + " WHERE id = 1 AND <chunking_clause>";
 
         assertSqlState("23514", () -> Routines.runMigrationChunks(dsl.configuration(),
                 template, SCHEMA, "test_partitioned_list", label, 2, 1, "t",
@@ -107,8 +108,13 @@ class KeyMutationContractTest extends PostgresTestBase {
                 .fetchOne();
         assertNotNull(error, "the 23514 partition-key failure is recorded");
         assertEquals("23514", error.getSqlstate());
-        assertEquals(3, dsl.fetchCount(TEST_PARTITIONED_LIST),
+        assertEquals(1, dsl.fetchCount(TEST_PARTITIONED_LIST,
+                        TEST_PARTITIONED_LIST.ID.eq(1)),
                 "the failed chunk rolled back its row update");
+        assertEquals(0, dsl.fetchCount(TEST_PARTITIONED_LIST,
+                        TEST_PARTITIONED_LIST.ID.eq(3)
+                                .and(TEST_PARTITIONED_LIST.PAYLOAD.isNotNull())),
+                "the target row's payload is unchanged");
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_LIST,
                         TEST_PARTITIONED_LIST.PAYLOAD.eq("done")),
                 "no chunk SQL ran successfully");

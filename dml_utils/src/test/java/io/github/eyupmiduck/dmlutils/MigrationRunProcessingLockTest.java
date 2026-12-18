@@ -95,19 +95,22 @@ class MigrationRunProcessingLockTest extends PostgresTestBase {
                     "a second coordinator is rejected with object_in_use");
             Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
             String message = cause.getMessage();
+            assertNotNull(message, "the failure carries a message");
             assertTrue(message.contains("run " + runId),
                     () -> "the message names the run: " + message);
             assertTrue(message.contains(label),
                     () -> "the message names the label: " + message);
-            assertTrue(message.contains(String.valueOf(firstPid)),
+            assertTrue(message.contains("(pid " + firstPid + ")"),
                     () -> "the message names the holder pid: " + message);
-            if (cause instanceof PSQLException pgError
-                    && pgError.getServerErrorMessage() != null) {
-                String hint = pgError.getServerErrorMessage().getHint();
-                assertNotNull(hint, "the failure carries a coordinator hint");
-                assertTrue(hint.contains(String.valueOf(firstPid)),
-                        () -> "the hint names the holder pid: " + hint);
-            }
+            assertInstanceOf(PSQLException.class, cause,
+                    "the failure carries the PostgreSQL server error");
+            PSQLException pgError = (PSQLException) cause;
+            assertNotNull(pgError.getServerErrorMessage(),
+                    "the failure carries a server error message");
+            String hint = pgError.getServerErrorMessage().getHint();
+            assertNotNull(hint, "the failure carries a coordinator hint");
+            assertTrue(hint.contains("(pid " + firstPid + ")"),
+                    () -> "the hint names the holder pid: " + hint);
 
             Routines.releaseMigrationRunProcessingLock(firstDsl.configuration(), runId);
         }
@@ -264,9 +267,10 @@ class MigrationRunProcessingLockTest extends PostgresTestBase {
                                 caller.configuration(), runId));
                 assertEquals("55006", sqlState(failure));
                 Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
-                assertTrue(cause.getMessage().contains(String.valueOf(ownerPid)),
-                        () -> "the caller should see the owner pid in the error: "
-                                + cause.getMessage());
+                String message = cause.getMessage();
+                assertNotNull(message, "the failure carries a message");
+                assertTrue(message.contains("(pid " + ownerPid + ")"),
+                        () -> "the caller should see the owner pid in the error: " + message);
             }
 
             Routines.releaseMigrationRunProcessingLock(ownerDsl.configuration(), runId);
@@ -312,8 +316,11 @@ class MigrationRunProcessingLockTest extends PostgresTestBase {
                     WHERE l.locktype = 'advisory'
                       AND l.granted
                       AND l.pid = ?
-                      AND l.objsubid = 1
-                    """, holderPid);
+                      AND l.database = (SELECT oid FROM pg_catalog.pg_database
+                                        WHERE datname = pg_catalog.current_database())
+                      AND l.classid = (((?::bigint >> 32) & 4294967295::bigint)::oid)
+                      AND l.objid = ((?::bigint & 4294967295::bigint)::oid)
+                    """, holderPid, key, key);
             assertNotNull(lock, "the processing lock should be visible in pg_locks");
             assertEquals(expectedClassId, lock.get("classid", Long.class),
                     "classid is the high 32 bits of the signed bigint key");

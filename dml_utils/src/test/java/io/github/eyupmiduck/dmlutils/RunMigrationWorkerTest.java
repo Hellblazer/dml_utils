@@ -1381,7 +1381,10 @@ class RunMigrationWorkerTest extends PartitionTestBase {
      * @return the last value
      */
     private long lastProbeValue() {
-        return dsl.fetchOne("SELECT last_value FROM " + PROBE_SEQUENCE).get(0, Long.class);
+        var row = dsl.fetchOne("SELECT last_value, is_called FROM " + PROBE_SEQUENCE);
+        return Boolean.TRUE.equals(row.get("is_called", Boolean.class))
+                ? row.get("last_value", Long.class)
+                : 0L;
     }
 
     /**

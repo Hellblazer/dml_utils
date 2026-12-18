@@ -105,7 +105,8 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
         assertLeafReset(runId, 1);
 
         markCalculated(runId, 1);
-        // A crashed claim leaves state = calculating with a partial count.
+        // A crashed claim leaves state = calculating with no committed
+        // boundaries (the table check forbids a non-zero count here).
         markLeaf(runId, 2, "calculating", null, null);
         assertEquals(2, claim(runId).getFirst().getOLeafOrdinal());
         assertLeafReset(runId, 2);
@@ -212,7 +213,8 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
                 .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(ordinal))
                 .fetchOne();
         assertEquals("calculating", leaf.getState());
-        assertEquals(0L, leaf.getBoundaryCount(), "the stale count is reset");
+        // migration_run_leaf_unstarted_check requires boundary_count = 0 for a
+        // non-calculated leaf, so the stale count is not independently observable.
         assertNull(leaf.getCalculatedAt(), "the stale timestamp is cleared");
         assertNull(leaf.getErrorSqlstate(), "the stale SQLSTATE is cleared");
         assertNull(leaf.getErrorMessage(), "the stale message is cleared");

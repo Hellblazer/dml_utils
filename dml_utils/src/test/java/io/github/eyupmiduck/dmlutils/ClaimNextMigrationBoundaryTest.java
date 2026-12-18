@@ -401,11 +401,11 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
     }
 
     /**
-     * Calling the claim for a partition-wise run whose boundary has no manifest
-     * leaf raises 55000.
+     * Calling the claim with {@code partition_wise = true} for a single-relation
+     * run (no leaf manifest) raises 55000 through the missing leaf lookup.
      */
     @Test
-    void missingManifestLeafRaises55000() {
+    void partitionWiseFlagMismatchRaises55000() {
         seedBigint(1, 2);
         long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
         String[] keyKinds = keyKinds(runId);

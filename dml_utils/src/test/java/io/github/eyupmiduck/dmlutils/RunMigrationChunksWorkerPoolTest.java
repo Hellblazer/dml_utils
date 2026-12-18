@@ -402,8 +402,16 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                                             schema(TEST_BIGINT), name(TEST_BIGINT), zeroLabel,
                                             1, 4, "t", ChunkingStrategy.primary_key, 1, 0,
                                             null, false, 3, 1000, true));
-                    assertNotNull(sqlState(failure),
+                    String failureState = sqlState(failure);
+                    assertNotNull(failureState,
                             "the zero-slot CALL fails with the launch error: " + failure);
+                    assertNotEquals("55006", failureState,
+                            "the failure is the launch error, not a lock conflict: " + failure);
+                    Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                    assertTrue(cause.getMessage() != null
+                                    && cause.getMessage().contains(
+                                            "could not launch a migration worker"),
+                            "the failure names the launch step: " + failure);
                     assertEquals(0L, dsl.fetchOne(
                                     "SELECT count(*) FROM pg_catalog.pg_locks"
                                             + " WHERE locktype = 'advisory' AND pid = ?",

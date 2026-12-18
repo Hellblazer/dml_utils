@@ -1374,7 +1374,7 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             call.cancel(true);
-        } catch (Exception ignored) {
+        } catch (java.util.concurrent.TimeoutException timeout) {
             if (label != null) {
                 try {
                     io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.cancelMigrationRun(
@@ -1383,6 +1383,8 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
                     // Best effort cleanup.
                 }
             }
+            call.cancel(true);
+        } catch (Exception ignored) {
             call.cancel(true);
         }
     }

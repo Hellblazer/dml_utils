@@ -260,7 +260,9 @@ class PartitionWiseValidationTest extends PartitionTestBase {
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_MULTI,
                         TEST_PARTITIONED_MULTI.PAYLOAD.eq("done")),
                 "a mismatched resume must not process a chunk");
-        assertTrue(runId > 0, "populateMigrationBoundaries should return the new run id");
+        assertEquals(runId, runId(label), "the failed resume must reuse the populated run");
+        assertEquals(1, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a mismatched resume must not create a second run row");
     }
 
 

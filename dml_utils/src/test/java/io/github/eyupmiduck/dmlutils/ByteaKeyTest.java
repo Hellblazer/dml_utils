@@ -280,8 +280,8 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
 
             assertTrue(plan.contains("test_bytea_composite_pk_pkey"),
                     "the plan reads the primary-key index: " + plan);
-            assertTrue(plan.contains("Index Cond"), "the key predicate is an index condition: " + plan);
-            assertTrue(plan.contains("chash"), "the index condition covers the bytea column: " + plan);
+            assertTrue(plan.matches("(?s).*\"Index Cond\": \"[^\"]*chash[^\"]*\".*"),
+                    "the key predicate is an index condition on the bytea column: " + plan);
         }
     }
 

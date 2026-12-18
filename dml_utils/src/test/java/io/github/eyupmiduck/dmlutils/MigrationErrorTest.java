@@ -94,16 +94,17 @@ class MigrationErrorTest extends PostgresTestBase {
     }
 
     /**
-     * The worker-failure keys are non-null domains.
+     * The worker-failure keys are non-null/non-negative domains.
      */
     @Test
     void rejectsNullWorkerFailureKeys() {
+        Long runId = insertRunWithBoundary();
         assertDomainViolation(() -> Routines.recordMigrationWorkerFailure(
                 dsl.configuration(), null, 0L, "22012", "boom"));
         assertDomainViolation(() -> Routines.recordMigrationWorkerFailure(
-                dsl.configuration(), 1L, null, "22012", "boom"));
+                dsl.configuration(), runId, null, "22012", "boom"));
         assertDomainViolation(() -> Routines.recordMigrationWorkerFailure(
-                dsl.configuration(), 1L, -1L, "22012", "boom"));
+                dsl.configuration(), runId, -1L, "22012", "boom"));
     }
 
     /**
@@ -184,18 +185,26 @@ class MigrationErrorTest extends PostgresTestBase {
     void listsTheRunsErrorsInErrorOrder() {
         Long runId = insertRunWithBoundary();
         Long otherRunId = insertRunWithBoundary();
-        Routines.recordMigrationError(dsl.configuration(), runId, 0L, "22012", "first");
-        Routines.recordMigrationError(dsl.configuration(), runId, 0L, "23505", "second");
+        // Insert the first error with the larger explicit error_id so physical
+        // insertion order differs from error_id order.
+        dsl.execute("INSERT INTO dml_utils_data.migration_error"
+                        + " (error_id, run_id, boundary_no, sqlstate, message)"
+                        + " OVERRIDING SYSTEM VALUE"
+                        + " VALUES (1000, ?, 0, '22012', 'first')", runId);
+        dsl.execute("INSERT INTO dml_utils_data.migration_error"
+                        + " (error_id, run_id, boundary_no, sqlstate, message)"
+                        + " OVERRIDING SYSTEM VALUE"
+                        + " VALUES (500, ?, 0, '23505', 'second')", runId);
         Routines.recordMigrationError(dsl.configuration(), otherRunId, 0L, "42P01", "elsewhere");
 
         List<MigrationErrorsRecord> errors =
                 io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.migrationErrors(
                         dsl.configuration(), runId);
 
-        assertEquals(List.of("22012", "23505"),
+        assertEquals(List.of("23505", "22012"),
                 errors.stream().map(MigrationErrorsRecord::getSqlstate).toList(),
                 "only this run's errors, ordered by error id");
-        assertEquals(List.of("first", "second"),
+        assertEquals(List.of("second", "first"),
                 errors.stream().map(MigrationErrorsRecord::getMessage).toList());
         assertEquals(0L, errors.getFirst().getBoundaryNo());
         assertNotNull(errors.getFirst().getErrorId());

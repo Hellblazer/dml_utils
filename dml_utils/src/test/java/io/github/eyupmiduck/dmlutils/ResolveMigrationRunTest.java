@@ -161,10 +161,13 @@ class ResolveMigrationRunTest extends PostgresTestBase {
     @Test
     void rejectsANullChunkingStrategy() {
         seedBigint(1, 2, 3);
+        String label = uniqueLabel("resolve-chunk-by-null");
 
         assertSqlState("22023", () -> Routines.resolveMigrationRun(
                 dsl.configuration(), TEMPLATE, schema(), name(),
-                uniqueLabel("resolve-chunk-by-null"), 2, 1, "t", null, 0, null, false, 3, 1000, true));
+                label, 2, 1, "t", null, 0, null, false, 3, 1000, true));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected resolve must not create a run row");
     }
 
     /**
@@ -200,8 +203,10 @@ class ResolveMigrationRunTest extends PostgresTestBase {
      */
     @Test
     void rejectsANegativeSleep() {
-        assertDomainViolation(() -> resolve(uniqueLabel("resolve-sleep-negative"),
-                TEMPLATE, "t", 2, 1, -1));
+        String label = uniqueLabel("resolve-sleep-negative");
+        assertDomainViolation(() -> resolve(label, TEMPLATE, "t", 2, 1, -1));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected sleep must not create a run row");
     }
 
     /**
@@ -209,10 +214,13 @@ class ResolveMigrationRunTest extends PostgresTestBase {
      */
     @Test
     void rejectsANullSleep() {
+        String label = uniqueLabel("resolve-sleep-null");
         assertDomainViolation(() -> Routines.resolveMigrationRun(
                 dsl.configuration(), TEMPLATE, schema(), name(),
-                uniqueLabel("resolve-sleep-null"), 2, 1, "t",
+                label, 2, 1, "t",
                 ChunkingStrategy.primary_key, null, null, false, 3, 1000, true));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected resolve must not create a run row");
     }
 
     /**
@@ -316,8 +324,11 @@ class ResolveMigrationRunTest extends PostgresTestBase {
     void rejectsThreadsOverMaxWorkerProcesses() {
         int tooMany = dsl.fetchOne("SELECT current_setting('max_worker_processes')::int")
                 .get(0, Integer.class) + 1;
+        String label = uniqueLabel("resolve-threads");
 
-        assertSqlState("22023", () -> resolve(uniqueLabel("resolve-threads"), TEMPLATE, "t", 2, tooMany));
+        assertSqlState("22023", () -> resolve(label, TEMPLATE, "t", 2, tooMany));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected thread count must not create a run row");
     }
 
     /**
@@ -422,11 +433,14 @@ class ResolveMigrationRunTest extends PostgresTestBase {
      */
     @Test
     void rejectsOrderedKeyWithoutAnIndex() {
+        String label = uniqueLabel("resolve-ordered-null");
         assertSqlState("22023", () -> Routines.resolveMigrationRun(
                 dsl.configuration(), TEMPLATE,
                 TEST_ORDERED_KEY.getSchema().getName(), TEST_ORDERED_KEY.getName(),
-                uniqueLabel("resolve-ordered-null"), 2, 1, "t",
+                label, 2, 1, "t",
                 ChunkingStrategy.ordered_key, 0, null, false, 3, 1000, true));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected ordered_key resolve must not create a run row");
     }
 
     /**
@@ -434,10 +448,13 @@ class ResolveMigrationRunTest extends PostgresTestBase {
      */
     @Test
     void rejectsAnIndexForANonOrderedStrategy() {
+        String label = uniqueLabel("resolve-primary-index");
         assertSqlState("22023", () -> Routines.resolveMigrationRun(
                 dsl.configuration(), TEMPLATE, schema(), name(),
-                uniqueLabel("resolve-primary-index"), 2, 1, "t",
+                label, 2, 1, "t",
                 ChunkingStrategy.primary_key, 0, "test_bigint_pkey", false, 3, 1000, true));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected index must not create a run row");
     }
 
     /**

@@ -665,11 +665,20 @@ class MigrationBoundaryValidationTest extends PostgresTestBase {
         String label = uniqueLabel();
         long firstRun = populateTable(TEST_BIGINT, label, 1);
         int runsAfterFirst = dsl.fetchCount(MIGRATION_RUN);
+        int boundariesAfterFirst = dsl.fetchCount(MIGRATION_BOUNDARY);
+        int leavesAfterFirst = dsl.fetchCount(MIGRATION_RUN_LEAF);
+        int errorsAfterFirst = dsl.fetchCount(MIGRATION_ERROR);
 
         assertSqlState("23505", () -> populateTable(TEST_BIGINT, label, 1));
 
         assertEquals(runsAfterFirst, dsl.fetchCount(MIGRATION_RUN),
                 "the rejected run should not be written");
+        assertEquals(boundariesAfterFirst, dsl.fetchCount(MIGRATION_BOUNDARY),
+                "no boundary should be written");
+        assertEquals(leavesAfterFirst, dsl.fetchCount(MIGRATION_RUN_LEAF),
+                "no leaf manifest row should be written");
+        assertEquals(errorsAfterFirst, dsl.fetchCount(MIGRATION_ERROR),
+                "no error row should be written");
         assertEquals(2, boundaryCount(firstRun).intValue(), "the first run is untouched");
     }
 

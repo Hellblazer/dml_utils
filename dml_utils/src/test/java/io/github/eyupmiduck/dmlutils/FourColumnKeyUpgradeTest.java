@@ -69,10 +69,11 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                 .collect(java.util.stream.Collectors.joining(", ", "(", ")"));
     }
 
-    private static String checkDefinitionContains(String check, String text) {
+    private static String checkDefinitionAtMost(String check, int maxColumns) {
         return "SELECT count(*) FROM pg_catalog.pg_constraint WHERE conname = '" + check
                 + "' AND conrelid = 'dml_utils_data.migration_run'::regclass"
-                + " AND pg_catalog.pg_get_constraintdef(oid) LIKE '%" + text + "%'";
+                + " AND pg_catalog.pg_get_constraintdef(oid) ~ ('<= ' || " + maxColumns
+                + " || '\\y')";
     }
 
     /**
@@ -164,7 +165,7 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                 restoreThreeColumnState(owner);
 
                 for (String check : List.of(ORDERED_CHECK, PRIMARY_CHECK)) {
-                    assertEquals(1, count(owner, checkDefinitionContains(check, "<= 3")),
+                    assertEquals(1, count(owner, checkDefinitionAtMost(check, 3)),
                             "the installed " + check + " allows three columns");
                 }
                 for (boolean primary : new boolean[]{false, true}) {
@@ -185,7 +186,7 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                     assertEquals(1, count(owner, "SELECT count(*) FROM pg_catalog.pg_constraint"
                                     + " WHERE conname = '" + check + "' AND convalidated"),
                             "the new " + check + " is validated");
-                    assertEquals(1, count(owner, checkDefinitionContains(check, "<= 4")),
+                    assertEquals(1, count(owner, checkDefinitionAtMost(check, 4)),
                             "the new " + check + " allows four columns");
                 }
 
@@ -231,7 +232,7 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
                     assertEquals(1, count(owner, "SELECT count(*) FROM pg_catalog.pg_constraint"
                                     + " WHERE conname = '" + check + "' AND NOT convalidated"),
                             "the new " + check + " is NOT VALID until its validating changeset");
-                    assertEquals(1, count(owner, checkDefinitionContains(check, "<= 4")),
+                    assertEquals(1, count(owner, checkDefinitionAtMost(check, 4)),
                             "the new " + check + " allows four columns");
                 }
                 for (boolean primary : new boolean[]{false, true}) {

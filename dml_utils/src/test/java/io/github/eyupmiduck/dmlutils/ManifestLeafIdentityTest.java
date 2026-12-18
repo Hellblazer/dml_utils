@@ -38,7 +38,11 @@ class ManifestLeafIdentityTest extends PartitionTestBase {
         assertEquals(ChunkingStrategy.primary_key, low.getOChunkBy());
         assertEquals(PARTITION_SCHEMA, low.getOLeafSchemaName());
         assertEquals("test_partitioned_range_low", low.getOLeafName());
-        assertNotNull(low.getOLeafOid());
+        Long expectedOid = dsl.fetchOne(
+                        "SELECT ?::regclass::oid", PARTITION_SCHEMA + ".test_partitioned_range_low")
+                .get(0, Long.class);
+        assertEquals(expectedOid, low.getOLeafOid(),
+                "the leaf OID is the live relation's OID");
         assertEquals("FOR VALUES FROM ('0') TO ('100')", low.getOLeafBound());
         assertNull(low.getORelationFilepath());
     }
