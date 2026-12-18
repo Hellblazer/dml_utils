@@ -301,24 +301,28 @@ class MetadataPrivilegeTest extends PostgresTestBase {
     @Test
     void populateRequiresCallerSelectPrivilege() throws Exception {
         String label = uniqueLabel("populate-privilege");
-        try (Connection owner = openOwnerConnection(); Statement statement = owner.createStatement()) {
-            statement.execute("REVOKE SELECT ON " + schema(TEST_NO_PK) + "." + name(TEST_NO_PK)
-                    + " FROM dml_utils_caller");
-        }
-        try (Connection connection = openTestConnection()) {
-            connection.setAutoCommit(true);
-            setRole(connection, "dml_utils_caller");
-            DSLContext caller = DSL.using(connection, SQLDialect.POSTGRES);
+        try {
+            try (Connection owner = openOwnerConnection();
+                 Statement statement = owner.createStatement()) {
+                statement.execute("REVOKE SELECT ON " + schema(TEST_NO_PK) + "."
+                        + name(TEST_NO_PK) + " FROM dml_utils_caller");
+            }
+            try (Connection connection = openTestConnection()) {
+                connection.setAutoCommit(true);
+                setRole(connection, "dml_utils_caller");
+                DSLContext caller = DSL.using(connection, SQLDialect.POSTGRES);
 
-            assertSqlState("42501", () ->
-                    io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
-                            .populateMigrationBoundaries(caller.configuration(),
-                                    schema(TEST_NO_PK), name(TEST_NO_PK), label,
-                                    ROLE_TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true));
+                assertSqlState("42501", () ->
+                        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                                .populateMigrationBoundaries(caller.configuration(),
+                                        schema(TEST_NO_PK), name(TEST_NO_PK), label,
+                                        ROLE_TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true));
+            }
         } finally {
-            try (Connection owner = openOwnerConnection(); Statement statement = owner.createStatement()) {
-                statement.execute("GRANT SELECT ON " + schema(TEST_NO_PK) + "." + name(TEST_NO_PK)
-                        + " TO dml_utils_caller");
+            try (Connection owner = openOwnerConnection();
+                 Statement statement = owner.createStatement()) {
+                statement.execute("GRANT SELECT ON " + schema(TEST_NO_PK) + "."
+                        + name(TEST_NO_PK) + " TO dml_utils_caller");
             }
         }
     }

@@ -72,8 +72,8 @@ class AssertCallerCanSelectRelationTest extends PostgresTestBase {
      */
     @Test
     void rejectsRowLevelSecurityTheDefinerWouldBypass() throws Exception {
-        createRlsProbe(false);
         try {
+            createRlsProbe(false);
             assertSqlState("55000", () -> dsl.select(DSL.function(
                             DSL.name(SCHEMA, "caller_select_rls_probe"), Object.class))
                     .fetch());
@@ -91,8 +91,8 @@ class AssertCallerCanSelectRelationTest extends PostgresTestBase {
      */
     @Test
     void rejectsRowLevelSecurityForcedOnTheDefiner() throws Exception {
-        createRlsProbe(true);
         try {
+            createRlsProbe(true);
             assertSqlState("55000", () -> dsl.select(DSL.function(
                             DSL.name(SCHEMA, "caller_select_rls_probe"), Object.class))
                     .fetch());
@@ -109,6 +109,7 @@ class AssertCallerCanSelectRelationTest extends PostgresTestBase {
      * @throws Exception if the DDL fails
      */
     private void createRlsProbe(boolean force) throws Exception {
+        dropRlsProbe();
         executeAsOwner("CREATE TABLE " + SCHEMA
                 + ".caller_select_rls (id bigint PRIMARY KEY, payload text)");
         executeAsOwner("ALTER TABLE " + SCHEMA + ".caller_select_rls ENABLE ROW LEVEL SECURITY");

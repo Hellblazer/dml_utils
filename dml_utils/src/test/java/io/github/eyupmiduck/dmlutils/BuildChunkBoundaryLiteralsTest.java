@@ -288,10 +288,12 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
     void comparesEqualityUnderTheColumnCollation() throws Exception {
         try (Connection owner = openOwnerConnection()) {
             DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
-            ownerDsl.execute("CREATE COLLATION dml_utils_fixtures.case_insensitive"
-                    + " (provider = icu, locale = 'und-u-ks-level1', deterministic = false)");
+            ownerDsl.execute(
+                    "DROP COLLATION IF EXISTS dml_utils_fixtures.case_insensitive");
             Throwable failure = null;
             try {
+                ownerDsl.execute("CREATE COLLATION dml_utils_fixtures.case_insensitive"
+                        + " (provider = icu, locale = 'und-u-ks-level1', deterministic = false)");
                 BuildChunkBoundaryLiterals single = literals(new String[]{"t.a"},
                         new String[]{"text"},
                         new String[]{"dml_utils_fixtures.case_insensitive"},

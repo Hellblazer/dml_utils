@@ -247,9 +247,9 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
         run(PARTITIONED_RANGE, firstLabel, 2, 1, ChunkingStrategy.primary_key, null);
         assertNotNull(migrationRun(firstLabel).getCompletedAt());
 
-        executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
-                + " DETACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
         try {
+            executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
+                    + " DETACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
             executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
                     + " ATTACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID
                     + " FOR VALUES FROM (100) TO (200)");

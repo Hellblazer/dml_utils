@@ -103,9 +103,10 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
                     .execute();
         }
         String index = "dml_test_part_time_ordered_key_idx";
-        executeAsOwner("CREATE UNIQUE INDEX " + index + " ON " + SCHEMA
-                + ".test_partitioned_time (created_at)");
         try {
+            executeAsOwner("DROP INDEX IF EXISTS " + SCHEMA + "." + index);
+            executeAsOwner("CREATE UNIQUE INDEX " + index + " ON " + SCHEMA
+                    + ".test_partitioned_time (created_at)");
             long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                     SCHEMA, "test_partitioned_time", uniqueLabel("ts-part"),
                     TEMPLATE, 2, 1, ChunkingStrategy.ordered_key, "t", 0,
@@ -140,25 +141,26 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
         // function-level SET gives that session SQL DateStyle and an
         // abbreviation-colliding zone. Unlike a client SET, function-level SET is
         // restored on exit and sends no ParameterStatus change to pgJDBC.
-        executeAsOwner("CREATE OR REPLACE FUNCTION public.dml_test_hostile_run(p_label text)"
-                + " RETURNS void LANGUAGE plpgsql"
-                + " SET datestyle = 'SQL, MDY'"
-                + " SET timezone = 'Asia/Shanghai'"
-                + " AS $wrap$ DECLARE l_outcome record; BEGIN"
-                + " SELECT outcome.completed, outcome.has_error, outcome.sqlstate,"
-                + " outcome.error_message INTO l_outcome"
-                + " FROM public.pg_background_run(pg_catalog.format("
-                + " 'CALL dml_utils.run_migration_chunks("
-                + " i_sql_text => %L, i_driving_table_schema_name => %L,"
-                + " i_driving_table_name => ''test_timestamptz_pk'', i_label => %L,"
-                + " i_chunk_size => 10, i_threads => 1)',"
-                + " " + DSL.inline(TEMPLATE) + ", " + DSL.inline(SCHEMA) + ", p_label)) AS outcome;"
-                + " IF NOT COALESCE(l_outcome.completed, false) OR COALESCE(l_outcome.has_error, false) THEN"
-                + " RAISE EXCEPTION 'hostile run failed: % (%)', l_outcome.error_message, l_outcome.sqlstate;"
-                + " END IF; END $wrap$");
-        executeAsOwner("GRANT EXECUTE ON FUNCTION public.dml_test_hostile_run(text) TO "
-                + TEST_USER + ", dml_utils_caller");
         try {
+            executeAsOwner("DROP FUNCTION IF EXISTS public.dml_test_hostile_run(text)");
+            executeAsOwner("CREATE OR REPLACE FUNCTION public.dml_test_hostile_run(p_label text)"
+                    + " RETURNS void LANGUAGE plpgsql"
+                    + " SET datestyle = 'SQL, MDY'"
+                    + " SET timezone = 'Asia/Shanghai'"
+                    + " AS $wrap$ DECLARE l_outcome record; BEGIN"
+                    + " SELECT outcome.completed, outcome.has_error, outcome.sqlstate,"
+                    + " outcome.error_message INTO l_outcome"
+                    + " FROM public.pg_background_run(pg_catalog.format("
+                    + " 'CALL dml_utils.run_migration_chunks("
+                    + " i_sql_text => %L, i_driving_table_schema_name => %L,"
+                    + " i_driving_table_name => ''test_timestamptz_pk'', i_label => %L,"
+                    + " i_chunk_size => 10, i_threads => 1)',"
+                    + " " + DSL.inline(TEMPLATE) + ", " + DSL.inline(SCHEMA) + ", p_label)) AS outcome;"
+                    + " IF NOT COALESCE(l_outcome.completed, false) OR COALESCE(l_outcome.has_error, false) THEN"
+                    + " RAISE EXCEPTION 'hostile run failed: % (%)', l_outcome.error_message, l_outcome.sqlstate;"
+                    + " END IF; END $wrap$");
+            executeAsOwner("GRANT EXECUTE ON FUNCTION public.dml_test_hostile_run(text) TO "
+                    + TEST_USER + ", dml_utils_caller");
             dsl.select(DSL.function(DSL.name("public", "dml_test_hostile_run"),
                             Object.class, DSL.val(label)))
                     .fetch();

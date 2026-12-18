@@ -6,7 +6,9 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.Migratio
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.LeafPartitionsRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.MigrationRunBoundaryKeyRecord;
+import org.jooq.DSLContext;
 import org.jooq.exception.DataAccessException;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,16 +36,14 @@ class PartitionBoundaryCalculationTest extends PartitionTestBase {
             "UPDATE <driving_table> SET payload = 'x' WHERE <chunking_clause>";
 
     /**
-     * Re-grants the mid-partition SELECT revoked by one test, so a failure that
-     * skips its own finally cannot break later tests (the GRANT is idempotent).
+     * Restores the middle partition's attachment and the range leaves' grants so a
+     * failure that skips a test's own finally cannot break later tests.
      *
-     * @throws Exception if the grant cannot be restored
+     * @throws Exception if the fixture restore fails
      */
     @AfterEach
-    void restoreMidPartitionGrant() throws Exception {
-        executeAsOwner("GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON "
-                + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID + " TO "
-                + TEST_USER + ", dml_utils_caller");
+    void restorePartitionFixture() throws Exception {
+        restoreMidPartition();
     }
 
     /**
@@ -263,9 +263,9 @@ class PartitionBoundaryCalculationTest extends PartitionTestBase {
         assertEquals(1, calculate(runId));
         long firstLeafBoundaries = boundaries(runId).size();
 
-        executeAsOwner("ALTER TABLE " + SCHEMA + ".test_partitioned_range"
-                + " DETACH PARTITION " + SCHEMA + ".test_partitioned_range_mid");
         try {
+            executeAsOwner("ALTER TABLE " + SCHEMA + ".test_partitioned_range"
+                    + " DETACH PARTITION " + SCHEMA + ".test_partitioned_range_mid");
             DataAccessException failure = assertThrows(DataAccessException.class,
                     () -> calculate(runId));
             assertEquals("55000", sqlState(failure));
@@ -481,35 +481,42 @@ class PartitionBoundaryCalculationTest extends PartitionTestBase {
 
     private long createRun(ChunkingStrategy chunkBy, int chunkSize) {
         boolean ordered = chunkBy == ChunkingStrategy.ordered_key;
-        Long runId = dsl.insertInto(MIGRATION_RUN)
-                .columns(MIGRATION_RUN.LABEL, MIGRATION_RUN.SQL_TEXT, MIGRATION_RUN.CHUNK_SIZE,
-                        MIGRATION_RUN.CHUNK_BY, MIGRATION_RUN.PARTITION_WISE,
-                        MIGRATION_RUN.THREADS, MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME,
-                        MIGRATION_RUN.DRIVING_TABLE_NAME, MIGRATION_RUN.ORDERED_KEY_INDEX,
-                        MIGRATION_RUN.ORDERED_KEY_COLUMNS, MIGRATION_RUN.ORDERED_KEY_KINDS,
-                        MIGRATION_RUN.STARTED_AT, MIGRATION_RUN.MANIFEST_SNAPSHOTTED_AT)
-                .values(uniqueLabel("partition-wise"), TEMPLATE, chunkSize, chunkBy, true, 1,
-                        SCHEMA, TABLE,
-                        ordered ? ORDERED_KEY_INDEX : null,
-                        ordered ? new String[]{"id"} : null,
-                        ordered ? new String[]{"bigint"} : null,
-                        OffsetDateTime.now(), OffsetDateTime.now())
-                .returningResult(MIGRATION_RUN.RUN_ID)
-                .fetchOne(MIGRATION_RUN.RUN_ID);
+        return dsl.transactionResult(configuration -> {
+            DSLContext tx = DSL.using(configuration);
+            Long inserted = tx.insertInto(MIGRATION_RUN)
+                    .columns(MIGRATION_RUN.LABEL, MIGRATION_RUN.SQL_TEXT,
+                            MIGRATION_RUN.CHUNK_SIZE, MIGRATION_RUN.CHUNK_BY,
+                            MIGRATION_RUN.PARTITION_WISE, MIGRATION_RUN.THREADS,
+                            MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME,
+                            MIGRATION_RUN.DRIVING_TABLE_NAME, MIGRATION_RUN.ORDERED_KEY_INDEX,
+                            MIGRATION_RUN.ORDERED_KEY_COLUMNS, MIGRATION_RUN.ORDERED_KEY_KINDS,
+                            MIGRATION_RUN.STARTED_AT, MIGRATION_RUN.MANIFEST_SNAPSHOTTED_AT)
+                    .values(uniqueLabel("partition-wise"), TEMPLATE, chunkSize, chunkBy, true, 1,
+                            SCHEMA, TABLE,
+                            ordered ? ORDERED_KEY_INDEX : null,
+                            ordered ? new String[]{"id"} : null,
+                            ordered ? new String[]{"bigint"} : null,
+                            OffsetDateTime.now(), OffsetDateTime.now())
+                    .returningResult(MIGRATION_RUN.RUN_ID)
+                    .fetchOne(MIGRATION_RUN.RUN_ID);
+            assertNotNull(inserted, "the partition-wise run insert returns its id");
 
-        for (LeafPartitionsRecord leaf : Routines.leafPartitions(
-                dsl.configuration(), SCHEMA, TABLE, chunkBy)) {
-            dsl.insertInto(MIGRATION_RUN_LEAF)
-                    .columns(MIGRATION_RUN_LEAF.RUN_ID, MIGRATION_RUN_LEAF.LEAF_ORDINAL,
-                            MIGRATION_RUN_LEAF.LEAF_SCHEMA_NAME, MIGRATION_RUN_LEAF.LEAF_NAME,
-                            MIGRATION_RUN_LEAF.LEAF_OID, MIGRATION_RUN_LEAF.LEAF_BOUND,
-                            MIGRATION_RUN_LEAF.RELATION_FILEPATH, MIGRATION_RUN_LEAF.STATE)
-                    .values(runId, leaf.getLeafOrdinal(), leaf.getLeafSchemaName(),
-                            leaf.getLeafName(), leaf.getLeafOid(), leaf.getLeafBound(),
-                            leaf.getRelationFilepath(), "pending")
-                    .execute();
-        }
-        return runId;
+            for (LeafPartitionsRecord leaf : Routines.leafPartitions(
+                    tx.configuration(), SCHEMA, TABLE, chunkBy)) {
+                tx.insertInto(MIGRATION_RUN_LEAF)
+                        .columns(MIGRATION_RUN_LEAF.RUN_ID, MIGRATION_RUN_LEAF.LEAF_ORDINAL,
+                                MIGRATION_RUN_LEAF.LEAF_SCHEMA_NAME,
+                                MIGRATION_RUN_LEAF.LEAF_NAME,
+                                MIGRATION_RUN_LEAF.LEAF_OID, MIGRATION_RUN_LEAF.LEAF_BOUND,
+                                MIGRATION_RUN_LEAF.RELATION_FILEPATH,
+                                MIGRATION_RUN_LEAF.STATE)
+                        .values(inserted, leaf.getLeafOrdinal(), leaf.getLeafSchemaName(),
+                                leaf.getLeafName(), leaf.getLeafOid(), leaf.getLeafBound(),
+                                leaf.getRelationFilepath(), "pending")
+                        .execute();
+            }
+            return inserted.longValue();
+        });
     }
 
 

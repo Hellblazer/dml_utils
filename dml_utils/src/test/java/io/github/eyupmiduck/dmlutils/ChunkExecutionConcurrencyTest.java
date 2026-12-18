@@ -107,15 +107,18 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
     }
 
     /**
-     * Drops the slow probe functions and any calculation-blocking trigger after
-     * each test.
+     * Drops the slow probe functions and the owner-created calculation-blocking
+     * trigger and function after each test.
+     *
+     * @throws SQLException if the owner-side cleanup fails
      */
     @AfterEach
-    void dropProbes() {
+    void dropProbes() throws SQLException {
         dsl.execute("DROP FUNCTION IF EXISTS " + SLOW_FUNCTION);
         dsl.execute("DROP FUNCTION IF EXISTS " + SLOW_TEXT_FUNCTION);
-        dsl.execute("DROP TRIGGER IF EXISTS ce_calc_block ON dml_utils_data.migration_run_leaf");
-        dsl.execute("DROP FUNCTION IF EXISTS public.ce_calc_block()");
+        executeAsOwner("DROP TRIGGER IF EXISTS ce_calc_block"
+                + " ON dml_utils_data.migration_run_leaf");
+        executeAsOwner("DROP FUNCTION IF EXISTS public.ce_calc_block()");
     }
 
     /**

@@ -68,6 +68,7 @@ class LeafBoundaryPopulationSqlTest extends PartitionTestBase {
     void buildsAnOrderedKeyLeafStatement() throws Exception {
         insertRangeRows(0L, 1L, 2L, 3L, 4L);
         String index = "test_partitioned_range_leaf_descriptor_idx";
+        Throwable failure = null;
         try {
             // Ordered-key columns must be NOT NULL; the DDL is inside the try so
             // the finally always restores both catalog changes.
@@ -100,10 +101,16 @@ class LeafBoundaryPopulationSqlTest extends PartitionTestBase {
                     boundaries.get(2).getBoundaryId().getTextValues()[0]);
             assertEquals(4L,
                     boundaries.get(2).getBoundaryId().getBigintValues()[1].longValue());
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
         } finally {
-            executeAsOwner("DROP INDEX IF EXISTS " + PARTITION_SCHEMA + "." + index);
-            executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + TABLE
-                    + " ALTER COLUMN payload DROP NOT NULL");
+            Throwable primaryFailure = failure;
+            runCleanups(primaryFailure,
+                    () -> executeAsOwner("DROP INDEX IF EXISTS "
+                            + PARTITION_SCHEMA + "." + index),
+                    () -> executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + TABLE
+                            + " ALTER COLUMN payload DROP NOT NULL"));
         }
     }
 
@@ -121,9 +128,13 @@ class LeafBoundaryPopulationSqlTest extends PartitionTestBase {
         assertTrue(sql.contains("pg_relation_size"));
         dsl.execute(sql);
 
+        Long blockCount = dsl.fetchOne(
+                "SELECT pg_catalog.pg_relation_size(?::pg_catalog.regclass)"
+                        + " / pg_catalog.current_setting('block_size')::bigint",
+                PARTITION_SCHEMA + ".test_partitioned_range_low").get(0, Long.class);
         List<MigrationBoundaryRecord> boundaries = boundaries(runId);
-        assertEquals(1, boundaries.size(),
-                "the seeded low leaf is one block at chunk size one");
+        assertEquals(blockCount.intValue(), boundaries.size(),
+                "one start per heap block at chunk size one");
         assertEquals(0L, boundaries.getFirst().getBoundaryId().getBigintValues()[0],
                 "the single start is block 0");
         assertTrue(boundaries.stream().allMatch(b -> b.getLeafOrdinal() == 1));

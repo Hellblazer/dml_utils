@@ -57,8 +57,11 @@ class AssertPartitionedTableTest extends PartitionTestBase {
                 "test_partitioned_range_ordered_key_idx"));
 
         // A sequence is a relation in pg_class but not a table at all.
-        executeAsOwner("CREATE SEQUENCE " + PARTITION_SCHEMA + ".assert_partitioned_table_seq");
+        executeAsOwner("DROP SEQUENCE IF EXISTS "
+                + PARTITION_SCHEMA + ".assert_partitioned_table_seq");
         try {
+            executeAsOwner("CREATE SEQUENCE " + PARTITION_SCHEMA
+                    + ".assert_partitioned_table_seq");
             assertSqlState("42809", () -> Routines.assertPartitionedTable(
                     dsl.configuration(), PARTITION_SCHEMA, "assert_partitioned_table_seq"));
         } finally {

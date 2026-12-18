@@ -1367,7 +1367,7 @@ class MigrationTablesTest extends PostgresTestBase {
                         MIGRATION_RUN.CHUNK_BY, MIGRATION_RUN.THREADS,
                         MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, MIGRATION_RUN.DRIVING_TABLE_NAME,
                         MIGRATION_RUN.PRIMARY_KEY_COLUMNS, MIGRATION_RUN.PRIMARY_KEY_KINDS)
-                .values("primary-key-bytea", "SELECT 1", 1, ChunkingStrategy.primary_key, 1,
+                .values(uniqueLabel("primary-key-bytea"), "SELECT 1", 1, ChunkingStrategy.primary_key, 1,
                         PUBLIC_SCHEMA, "migration_tables_source",
                         new String[]{"tenant_id", "chash"}, new String[]{"text", "bytea"})
                 .execute();
@@ -1395,7 +1395,7 @@ class MigrationTablesTest extends PostgresTestBase {
                         MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, MIGRATION_RUN.DRIVING_TABLE_NAME,
                         MIGRATION_RUN.ORDERED_KEY_INDEX, MIGRATION_RUN.ORDERED_KEY_COLUMNS,
                         MIGRATION_RUN.ORDERED_KEY_KINDS)
-                .values("ordered-key-bytea", "SELECT 1", 1, ChunkingStrategy.ordered_key, 1,
+                .values(uniqueLabel("ordered-key-bytea"), "SELECT 1", 1, ChunkingStrategy.ordered_key, 1,
                         PUBLIC_SCHEMA, "migration_tables_source",
                         "migration_tables_source_key", new String[]{"tenant_id", "chash"},
                         new String[]{"text", "bytea"})
@@ -1425,7 +1425,7 @@ class MigrationTablesTest extends PostgresTestBase {
                         MIGRATION_RUN.CHUNK_BY, MIGRATION_RUN.THREADS,
                         MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, MIGRATION_RUN.DRIVING_TABLE_NAME,
                         MIGRATION_RUN.PRIMARY_KEY_COLUMNS, MIGRATION_RUN.PRIMARY_KEY_KINDS)
-                .values("primary-key-four", "SELECT 1", 1, ChunkingStrategy.primary_key, 1,
+                .values(uniqueLabel("primary-key-four"), "SELECT 1", 1, ChunkingStrategy.primary_key, 1,
                         PUBLIC_SCHEMA, "migration_tables_source",
                         new String[]{"tenant_id", "collection", "chash", "embedding_model"},
                         new String[]{"text", "text", "bytea", "text"})
@@ -1455,7 +1455,7 @@ class MigrationTablesTest extends PostgresTestBase {
                         MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, MIGRATION_RUN.DRIVING_TABLE_NAME,
                         MIGRATION_RUN.ORDERED_KEY_INDEX, MIGRATION_RUN.ORDERED_KEY_COLUMNS,
                         MIGRATION_RUN.ORDERED_KEY_KINDS)
-                .values("ordered-key-four", "SELECT 1", 1, ChunkingStrategy.ordered_key, 1,
+                .values(uniqueLabel("ordered-key-four"), "SELECT 1", 1, ChunkingStrategy.ordered_key, 1,
                         PUBLIC_SCHEMA, "migration_tables_source",
                         "migration_tables_source_key",
                         new String[]{"embedding_model", "tenant_id", "collection", "chash"},

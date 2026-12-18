@@ -104,11 +104,11 @@ class BuildBlockBoundaryPopulationSqlTest extends PostgresTestBase {
                 + " (id, payload)"
                 + " SELECT g, repeat('x', 200) FROM generate_series(1, 1000) g");
         long blockCount = blockCount();
-        long chunkSize = 10L;
-        long nStarts = (blockCount + chunkSize - 1) / chunkSize;
-        assertTrue(blockCount > chunkSize, "the seeded table should span several chunks");
-        assertNotEquals(0, blockCount % chunkSize,
-                "the block count must not be a multiple of the chunk size, so the final chunk is short");
+        assertTrue(blockCount > 2, "the seeded table should span several blocks");
+        // Derive the chunk size from the measured block count so the final chunk
+        // is guaranteed short, independent of the fixture's page layout.
+        long chunkSize = blockCount - 1;
+        long nStarts = (blockCount - 1) / chunkSize + 1;
 
         long runId = insertBlockRun();
         dsl.execute(Routines.buildBlockBoundaryPopulationSql(dsl.configuration(),

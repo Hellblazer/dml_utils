@@ -48,6 +48,7 @@ class PopulateMigrationBoundariesTest extends PostgresTestBase {
      */
     @BeforeEach
     void resetFixtures() {
+        dsl.deleteFrom(MIGRATION_RUN).execute();
         for (Table<?> table : List.of(TEST_BIGINT, TEST_TEXT, TEST_UUID, TEST_INTEGER, TEST_KEY,
                 TEST_COMPOSITE_PK, TEST_COMPOSITE_ID1, TEST_COMPOSITE_THREE, TEST_ORDERED_KEY,
                 TEST_TIMESTAMPTZ_PK, TEST_TIMESTAMPTZ_COMPOSITE_PK)) {

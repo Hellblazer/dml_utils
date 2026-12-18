@@ -26,17 +26,23 @@ class DdlUtilsInstallationTest extends PostgresTestBase {
              Statement statement = owner.createStatement()) {
             statement.execute("SELECT ddl_utils.add_column("
                     + "'dml_utils_fixtures', 'test_bigint', 'ddl_probe', 'text', true, NULL)");
+            Throwable failure = null;
             try {
                 assertTrue(hasColumn("dml_utils_fixtures", "test_bigint", "ddl_probe"),
                         "the ddl_utils add_column helper alters a dml_utils fixture table");
+            } catch (Exception | Error error) {
+                failure = error;
+                throw error;
             } finally {
                 try {
                     statement.execute("ALTER TABLE dml_utils_fixtures.test_bigint"
                             + " DROP COLUMN IF EXISTS ddl_probe");
                 } catch (SQLException cleanup) {
-                    // Do not let a cleanup failure replace the assertion error
-                    // being unwound; surface it on stderr for diagnosis.
-                    cleanup.printStackTrace(System.err);
+                    if (failure != null) {
+                        failure.addSuppressed(cleanup);
+                    } else {
+                        throw cleanup;
+                    }
                 }
             }
         }

@@ -115,7 +115,7 @@ class PartitionedOrderedKeyAttributesTest extends PartitionTestBase {
     void rejectsALeafWithoutAChildIndexInTheLiveTree() throws Exception {
         String parent = "test_partitioned_range_ordered_key_idx";
         var row = dsl.fetchOne("""
-                SELECT ic.relname
+                SELECT ic.relname, inh.inhseqno, inh.inhdetachpending
                 FROM pg_catalog.pg_inherits AS inh
                          JOIN pg_catalog.pg_class AS ic ON ic.oid = inh.inhrelid
                          JOIN pg_catalog.pg_index AS ci ON ci.indexrelid = inh.inhrelid
@@ -127,6 +127,8 @@ class PartitionedOrderedKeyAttributesTest extends PartitionTestBase {
                 """, PARTITION_SCHEMA, parent);
         assertNotNull(row, "the low leaf must have an inherited child index");
         String child = row.get(0, String.class);
+        int originalSeqNo = row.get(1, Integer.class);
+        boolean originalDetachPending = row.get(2, Boolean.class);
 
         // A system catalog can only be changed by the superuser, not the owner.
         executeAsSuperuser("DELETE FROM pg_catalog.pg_inherits"
@@ -138,7 +140,13 @@ class PartitionedOrderedKeyAttributesTest extends PartitionTestBase {
             executeAsSuperuser("INSERT INTO pg_catalog.pg_inherits"
                     + " (inhrelid, inhparent, inhseqno, inhdetachpending)"
                     + " VALUES ('" + PARTITION_SCHEMA + "." + child + "'::regclass, '"
-                    + PARTITION_SCHEMA + "." + parent + "'::regclass, 1, false)");
+                    + PARTITION_SCHEMA + "." + parent + "'::regclass, "
+                    + originalSeqNo + ", " + originalDetachPending + ")");
+            assertNotNull(dsl.fetchOne(
+                            "SELECT 1 FROM pg_catalog.pg_inherits"
+                                    + " WHERE inhparent = ?::regclass AND inhrelid = ?::regclass",
+                            PARTITION_SCHEMA + "." + parent, PARTITION_SCHEMA + "." + child),
+                    "the low leaf's child index must be re-attached to the parent index tree");
         }
     }
 

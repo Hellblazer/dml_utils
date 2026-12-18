@@ -38,14 +38,17 @@ class AssertTableExistsTest extends PostgresTestBase {
     void rejectsARelationThatIsNotATable() throws Exception {
         try (Connection owner = openOwnerConnection();
              Statement statement = owner.createStatement()) {
-            statement.execute("CREATE VIEW dml_utils_fixtures.assert_table_exists_probe AS"
-                    + " SELECT 1 AS id");
+            statement.execute("DROP VIEW IF EXISTS"
+                    + " dml_utils_fixtures.assert_table_exists_probe");
             try {
+                statement.execute("CREATE VIEW dml_utils_fixtures.assert_table_exists_probe AS"
+                        + " SELECT 1 AS id");
                 assertSqlState("42809", () -> Routines.assertTableExists(
                         dsl.configuration(), "dml_utils_fixtures",
                         "assert_table_exists_probe"));
             } finally {
-                statement.execute("DROP VIEW dml_utils_fixtures.assert_table_exists_probe");
+                statement.execute("DROP VIEW IF EXISTS"
+                        + " dml_utils_fixtures.assert_table_exists_probe");
             }
         }
     }

@@ -381,13 +381,18 @@ class ResolveMigrationRunTest extends PostgresTestBase {
         String label = uniqueLabel("resolve-ordered-dropped");
         resolveOrderedKey(label, "test_ordered_key_created_at_id_idx");
 
+        Throwable failure = null;
         try (Connection connection = openOwnerConnection();
              Statement statement = connection.createStatement()) {
             statement.execute("DROP INDEX dml_utils_fixtures.test_ordered_key_created_at_id_idx");
             assertSqlState("55000", () -> resolveOrderedKey(label,
                     "test_ordered_key_created_at_id_idx"));
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
         } finally {
-            recreateOrderedKeyIndex();
+            Throwable primaryFailure = failure;
+            runCleanups(primaryFailure, this::recreateOrderedKeyIndex);
         }
     }
 
@@ -407,24 +412,40 @@ class ResolveMigrationRunTest extends PostgresTestBase {
         String label = uniqueLabel("resolve-ordered-" + caseName);
         resolveOrderedKey(label, "test_ordered_key_created_at_id_idx");
 
+        Throwable failure = null;
         try (Connection connection = openOwnerConnection();
              Statement statement = connection.createStatement()) {
             statement.execute("DROP INDEX dml_utils_fixtures.test_ordered_key_created_at_id_idx");
             statement.execute(indexDdl);
             assertSqlState("55000", () -> resolveOrderedKey(label,
                     "test_ordered_key_created_at_id_idx"));
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
         } finally {
-            recreateOrderedKeyIndex();
+            Throwable primaryFailure = failure;
+            runCleanups(primaryFailure, this::recreateOrderedKeyIndex);
         }
     }
 
     private void recreateOrderedKeyIndex() throws Exception {
         try (Connection connection = openOwnerConnection();
              Statement statement = connection.createStatement()) {
-            statement.execute("DROP INDEX IF EXISTS"
-                    + " dml_utils_fixtures.test_ordered_key_created_at_id_idx");
-            statement.execute("CREATE UNIQUE INDEX test_ordered_key_created_at_id_idx"
-                    + " ON dml_utils_fixtures.test_ordered_key (created_at, id)");
+            connection.setAutoCommit(false);
+            try {
+                statement.execute("DROP INDEX IF EXISTS"
+                        + " dml_utils_fixtures.test_ordered_key_created_at_id_idx");
+                statement.execute("CREATE UNIQUE INDEX test_ordered_key_created_at_id_idx"
+                        + " ON dml_utils_fixtures.test_ordered_key (created_at, id)");
+                connection.commit();
+            } catch (SQLException failure) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                }
+                throw failure;
+            }
         }
     }
 
