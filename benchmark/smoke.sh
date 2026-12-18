@@ -93,12 +93,36 @@ mkdir -p "$results_dir"
 # The documented host-file recipe: psql.sh must stream a host file into the
 # container, which cannot see host paths itself.
 printf 'SELECT 1;\n' > "$results_dir/psql-probe.sql"
-"$here/psql.sh" -f "$results_dir/psql-probe.sql" >/dev/null
+probe="$results_dir/psql-probe.sql"
+"$here/psql.sh" -f "$probe" >/dev/null
+"$here/psql.sh" --file "$probe" >/dev/null
+"$here/psql.sh" -f"$probe" >/dev/null
+"$here/psql.sh" --file="$probe" >/dev/null
+"$here/psql.sh" -qAtf "$probe" >/dev/null
+"$here/psql.sh" -qAtf"$probe" >/dev/null
+"$here/psql.sh" --fil "$probe" >/dev/null
+"$here/psql.sh" --fil="$probe" >/dev/null
+"$here/psql.sh" -f - < "$probe" >/dev/null
+printf 'SELECT 1;\n' | "$here/psql.sh" --file=- >/dev/null
 
 # A trailing -f with no file must fail rather than consume a rewritten copy of
 # an earlier argument (the rewrite appends copies to the same argument list).
 if "$here/psql.sh" -c 'SELECT 1' -f >/dev/null 2>&1; then
     echo "psql.sh accepted a trailing -f without a file" >&2
+    exit 1
+fi
+if "$here/psql.sh" -qAtf >/dev/null 2>&1; then
+    echo "psql.sh accepted a grouped -f without a file" >&2
+    exit 1
+fi
+# Multiple host-file arguments are rejected instead of silently dropping one.
+if "$here/psql.sh" -f "$probe" --fil="$probe" >/dev/null 2>&1; then
+    echo "psql.sh accepted two host files" >&2
+    exit 1
+fi
+# A directory is not a readable SQL file.
+if "$here/psql.sh" -f "$results_dir" >/dev/null 2>&1; then
+    echo "psql.sh accepted a directory as a SQL file" >&2
     exit 1
 fi
 

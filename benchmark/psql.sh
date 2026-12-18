@@ -11,9 +11,12 @@
 #   benchmark/psql.sh < some.sql            # run SQL from stdin
 #
 # The container cannot see host paths, so a -f/--file path is read here and
-# streamed into the container's psql as `-f -`. Only one host file per call;
-# `-f -` itself is passed through so psql reads the caller's stdin. All other
-# arguments are passed through unchanged, in order.
+# streamed into the container's psql as `-f -`. Recognised spellings include
+# `-f FILE`, `--file FILE`, `-fFILE`, `--file=FILE`, the unambiguous long
+# abbreviation `--fil`, and grouped short options ending in f (`-qAtf FILE`,
+# `-qAtfFILE`). Only one host file per call; `-f -` itself is passed through so
+# psql reads the caller's stdin. All other arguments are passed through
+# unchanged, in order.
 #
 # Usage: benchmark/psql.sh [psql arguments...]
 
@@ -49,7 +52,7 @@ while [ "$arg_index" -lt "$arg_count" ]; do
     arg="$1"
     shift
     case "$arg" in
-        -f|--file)
+        -f|--file|--fil)
             # Look ahead only into the ORIGINAL arguments: rewritten copies are
             # appended to the end, so $# counts those too and would let a copy
             # (for example an earlier -c) be mistaken for this option's file.
@@ -58,12 +61,12 @@ while [ "$arg_index" -lt "$arg_count" ]; do
                 exit 2
             }
             case "$1" in
-                -)
-                    set -- "$@" "$arg" -
-                    ;;
                 '')
                     echo "$arg needs a file" >&2
                     exit 2
+                    ;;
+                -)
+                    set -- "$@" -f -
                     ;;
                 *)
                     [ -z "$host_file" ] || {
@@ -71,38 +74,118 @@ while [ "$arg_index" -lt "$arg_count" ]; do
                         exit 2
                     }
                     host_file="$1"
-                    set -- "$@" "$arg" -
+                    set -- "$@" -f -
                     ;;
             esac
             shift
             arg_index=$((arg_index + 2))
             ;;
-        --file=-|-f-)
-            # psql reads stdin itself.
-            set -- "$@" "$arg"
+        --file=*|--fil=*)
+            file_arg="${arg#*=}"
+            case "$file_arg" in
+                '')
+                    echo "$arg needs a file" >&2
+                    exit 2
+                    ;;
+                -)
+                    set -- "$@" -f -
+                    ;;
+                *)
+                    [ -z "$host_file" ] || {
+                        echo "only one -f/--file host file is supported" >&2
+                        exit 2
+                    }
+                    host_file="$file_arg"
+                    set -- "$@" -f -
+                    ;;
+            esac
             arg_index=$((arg_index + 1))
             ;;
-        --file=*)
-            [ -n "${arg#--file=}" ] || {
-                echo "$arg needs a file" >&2
-                exit 2
-            }
-            [ -z "$host_file" ] || {
-                echo "only one -f/--file host file is supported" >&2
-                exit 2
-            }
-            host_file="${arg#--file=}"
+        -f-)
+            # psql reads stdin itself.
             set -- "$@" -f -
             arg_index=$((arg_index + 1))
             ;;
         -f?*)
+            file_arg="${arg#-f}"
             [ -z "$host_file" ] || {
                 echo "only one -f/--file host file is supported" >&2
                 exit 2
             }
-            host_file="${arg#-f}"
+            host_file="$file_arg"
             set -- "$@" -f -
             arg_index=$((arg_index + 1))
+            ;;
+        -[!-]?*)
+            # A grouped short-option cluster such as `-qAtf FILE` or
+            # `-qAtfFILE`. Walk the cluster to find whether `f` is an option:
+            # an earlier option that takes an argument consumes the remainder,
+            # so e.g. `-cSELECT` is not a file option.
+            cluster="${arg#-}"
+            prefix="-"
+            file_arg=""
+            found_file=0
+            consume_next=0
+            while [ -n "$cluster" ]; do
+                ch="${cluster%"${cluster#?}"}"
+                rest="${cluster#?}"
+                case "$ch" in
+                    c|d|F|h|L|o|p|P|R|T|U|v)
+                        # This option consumes the rest of the cluster (or the
+                        # next argument) as its value, so no later character is
+                        # an option.
+                        cluster=""
+                        ;;
+                    f)
+                        found_file=1
+                        if [ -n "$rest" ]; then
+                            file_arg="$rest"
+                        else
+                            consume_next=1
+                        fi
+                        cluster=""
+                        ;;
+                    *)
+                        prefix="${prefix}${ch}"
+                        cluster="$rest"
+                        ;;
+                esac
+            done
+            if [ "$found_file" = 1 ]; then
+                if [ "$consume_next" = 1 ]; then
+                    [ "$((arg_index + 1))" -lt "$arg_count" ] || {
+                        echo "$arg needs a file" >&2
+                        exit 2
+                    }
+                    file_arg="$1"
+                fi
+                case "$file_arg" in
+                    '')
+                        echo "$arg needs a file" >&2
+                        exit 2
+                        ;;
+                    -)
+                        ;;
+                    *)
+                        [ -z "$host_file" ] || {
+                            echo "only one -f/--file host file is supported" >&2
+                            exit 2
+                        }
+                        host_file="$file_arg"
+                        ;;
+                esac
+                [ "$prefix" = "-" ] || set -- "$@" "$prefix"
+                set -- "$@" -f -
+                if [ "$consume_next" = 1 ]; then
+                    shift
+                    arg_index=$((arg_index + 2))
+                else
+                    arg_index=$((arg_index + 1))
+                fi
+            else
+                set -- "$@" "$arg"
+                arg_index=$((arg_index + 1))
+            fi
             ;;
         *)
             set -- "$@" "$arg"
@@ -123,8 +206,8 @@ fi
 # allocates a PTY for stdout too, so redirecting output would otherwise get CRLF
 # line endings and psql's interactive formatting.
 if [ -n "$host_file" ]; then
-    [ -f "$host_file" ] || {
-        echo "no such SQL file: $host_file" >&2
+    [ -r "$host_file" ] && [ ! -d "$host_file" ] || {
+        echo "no such readable SQL file: $host_file" >&2
         exit 2
     }
     # No TTY: the SQL comes from the file, and psql must not think stdout is a
