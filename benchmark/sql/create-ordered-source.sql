@@ -4,8 +4,26 @@
 -- shape the ordered_key strategy exists for. Run by benchmark/setup.sh with
 -- :schema, :source_table, :rows and :index set. The :index variable must stay on
 -- one line: a psql variable is only substituted when the name follows the colon
--- with no whitespace.
+-- with no whitespace. :rows must be at least 1 (guarded below so direct use is
+-- safe too).
 \set ON_ERROR_STOP on
+
+-- One transaction: a failure after the DROP leaves the previous fixture intact
+-- instead of a partially created table (see create-source.sql).
+BEGIN;
+
+-- Reject an empty fixture before any DDL (see create-source.sql). psql does not
+-- substitute variables inside a dollar-quoted body, so pass the value through a
+-- transaction-local setting.
+SELECT pg_catalog.set_config('benchmark.rows', :'rows', true);
+DO $guard$
+BEGIN
+    IF pg_catalog.current_setting('benchmark.rows')::bigint < 1 THEN
+        RAISE EXCEPTION 'rows must be at least 1: %',
+            pg_catalog.current_setting('benchmark.rows');
+    END IF;
+END
+$guard$;
 
 CREATE SCHEMA IF NOT EXISTS :"schema";
 
@@ -51,3 +69,5 @@ COMMENT ON INDEX :"schema".:"index" IS
 
 -- Refresh planner statistics (see create-source.sql).
 ANALYZE :"schema".:"source_table";
+
+COMMIT;

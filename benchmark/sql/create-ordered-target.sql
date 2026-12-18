@@ -5,6 +5,10 @@
 -- Run by benchmark/setup.sh with :schema and :target_table set.
 \set ON_ERROR_STOP on
 
+-- One transaction: a failure after the DROP leaves the previous fixture intact
+-- instead of a partially created table (see create-source.sql).
+BEGIN;
+
 CREATE SCHEMA IF NOT EXISTS :"schema";
 
 COMMENT ON SCHEMA :"schema" IS
@@ -27,3 +31,5 @@ COMMENT ON COLUMN :"schema".:"target_table".created_at IS
     'Copied from the source timestamp.';
 COMMENT ON COLUMN :"schema".:"target_table".payload IS
     'Copied from the source row payload.';
+
+COMMIT;

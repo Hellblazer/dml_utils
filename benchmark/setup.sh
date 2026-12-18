@@ -148,7 +148,7 @@ pk_i=0
 while [ "$pk_i" -lt "$pk_count" ]; do
     pk_i=$((pk_i + 1))
     pk_name="k$pk_i"
-    pk_def="${pk_def:+$pk_def, }$pk_name bigint"
+    pk_def="${pk_def:+$pk_def, }$pk_name bigint NOT NULL"
     pk_key="${pk_key:+$pk_key, }$pk_name"
     pk_div=1
     _e=$((pk_count - pk_i))
