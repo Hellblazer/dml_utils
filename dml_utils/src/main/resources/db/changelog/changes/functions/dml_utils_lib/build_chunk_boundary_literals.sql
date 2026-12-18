@@ -76,15 +76,17 @@ BEGIN
             -- [a-z] a byte range, not a locale-dependent character class.
             IF i_key_collations[l_position] IS NOT NULL
                 AND i_key_collations[l_position] COLLATE pg_catalog."C" !~
-                    '^(([a-z_][a-z0-9_$]*|"([^"]|"")*")\.)?("([^"]|"")*"|[a-z_][a-z0-9_$]*)$'
+                    '^(([a-z_][a-z0-9_$]*|"([^"]|"")+")\.)?("([^"]|"")+"|[a-z_][a-z0-9_$]*)$'
             THEN
                 RAISE EXCEPTION 'collation for column % is not a safe identifier: %',
                     i_column_names[l_position], i_key_collations[l_position]
                     USING ERRCODE = '22023';
             END IF;
 
-            -- The argument domain rejects a NULL element.
-            IF l_kind NOT IN ('bigint', 'text', 'uuid', 'timestamptz', 'bytea') THEN
+            -- The argument domain rejects a NULL element, but keep the guard
+            -- NULL-safe for direct/defensive validation.
+            IF l_kind IS NULL
+                OR l_kind NOT IN ('bigint', 'text', 'uuid', 'timestamptz', 'bytea') THEN
                 RAISE EXCEPTION 'unsupported key kind % at position %', l_kind, l_position
                     USING ERRCODE = '22023';
             END IF;
@@ -204,6 +206,15 @@ BEGIN
                                                                           pg_catalog.encode(l_start_bytea, 'hex'));
                 o_end_literals := o_end_literals || pg_catalog.format('pg_catalog.decode(%L, ''hex'')',
                                                                       pg_catalog.encode(l_end_bytea, 'hex'));
+            ELSIF l_kind = 'timestamptz' THEN
+                -- Emit the parsed instant rendered under this function's pinned
+                -- UTC/ISO settings (with an explicit numeric offset), not the raw
+                -- input text: an offset-less or ambiguous input would otherwise be
+                -- re-parsed under the worker session's TimeZone/DateStyle.
+                o_start_literals := o_start_literals || pg_catalog.format('%L::timestamptz',
+                                                                          l_start_timestamptz);
+                o_end_literals := o_end_literals || pg_catalog.format('%L::timestamptz',
+                                                                      l_end_timestamptz);
             ELSE
                 o_start_literals := o_start_literals || pg_catalog.format('%L::%s',
                                                                           i_start_values[l_position],

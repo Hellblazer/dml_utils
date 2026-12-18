@@ -18,7 +18,9 @@ class StopMigrationWorkersTest extends PostgresTestBase {
     @Test
     void noOpForAnEmptyPidArray() {
         assertDoesNotThrow(() -> Routines.stopMigrationWorkers(
-                dsl.configuration(), new Integer[0], new Long[0], false, null));
+                dsl.configuration(), new Integer[0], null, false, null));
+        assertDoesNotThrow(() -> Routines.stopMigrationWorkers(
+                dsl.configuration(), null, null, false, null));
     }
 
     /**

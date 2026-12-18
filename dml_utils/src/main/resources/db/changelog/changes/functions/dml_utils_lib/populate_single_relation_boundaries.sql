@@ -28,6 +28,7 @@ BEGIN
            run.partition_wise,
            run.driving_table_schema_name,
            run.driving_table_name,
+           run.driving_table_relation_filepath,
            run.boundaries_calculated_at,
            run.cancelled_at
     INTO l_run
@@ -105,6 +106,16 @@ BEGIN
     -- statement, so a run has exactly the chunk starts plus one terminal
     -- boundary the runner assumes; this is the only supported write path.
     IF i_chunk_by = 'blocks' THEN
+        -- The block boundaries are derived from the live heap, so the immutable
+        -- filepath recorded at run creation must still identify that same heap.
+        IF dml_utils_lib.relation_filepath(
+                i_schema_name => i_schema_name,
+                i_table_name => i_table_name) IS DISTINCT FROM l_run.driving_table_relation_filepath
+        THEN
+            RAISE EXCEPTION 'driving table %.% was rewritten after run % was created',
+                i_schema_name, i_table_name, i_run_id
+                USING ERRCODE = '55000';
+        END IF;
         EXECUTE dml_utils_lib.build_block_boundary_population_sql(
                 i_schema_name => i_schema_name,
                 i_table_name => i_table_name,

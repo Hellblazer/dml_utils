@@ -20,6 +20,8 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.resolve_explain_chunk_target(
     SECURITY INVOKER
 AS
 $$
+DECLARE
+    l_key record;
 BEGIN
     -- Resolve and validate the explain target before any template is rendered
     -- or planned. The caller validates the template itself in explain_chunk_plan
@@ -122,12 +124,30 @@ BEGIN
             END IF;
         END IF;
     ELSE
-        o_key_columns := dml_utils_lib.primary_key_columns(
+        -- One traversal returns both arrays so a concurrent key change cannot
+        -- pair columns from one descriptor with kinds from another.
+        o_key_columns := ARRAY []::name[];
+        o_key_kinds := ARRAY []::text[];
+        FOR l_key IN
+            SELECT attr.column_name, attr.column_type, attr.key_kind
+            FROM dml_utils_lib.primary_key_attributes(
+                         i_schema_name => i_driving_table_schema_name,
+                         i_table_name => i_driving_table_name) AS attr
+            ORDER BY attr.ordinality
+            LOOP
+                IF l_key.key_kind IS NULL THEN
+                    RAISE EXCEPTION 'primary key column %.%.% has unsupported type %',
+                        i_driving_table_schema_name, i_driving_table_name,
+                        l_key.column_name, l_key.column_type
+                        USING ERRCODE = '22023';
+                END IF;
+                o_key_columns := o_key_columns || l_key.column_name;
+                o_key_kinds := o_key_kinds || l_key.key_kind;
+            END LOOP;
+        PERFORM dml_utils_lib.assert_primary_key_arity_matches(
                 i_schema_name => i_driving_table_schema_name,
-                i_table_name => i_driving_table_name);
-        o_key_kinds := dml_utils_lib.primary_key_kinds(
-                i_schema_name => i_driving_table_schema_name,
-                i_table_name => i_driving_table_name);
+                i_table_name => i_driving_table_name,
+                i_column_count => pg_catalog.cardinality(o_key_columns));
     END IF;
 END;
 $$;

@@ -14,25 +14,29 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.scan_sql_lexical(
 AS
 $$
 DECLARE
-    l_characters    text[];
-    l_masked        text[];
-    l_length        integer;
-    l_position      integer := 1;
-    l_character     text;
-    l_next          text;
-    l_state         text    := 'code';
-    l_block_depth   integer := 0;
-    l_dollar_tag    text;
-    l_tag_position  integer;
-    l_tag_character text;
-    l_tag_end       integer;
-    l_tag_valid     boolean;
-    l_code          integer;
-    l_previous_code integer;
-    l_escape_quote  boolean := false;
-    l_has_statement boolean := false;
-    l_terminated    boolean := false;
-    l_result        text;
+    l_characters        text[];
+    l_masked            text[];
+    l_length            integer;
+    l_position          integer := 1;
+    l_character         text;
+    l_next              text;
+    l_state             text    := 'code';
+    l_block_depth       integer := 0;
+    l_dollar_tag        text;
+    l_dollar_tag_chars  text[];
+    l_dollar_tag_length integer;
+    l_tag_match         boolean;
+    l_tag_position      integer;
+    l_tag_character     text;
+    l_tag_end           integer;
+    l_tag_valid         boolean;
+    l_code              integer;
+    l_previous_code     integer;
+    l_escape_quote      boolean := false;
+    l_prefix_length     integer := 0;
+    l_has_statement     boolean := false;
+    l_terminated        boolean := false;
+    l_result            text;
 BEGIN
     -- One lexical state machine shared by assert_single_statement and
     -- mask_sql_non_code. Comments, single-quoted literals (including E'...'),
@@ -84,7 +88,28 @@ BEGIN
                         l_has_statement := true;
 
                         IF l_character = '''' THEN
-                            l_masked[l_position] := ' ';
+                            -- Mask the literal prefix (E/B/X or U&) together with
+                            -- the quote so the mask contains only executable code.
+                            l_prefix_length := 0;
+                            IF l_position > 1 THEN
+                                IF l_characters[l_position - 1] IN ('e', 'E', 'b', 'B', 'x', 'X')
+                                    AND (l_position = 2
+                                        OR l_characters[l_position - 2] !~ '^[A-Za-z0-9_$]$')
+                                THEN
+                                    l_prefix_length := 1;
+                                ELSIF l_position > 2
+                                    AND l_characters[l_position - 1] = '&'
+                                    AND l_characters[l_position - 2] IN ('u', 'U')
+                                    AND (l_position = 3
+                                        OR l_characters[l_position - 3] !~ '^[A-Za-z0-9_$]$')
+                                THEN
+                                    l_prefix_length := 2;
+                                END IF;
+                            END IF;
+                            FOR l_mask_position IN (l_position - l_prefix_length)..l_position
+                                LOOP
+                                    l_masked[l_mask_position] := ' ';
+                                END LOOP;
                             l_state := 'single_quote';
                             l_previous_code := CASE
                                                    WHEN l_position > 2 THEN pg_catalog.ascii(
@@ -146,6 +171,9 @@ BEGIN
                                     l_dollar_tag := pg_catalog.substr(
                                             i_sql_text, l_position,
                                             l_tag_end - l_position + 1);
+                                    l_dollar_tag_length := pg_catalog.length(l_dollar_tag);
+                                    l_dollar_tag_chars := pg_catalog.string_to_array(
+                                            l_dollar_tag, NULL);
                                     FOR l_mask_position IN l_position..l_tag_end
                                         LOOP
                                             l_masked[l_mask_position] := ' ';
@@ -183,15 +211,24 @@ BEGIN
                     END IF;
                 END IF;
             ELSIF l_state = 'dollar_quote' THEN
-                IF pg_catalog.substr(i_sql_text, l_position,
-                                     pg_catalog.length(l_dollar_tag)) = l_dollar_tag
-                THEN
+                l_tag_match := (l_position + l_dollar_tag_length - 1 <= l_length);
+                IF l_tag_match THEN
+                    FOR l_tag_offset IN 0..l_dollar_tag_length - 1
+                        LOOP
+                            IF l_characters[l_position + l_tag_offset] IS DISTINCT FROM l_dollar_tag_chars[l_tag_offset + 1]
+                            THEN
+                                l_tag_match := false;
+                                EXIT;
+                            END IF;
+                        END LOOP;
+                END IF;
+                IF l_tag_match THEN
                     FOR l_mask_position IN l_position..l_position
-                                                           + pg_catalog.length(l_dollar_tag) - 1
+                                                           + l_dollar_tag_length - 1
                         LOOP
                             l_masked[l_mask_position] := ' ';
                         END LOOP;
-                    l_position := l_position + pg_catalog.length(l_dollar_tag) - 1;
+                    l_position := l_position + l_dollar_tag_length - 1;
                     l_state := 'code';
                 ELSE
                     l_masked[l_position] := ' ';
@@ -220,14 +257,13 @@ BEGIN
             l_position := l_position + 1;
         END LOOP;
 
-    -- Build the mask with IMMUTABLE concatenation (array_to_string is only
+    -- Build the mask with immutable string_agg (array_to_string is only
     -- STABLE, which would violate this routine's IMMUTABLE contract).
-    l_result := '';
-    FOR l_result_position IN 1..l_length
-        LOOP
-            l_result := l_result || l_masked[l_result_position];
-        END LOOP;
-    o_mask := l_result;
+    SELECT pg_catalog.string_agg(masked.character, '' ORDER BY masked.position)
+    INTO l_result
+    FROM pg_catalog.unnest(l_masked) WITH ORDINALITY
+             AS masked(character, position);
+    o_mask := COALESCE(l_result, '');
     o_state := l_state;
     o_has_statement := l_has_statement;
 END;

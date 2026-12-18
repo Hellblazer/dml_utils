@@ -20,7 +20,7 @@ buildNumber.properties
 # these inside each project directory (for example dml_utils/.settings/), not at
 # the repository root, so match them at any depth.
 .settings/
-bin/
+/bin/
 
 # IntelliJ
 .idea/

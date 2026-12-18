@@ -288,24 +288,36 @@ class ChunkExecutionGuaranteesTest extends PostgresTestBase {
                 "the seed inserted every source row");
         String label = uniqueLabel("guarantee-" + testCase.name());
 
-        Routines.runMigrationChunks(dsl.configuration(), testCase.template(),
-                schema(testCase.source()), name(testCase.source()), label,
-                testCase.chunkSize(), threads, "t", testCase.strategy(), 1, 0,
-                testCase.orderedKeyIndex(), testCase.partitionWise(), 3, 1000, true);
+        runChunks(testCase, label, threads);
 
         long runId = runId(label);
         MigrationRunRecord run = migrationRun(runId);
         assertEquals(testCase.expectedRows(), dsl.fetchCount(testCase.target()),
                 "every source row was inserted into the unique target exactly once");
+        assertTrue(run.getTotalChunks() > 0, "the run produced at least one chunk");
+        long expectedChunks = testCase.expectedChunks();
+        if (expectedChunks > 0) {
+            assertEquals(expectedChunks, run.getTotalChunks(),
+                    "total_chunks equals the expected chunk count");
+        }
         assertEquals(run.getTotalChunks(), run.getTotalChunksCompleted(),
                 "every chunk is counted complete");
         assertEquals((long) testCase.expectedRows(), run.getTotalRowsAffected(),
                 "total_rows_affected equals the source row count");
+        assertNotNull(run.getStartedAt(), "the run records started_at");
         assertNotNull(run.getCompletedAt(), "the run completed");
 
         long completedBoundaries = 0;
+        long allNullBoundaries = 0;
         for (MigrationBoundaryRecord boundary : boundaries(runId)) {
+            if (boundary.getStartedAt() == null && boundary.getCompletedAt() == null) {
+                allNullBoundaries++;
+                continue;
+            }
             if (boundary.getStartedAt() != null) {
+                assertFalse(boundary.getStartedAt().isBefore(run.getStartedAt()),
+                        "boundary " + boundary.getBoundaryNo()
+                                + " started within the run window");
                 assertNotNull(boundary.getCompletedAt(),
                         "a started boundary " + boundary.getBoundaryNo() + " completed");
                 assertFalse(boundary.getStartedAt().isAfter(boundary.getCompletedAt()),
@@ -314,27 +326,70 @@ class ChunkExecutionGuaranteesTest extends PostgresTestBase {
             }
             if (boundary.getCompletedAt() != null) {
                 completedBoundaries++;
+                assertFalse(boundary.getCompletedAt().isAfter(run.getCompletedAt()),
+                        "boundary " + boundary.getBoundaryNo()
+                                + " completed within the run window");
                 assertNotNull(boundary.getStartedAt(),
                         "a completed boundary " + boundary.getBoundaryNo() + " has started_at");
             }
         }
         assertEquals(run.getTotalChunks(), completedBoundaries,
                 "completed boundaries equal total chunks");
+        assertEquals(testCase.expectedTerminalBoundaries(), allNullBoundaries,
+                "only the terminal high-water boundaries are all-NULL");
 
         OffsetDateTime firstCompletedAt = run.getCompletedAt();
+        long firstRowsAffected = run.getTotalRowsAffected();
+        long firstChunks = run.getTotalChunks();
+        long firstChunksCompleted = run.getTotalChunksCompleted();
+        List<String> firstBoundaries = boundarySnapshots(runId);
         int targetRows = dsl.fetchCount(testCase.target());
-        Routines.runMigrationChunks(dsl.configuration(), testCase.template(),
-                schema(testCase.source()), name(testCase.source()), label,
-                testCase.chunkSize(), threads, "t", testCase.strategy(), 1, 0,
-                testCase.orderedKeyIndex(), testCase.partitionWise(), 3, 1000, true);
+        runChunks(testCase, label, threads);
 
-        assertEquals(firstCompletedAt, migrationRun(runId).getCompletedAt(),
+        MigrationRunRecord repeated = migrationRun(runId);
+        assertEquals(firstCompletedAt, repeated.getCompletedAt(),
                 "the repeated CALL is a no-op and leaves completed_at unchanged");
+        assertEquals(firstRowsAffected, repeated.getTotalRowsAffected(),
+                "the repeated CALL leaves total_rows_affected unchanged");
+        assertEquals(firstChunks, repeated.getTotalChunks(),
+                "the repeated CALL leaves total_chunks unchanged");
+        assertEquals(firstChunksCompleted, repeated.getTotalChunksCompleted(),
+                "the repeated CALL leaves total_chunks_completed unchanged");
+        assertEquals(firstBoundaries, boundarySnapshots(runId),
+                "the repeated CALL leaves the boundary rows unchanged");
         assertEquals(targetRows, dsl.fetchCount(testCase.target()),
                 "the repeated CALL inserts no rows");
         assertEquals(1, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
                 "the repeated CALL reuses the same run");
         assertRunConsistent(runId);
+    }
+
+    /**
+     * Runs one guarantee case through the top-level procedure.
+     *
+     * @param testCase the strategy/key-shape case
+     * @param label    the run label
+     * @param threads  the requested worker thread count
+     */
+    private void runChunks(GuaranteeCase testCase, String label, int threads) {
+        Routines.runMigrationChunks(dsl.configuration(), testCase.template(),
+                schema(testCase.source()), name(testCase.source()), label,
+                testCase.chunkSize(), threads, "t", testCase.strategy(), 1, 0,
+                testCase.orderedKeyIndex(), testCase.partitionWise(), 3, 1000, true);
+    }
+
+    /**
+     * Captures the observable boundary state for before/after repeat comparison.
+     *
+     * @param runId the run id
+     * @return one snapshot string per boundary in boundary order
+     */
+    private List<String> boundarySnapshots(long runId) {
+        return boundaries(runId).stream()
+                .map(boundary -> boundary.getBoundaryNo() + "|" + boundary.getStartedAt()
+                        + "|" + boundary.getCompletedAt() + "|" + boundary.getRowsAffected()
+                        + "|" + boundary.getCancelledAt())
+                .toList();
     }
 
     /**
@@ -360,6 +415,29 @@ class ChunkExecutionGuaranteesTest extends PostgresTestBase {
         @Override
         public String toString() {
             return name;
+        }
+
+        /**
+         * Returns the exact expected chunk count for deterministic key strategies,
+         * or 0 when the blocks/leaf layout makes it page-dependent.
+         *
+         * @return the expected chunk count, or 0 to assert only a positive count
+         */
+        private long expectedChunks() {
+            if (strategy == ChunkingStrategy.blocks || partitionWise) {
+                return 0L;
+            }
+            return (expectedRows + (long) chunkSize - 1) / chunkSize;
+        }
+
+        /**
+         * Returns the expected number of all-NULL terminal high-water boundaries:
+         * the single terminal boundary written by finalization for every run.
+         *
+         * @return the expected all-NULL terminal boundary count
+         */
+        private long expectedTerminalBoundaries() {
+            return 1L;
         }
     }
 }

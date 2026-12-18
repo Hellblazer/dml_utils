@@ -83,8 +83,9 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
     }
 
     /**
-     * A NULL run id, a non-positive chunk size, mismatched columns/kinds and an
-     * unsupported kind are all rejected with {@code 22023}.
+     * A NULL run id and a non-positive chunk size fail their argument domains
+     * with {@code 23514}; mismatched columns/kinds and an unsupported kind are
+     * rejected with {@code 22023}.
      */
     @Test
     void rejectsBadInputs() {
@@ -92,6 +93,8 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
                 schema(), name(), new String[]{"id"}, new String[]{"bigint"}, null, 2L));
         assertDomainViolation(() -> Routines.buildBoundaryPopulationSql(dsl.configuration(),
                 schema(), name(), new String[]{"id"}, new String[]{"bigint"}, 1L, 0L));
+        assertDomainViolation(() -> Routines.buildBoundaryPopulationSql(dsl.configuration(),
+                schema(), name(), new String[]{"id"}, new String[]{"bigint"}, 1L, -1L));
         assertSqlState("22023", () -> Routines.buildBoundaryPopulationSql(dsl.configuration(),
                 schema(), name(), new String[]{"id", "id2"}, new String[]{"bigint"}, 1L, 2L));
         assertSqlState("22023", () -> Routines.buildBoundaryPopulationSql(dsl.configuration(),
@@ -99,10 +102,10 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
     }
 
     /**
-     * The validation branches that direct callers can reach are rejected with
-     * {@code 22023}: empty arrays, a non-1 lower bound, multidimensional arrays,
-     * a NULL or empty column name, a NULL kind, and a key longer than four
-     * columns.
+     * The validation branches that direct callers can reach are rejected: empty
+     * arrays, an empty column name and a key longer than four columns with
+     * {@code 22023}; a non-1 lower bound, multidimensional arrays and NULL array
+     * elements by the argument domains with {@code 23514}.
      */
     @Test
     void rejectsMalformedColumnAndKindArrays() {
@@ -182,6 +185,9 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
         assertEquals(1L, boundaries.get(1).getBoundaryId().getBigintValues()[1].longValue());
         assertEquals(2L, boundaries.get(2).getBoundaryId().getBigintValues()[0].longValue());
         assertEquals(2L, boundaries.get(2).getBoundaryId().getBigintValues()[1].longValue());
+        assertEquals(0L, boundaries.get(0).getBoundaryNo().longValue(), "boundary_no 0");
+        assertEquals(1L, boundaries.get(1).getBoundaryNo().longValue(), "boundary_no 1");
+        assertEquals(2L, boundaries.get(2).getBoundaryNo().longValue(), "boundary_no 2");
     }
 
     /**
@@ -206,6 +212,9 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
         assertMixed(boundaries.get(0), 1L, "x");
         assertMixed(boundaries.get(1), 2L, "x");
         assertMixed(boundaries.get(2), 3L, "z");
+        assertEquals(0L, boundaries.get(0).getBoundaryNo().longValue(), "boundary_no 0");
+        assertEquals(1L, boundaries.get(1).getBoundaryNo().longValue(), "boundary_no 1");
+        assertEquals(2L, boundaries.get(2).getBoundaryNo().longValue(), "boundary_no 2");
     }
 
     /**
@@ -227,6 +236,10 @@ class BuildBoundaryPopulationSqlTest extends PostgresTestBase {
         assertTimestamptzBigint(boundaries.get(1), 2, 3L);
         assertTimestamptzBigint(boundaries.get(2), 3, 5L);
         assertTimestamptzBigint(boundaries.get(3), 3, 5L);
+        assertEquals(0L, boundaries.get(0).getBoundaryNo().longValue(), "boundary_no 0");
+        assertEquals(1L, boundaries.get(1).getBoundaryNo().longValue(), "boundary_no 1");
+        assertEquals(2L, boundaries.get(2).getBoundaryNo().longValue(), "boundary_no 2");
+        assertEquals(3L, boundaries.get(3).getBoundaryNo().longValue(), "boundary_no 3");
     }
 
     private void executeBuild(Table<?> table, String[] columns, String[] kinds, long runId,

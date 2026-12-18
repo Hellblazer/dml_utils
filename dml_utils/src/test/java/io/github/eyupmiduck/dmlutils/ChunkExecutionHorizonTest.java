@@ -81,8 +81,7 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
             long runId = awaitRun(label);
             Map<Integer, XminSpan> spans = new HashMap<>();
             Set<String> xmins = new HashSet<>();
-            long maxSpanNanos = 0;
-            String maxSpanXmin = null;
+            SpanMeasures spanMeasures = new SpanMeasures();
             int maxConcurrent = 0;
             int totalSamples = 0;
             int nullSamples = 0;
@@ -107,29 +106,37 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
                 for (Record row : active) {
                     activePids.add(row.get("pid", Integer.class));
                 }
-                spans.keySet().retainAll(activePids);
 
                 long completed = completedChunkStarts(runId);
                 long now = System.nanoTime();
+                for (var iterator = spans.entrySet().iterator(); iterator.hasNext(); ) {
+                    Map.Entry<Integer, XminSpan> entry = iterator.next();
+                    if (!activePids.contains(entry.getKey())) {
+                        spanMeasures.close(entry.getValue(), now);
+                        iterator.remove();
+                    }
+                }
                 for (Record row : active) {
                     int pid = row.get("pid", Integer.class);
                     String xmin = row.get("xmin", String.class);
                     totalSamples++;
                     if (xmin == null) {
                         nullSamples++;
-                        spans.remove(pid);
+                        XminSpan removed = spans.remove(pid);
+                        if (removed != null) {
+                            spanMeasures.close(removed, now);
+                        }
                         continue;
                     }
                     xmins.add(xmin);
                     XminSpan previous = spans.get(pid);
-                    if (previous == null || !previous.xmin().equals(xmin)) {
+                    if (previous == null) {
+                        spans.put(pid, new XminSpan(xmin, now));
+                    } else if (!previous.xmin().equals(xmin)) {
+                        spanMeasures.close(previous, now);
                         spans.put(pid, new XminSpan(xmin, now));
                     } else {
-                        long span = now - previous.startedNanos();
-                        if (span > maxSpanNanos) {
-                            maxSpanNanos = span;
-                            maxSpanXmin = xmin;
-                        }
+                        spanMeasures.close(previous, now);
                     }
                 }
 
@@ -142,6 +149,10 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
                 Thread.sleep(50);
             }
             run.get(30, TimeUnit.SECONDS);
+            long finishedAt = System.nanoTime();
+            for (XminSpan span : spans.values()) {
+                spanMeasures.close(span, finishedAt);
+            }
 
             assertNotNull(vacuum, "the run ran long enough for a mid-run VACUUM");
             assertTrue(maxConcurrent <= THREADS,
@@ -150,9 +161,13 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
             assertTrue(xmins.size() > 1,
                     "worker backend_xmin advances across chunk/slice commits: " + xmins
                             + " (null samples=" + nullSamples + ")");
-            assertTrue(maxSpanNanos <= TimeUnit.MILLISECONDS.toNanos(2000),
-                    "one snapshot horizon stayed bounded (xmin " + maxSpanXmin + " held "
-                            + TimeUnit.NANOSECONDS.toMillis(maxSpanNanos) + " ms)");
+            assertTrue(spanMeasures.maxSpanNanos > 0,
+                    "a non-null worker snapshot span was measured");
+            assertTrue(spanMeasures.maxSpanNanos
+                            <= TimeUnit.MILLISECONDS.toNanos(SLEEP_MS + 200),
+                    "one snapshot horizon stayed bounded (xmin " + spanMeasures.maxSpanXmin
+                            + " held " + TimeUnit.NANOSECONDS.toMillis(spanMeasures.maxSpanNanos)
+                            + " ms)");
             assertTrue(vacuum.removed() > 0,
                     "VACUUM reclaims dead tuples deleted by earlier committed chunks while"
                             + " the run is still active: " + vacuum + " (chunksBefore="
@@ -183,5 +198,28 @@ class ChunkExecutionHorizonTest extends PostgresTestBase {
      * @param startedNanos when this xmin was first sampled
      */
     private record XminSpan(String xmin, long startedNanos) {
+    }
+
+    /**
+     * Tracks the longest closed non-null snapshot span observed for any worker.
+     */
+    private static final class SpanMeasures {
+
+        private long maxSpanNanos;
+        private String maxSpanXmin;
+
+        /**
+         * Records the span from the observation start to the close time.
+         *
+         * @param span the open observation window
+         * @param now  when the span closed
+         */
+        private void close(XminSpan span, long now) {
+            long closedSpan = now - span.startedNanos();
+            if (closedSpan > maxSpanNanos) {
+                maxSpanNanos = closedSpan;
+                maxSpanXmin = span.xmin();
+            }
+        }
     }
 }

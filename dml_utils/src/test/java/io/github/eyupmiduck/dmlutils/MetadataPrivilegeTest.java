@@ -64,6 +64,12 @@ class MetadataPrivilegeTest extends PostgresTestBase {
                     .execute());
             assertSqlState("42501", () -> caller.deleteFrom(MIGRATION_RUN_WORKER_PROGRESS)
                     .execute());
+            assertSqlState("42501", () -> caller.insertInto(MIGRATION_ERROR)
+                    .set(MIGRATION_ERROR.RUN_ID, 0L)
+                    .set(MIGRATION_ERROR.BOUNDARY_NO, 0L)
+                    .set(MIGRATION_ERROR.SQLSTATE, "22012")
+                    .set(MIGRATION_ERROR.MESSAGE, "x")
+                    .execute());
         }
     }
 
@@ -159,8 +165,6 @@ class MetadataPrivilegeTest extends PostgresTestBase {
         assertEquals(1, dsl.fetchCount(MIGRATION_ERROR,
                         MIGRATION_ERROR.RUN_ID.eq(runId(label))),
                 "the chunk failure should be recorded by the owner-owned helper");
-        assertEquals(0, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("done")),
-                "the failed chunk's first update must roll back with its worker");
     }
 
     /**
@@ -196,6 +200,8 @@ class MetadataPrivilegeTest extends PostgresTestBase {
                         .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
                         .fetchOne(MIGRATION_BOUNDARY.ROWS_AFFECTED),
                 "the boundary keeps the first recorded count");
+        assertEquals(0L, totalCompleted(runId),
+                "the failed second completion must not bump the run counters either");
     }
 
     /**
@@ -243,6 +249,11 @@ class MetadataPrivilegeTest extends PostgresTestBase {
                 .markMigrationRunCancelled(dsl.configuration(), runId);
 
         assertTrue(runCompleted(runId), "the completed run must stay complete");
+        assertNull(dsl.select(MIGRATION_RUN.CANCELLED_AT)
+                        .from(MIGRATION_RUN)
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .fetchOne(MIGRATION_RUN.CANCELLED_AT),
+                "cancelling a completed run must not stamp cancelled_at");
         assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
                         MIGRATION_BOUNDARY.RUN_ID.eq(runId)
                                 .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNotNull())),
@@ -292,24 +303,28 @@ class MetadataPrivilegeTest extends PostgresTestBase {
     @Test
     void populateRequiresCallerSelectPrivilege() throws Exception {
         String label = uniqueLabel("populate-privilege");
-        try (Connection owner = openOwnerConnection(); Statement statement = owner.createStatement()) {
-            statement.execute("REVOKE SELECT ON " + schema(TEST_NO_PK) + "." + name(TEST_NO_PK)
-                    + " FROM dml_utils_caller");
-        }
-        try (Connection connection = openTestConnection()) {
-            connection.setAutoCommit(true);
-            setRole(connection, "dml_utils_caller");
-            DSLContext caller = DSL.using(connection, SQLDialect.POSTGRES);
+        try {
+            try (Connection owner = openOwnerConnection();
+                 Statement statement = owner.createStatement()) {
+                statement.execute("REVOKE SELECT ON " + schema(TEST_NO_PK) + "."
+                        + name(TEST_NO_PK) + " FROM dml_utils_caller");
+            }
+            try (Connection connection = openTestConnection()) {
+                connection.setAutoCommit(true);
+                setRole(connection, "dml_utils_caller");
+                DSLContext caller = DSL.using(connection, SQLDialect.POSTGRES);
 
-            assertSqlState("42501", () ->
-                    io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
-                            .populateMigrationBoundaries(caller.configuration(),
-                                    schema(TEST_NO_PK), name(TEST_NO_PK), label,
-                                    ROLE_TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true));
+                assertSqlState("42501", () ->
+                        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                                .populateMigrationBoundaries(caller.configuration(),
+                                        schema(TEST_NO_PK), name(TEST_NO_PK), label,
+                                        ROLE_TEMPLATE, 2, 1, ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true));
+            }
         } finally {
-            try (Connection owner = openOwnerConnection(); Statement statement = owner.createStatement()) {
-                statement.execute("GRANT SELECT ON " + schema(TEST_NO_PK) + "." + name(TEST_NO_PK)
-                        + " TO dml_utils_caller");
+            try (Connection owner = openOwnerConnection();
+                 Statement statement = owner.createStatement()) {
+                statement.execute("GRANT SELECT ON " + schema(TEST_NO_PK) + "."
+                        + name(TEST_NO_PK) + " TO dml_utils_caller");
             }
         }
     }

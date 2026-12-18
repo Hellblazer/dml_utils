@@ -15,12 +15,15 @@ DECLARE
     l_driving_table_token   constant text    := '<driving_table>';
     l_chunking_clause_token constant text    := '<chunking_clause>';
     l_mask                           text;
-    l_characters                     text[];
     l_length                         integer;
-    l_position                       integer := 1;
+    l_from                           integer := 1;
+    l_table_position                 integer;
+    l_clause_position                integer;
+    l_match_position                 integer;
     l_table_length                   integer;
     l_clause_length                  integer;
-    l_output                         text[]  := ARRAY []::text[];
+    l_rendered                       text    := '';
+    l_output                         text[];
     l_parts                          text[];
     l_quoted                         text[];
     l_quoted_count                   integer;
@@ -91,34 +94,41 @@ BEGIN
     -- mask_sql_non_code marks which positions are code, and the other positions
     -- are copied from the original text unchanged.
     l_mask := dml_utils_lib.mask_sql_non_code(i_sql_text => i_sql_text);
-    l_characters := pg_catalog.string_to_array(i_sql_text, NULL);
-    l_length := coalesce(pg_catalog.array_length(l_characters, 1), 0);
+    l_length := pg_catalog.char_length(i_sql_text);
     l_table_length := pg_catalog.length(l_driving_table_token);
     l_clause_length := pg_catalog.length(l_chunking_clause_token);
 
-    WHILE l_position <= l_length
+    -- Find the next token occurrence in the mask and copy the intervening text
+    -- in whole spans. This avoids one substr probe and one array append per
+    -- character, which is quadratic for a normal several-kilobyte template.
+    WHILE l_from <= l_length
         LOOP
-            IF l_position + l_table_length - 1 <= l_length
-                AND pg_catalog.substr(l_mask, l_position, l_table_length)
-                   = l_driving_table_token
+            l_table_position := pg_catalog.strpos(
+                    pg_catalog.substr(l_mask, l_from), l_driving_table_token);
+            l_clause_position := pg_catalog.strpos(
+                    pg_catalog.substr(l_mask, l_from), l_chunking_clause_token);
+            IF l_table_position = 0 AND l_clause_position = 0 THEN
+                EXIT;
+            END IF;
+
+            IF l_table_position > 0
+                AND (l_clause_position = 0 OR l_table_position <= l_clause_position)
             THEN
-                l_output := pg_catalog.array_append(l_output,
-                                                    i_driving_table_replacement);
-                l_position := l_position + l_table_length;
-            ELSIF l_position + l_clause_length - 1 <= l_length
-                AND pg_catalog.substr(l_mask, l_position, l_clause_length)
-                      = l_chunking_clause_token
-            THEN
-                l_output := pg_catalog.array_append(l_output,
-                                                    i_chunking_clause_replacement);
-                l_position := l_position + l_clause_length;
+                l_match_position := l_from + l_table_position - 1;
+                l_rendered := l_rendered
+                                  || pg_catalog.substr(i_sql_text, l_from, l_match_position - l_from)
+                    || i_driving_table_replacement;
+                l_from := l_match_position + l_table_length;
             ELSE
-                l_output := pg_catalog.array_append(l_output, l_characters[l_position]);
-                l_position := l_position + 1;
+                l_match_position := l_from + l_clause_position - 1;
+                l_rendered := l_rendered
+                                  || pg_catalog.substr(i_sql_text, l_from, l_match_position - l_from)
+                    || i_chunking_clause_replacement;
+                l_from := l_match_position + l_clause_length;
             END IF;
         END LOOP;
 
-    RETURN pg_catalog.array_to_string(l_output, '');
+    RETURN l_rendered || pg_catalog.substr(i_sql_text, l_from, l_length - l_from + 1);
 END;
 $$;
 

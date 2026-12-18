@@ -2,6 +2,7 @@ package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationBoundaryRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -86,19 +88,18 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
             // blocker still holds the lock; the blocker is released afterwards.
             run.get(30, TimeUnit.SECONDS);
 
-            MigrationRunRecord record = dsl.selectFrom(MIGRATION_RUN)
-                    .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                    .fetchOne();
+            MigrationRunRecord record = migrationRun(runId);
             assertNotNull(record.getCancelledAt(), "the run is cancelled");
             assertNull(record.getCompletedAt(), "the cancelled run did not complete");
-            assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
-                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                    .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNotNull())),
-                    "an in-flight chunk is cancelled, not completed");
-            assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
-                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                    .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
-                    "the remaining boundaries are marked cancelled");
+            List<MigrationBoundaryRecord> boundaries = boundaries(runId);
+            assertEquals(3, boundaries.size(),
+                    "the run has two chunk starts plus its terminal boundary");
+            for (MigrationBoundaryRecord boundary : boundaries) {
+                assertNull(boundary.getCompletedAt(),
+                        "boundary " + boundary.getBoundaryNo() + " is cancelled, not completed");
+                assertNotNull(boundary.getCancelledAt(),
+                        "boundary " + boundary.getBoundaryNo() + " is marked cancelled");
+            }
             blocker.rollback();
         }
     }
@@ -141,9 +142,7 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
 
             run.get(30, TimeUnit.SECONDS);
 
-            MigrationRunRecord record = dsl.selectFrom(MIGRATION_RUN)
-                    .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                    .fetchOne();
+            MigrationRunRecord record = migrationRun(runId);
             assertNotNull(record.getCancelledAt(), "the run is cancelled");
             assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
                             MIGRATION_BOUNDARY.RUN_ID.eq(runId)
@@ -173,7 +172,7 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
             }
         });
 
-        long runId = awaitCompletedChunk(label);
+        long runId = awaitThrottleSleep(label);
         Long cancelled = Routines.cancelMigrationRun(dsl.configuration(), label);
         assertEquals(runId, cancelled, "the active run is cancelled");
 
@@ -181,26 +180,44 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
         // 10s is a wide margin against a broken sleep that waits the full 30s.
         run.get(10, TimeUnit.SECONDS);
 
-        MigrationRunRecord record = dsl.selectFrom(MIGRATION_RUN)
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .fetchOne();
+        MigrationRunRecord record = migrationRun(runId);
         assertNotNull(record.getCancelledAt(), "the sleeping run is cancelled");
         assertNull(record.getCompletedAt(), "the cancelled run did not complete");
     }
 
     /**
-     * Waits until the run has completed at least one chunk and is therefore in
-     * the throttle sleep before launching the next one.
+     * Waits until the run has completed at least one chunk and its worker is
+     * visibly inside the throttle's {@code pg_sleep}, so the cancel genuinely
+     * interrupts the sleep rather than a later launch gate.
+     *
+     * @param label the run label
+     * @return the run id
+     * @throws Exception if the wait is interrupted or the probe connection fails
      */
-    private long awaitCompletedChunk(String label) throws InterruptedException {
-        for (int attempt = 0; attempt < 200; attempt++) {
-            Long runId = dsl.fetchValue(MIGRATION_RUN.RUN_ID, MIGRATION_RUN.LABEL.eq(label));
-            if (runId != null && completedChunkStarts(runId) > 0L) {
-                return runId;
+    private long awaitThrottleSleep(String label) throws Exception {
+        // Probe as the owner: the coordinator runs on an owner connection, and
+        // another role cannot read its worker state from pg_stat_activity.
+        try (Connection probeConnection = openOwnerConnection()) {
+            DSLContext probe = DSL.using(probeConnection, SQLDialect.POSTGRES);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (System.nanoTime() < deadline) {
+                Long runId = probe.fetchValue(MIGRATION_RUN.RUN_ID,
+                        MIGRATION_RUN.LABEL.eq(label)
+                                .and(MIGRATION_RUN.COMPLETED_AT.isNull()));
+                if (runId != null && completedChunkStarts(runId) > 0L
+                        && Boolean.TRUE.equals(probe.fetchOne(
+                                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity AS a"
+                                        + " WHERE a.datname = pg_catalog.current_database()"
+                                        + " AND a.application_name = ?"
+                                        + " AND a.wait_event = 'PgSleep')",
+                                "dml_utils run " + runId + " worker 1")
+                        .get(0, Boolean.class))) {
+                    return runId;
+                }
+                Thread.sleep(25);
             }
-            Thread.sleep(50);
         }
-        return fail("the run did not complete its first chunk");
+        return fail("the worker never entered the throttle sleep for " + label);
     }
 
     /**

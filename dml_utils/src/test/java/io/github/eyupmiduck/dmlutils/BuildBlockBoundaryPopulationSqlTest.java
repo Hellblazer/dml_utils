@@ -11,7 +11,8 @@ import java.util.List;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies {@code dml_utils_lib.build_block_boundary_population_sql}: executing
@@ -104,11 +105,11 @@ class BuildBlockBoundaryPopulationSqlTest extends PostgresTestBase {
                 + " (id, payload)"
                 + " SELECT g, repeat('x', 200) FROM generate_series(1, 1000) g");
         long blockCount = blockCount();
-        long chunkSize = 10L;
-        long nStarts = (blockCount + chunkSize - 1) / chunkSize;
-        assertTrue(blockCount > chunkSize, "the seeded table should span several chunks");
-        assertNotEquals(0, blockCount % chunkSize,
-                "the block count must not be a multiple of the chunk size, so the final chunk is short");
+        assertTrue(blockCount > 2, "the seeded table should span several blocks");
+        // Derive the chunk size from the measured block count so the final chunk
+        // is guaranteed short, independent of the fixture's page layout.
+        long chunkSize = blockCount - 1;
+        long nStarts = (blockCount - 1) / chunkSize + 1;
 
         long runId = insertBlockRun();
         dsl.execute(Routines.buildBlockBoundaryPopulationSql(dsl.configuration(),

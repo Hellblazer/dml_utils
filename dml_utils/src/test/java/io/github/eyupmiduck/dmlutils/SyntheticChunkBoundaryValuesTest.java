@@ -11,8 +11,9 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Verifies {@code dml_utils_lib.synthetic_chunk_boundary_values}: it returns one
  * non-final and one final representative chunk range, position-aligned with the
- * key kinds and in key order, rejects malformed kinds with {@code 22023}, and
- * takes a non-positive chunk size as a {@code positive_bigint} domain violation.
+ * key kinds and in key order, rejects malformed kinds with {@code 22023} or by
+ * the argument domain with {@code 23514}, and takes a non-positive chunk size as
+ * a {@code positive_bigint} domain violation.
  */
 class SyntheticChunkBoundaryValuesTest extends PostgresTestBase {
 
@@ -107,7 +108,8 @@ class SyntheticChunkBoundaryValuesTest extends PostgresTestBase {
 
     /**
      * A null, empty, over-long or unknown kinds array is rejected with
-     * {@code 22023}.
+     * {@code 22023}; a multidimensional or zero-based array is rejected by the
+     * argument domain with {@code 23514}.
      */
     @Test
     void rejectsMalformedKeyKinds() {
@@ -142,8 +144,9 @@ class SyntheticChunkBoundaryValuesTest extends PostgresTestBase {
     }
 
     /**
-     * A non-positive chunk size is rejected with {@code 22023}: it would render
-     * an empty or reversed bigint range.
+     * A non-positive chunk size is rejected by the {@code positive_bigint}
+     * domain with {@code 23514}: it would render an empty or reversed bigint
+     * range.
      */
     @Test
     void rejectsANonPositiveChunkSize() {

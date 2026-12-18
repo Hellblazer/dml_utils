@@ -10,15 +10,17 @@ $$
 DECLARE
     l_completed_at timestamptz;
 BEGIN
-    -- Lock pending boundaries first, then the run row. This matches the chunk
-    -- worker's acquisition order (claim locks the boundary, completion then
-    -- updates the run counter) and cannot deadlock against an in-flight worker.
+    -- Lock pending boundaries first, then the run row. FOR NO KEY UPDATE is
+    -- enough for the timestamp updates and does not conflict with the FOR KEY
+    -- SHARE check a migration_error foreign-key insert takes. This matches the
+    -- chunk worker's acquisition order and cannot deadlock against an in-flight
+    -- worker.
     PERFORM 1
     FROM dml_utils_data.migration_boundary
     WHERE run_id = i_run_id
       AND completed_at IS NULL
       AND cancelled_at IS NULL
-        FOR UPDATE;
+        FOR NO KEY UPDATE;
 
     -- Lock and read the run in one statement: a separate lock followed by a
     -- read would let the state change between them under READ COMMITTED.

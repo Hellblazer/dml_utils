@@ -75,7 +75,8 @@ class ExplainQueryPlanTest extends PostgresTestBase {
     }
 
     /**
-     * A NULL, empty or blank statement is rejected with {@code 22023}.
+     * A NULL, empty or blank statement is rejected by the {@code non_null_text}
+     * domain with {@code 23514}.
      */
     @Test
     void rejectsNullOrEmptyStatements() {

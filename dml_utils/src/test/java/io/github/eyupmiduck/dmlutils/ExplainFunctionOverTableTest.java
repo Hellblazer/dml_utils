@@ -123,10 +123,12 @@ class ExplainFunctionOverTableTest extends PostgresTestBase {
                 dsl.configuration(), schema(TEST_COMPOSITE_MIXED), name(TEST_COMPOSITE_MIXED),
                 FN_SCHEMA, "mark_mixed", 10, "t.b = 'x'", ChunkingStrategy.primary_key, null, false, null);
 
-        assertTrue(plans.get(1).getOSqlText().contains("AND (t.b = 'x'\n)"),
-                "the non-final chunk ANDs the filter, closing paren included");
-        assertTrue(plans.get(2).getOSqlText().contains("AND (t.b = 'x'\n)"),
-                "the final chunk ANDs the filter, closing paren included");
+        assertEquals(List.of("boundary_population", "chunk_non_final", "chunk_final"),
+                plans.stream().map(ExplainFunctionOverTableRecord::getOPlanKind).toList());
+        assertTrue(plans.get(1).getOSqlText().matches("(?s).*AND \\(t\\.b = 'x'\\s*\\).*"),
+                "the non-final chunk ANDs the filter");
+        assertTrue(plans.get(2).getOSqlText().matches("(?s).*AND \\(t\\.b = 'x'\\s*\\).*"),
+                "the final chunk ANDs the filter");
         assertFalse(plans.get(0).getOSqlText().contains("t.b = 'x'"),
                 "the boundary-population plan is unaffected");
     }
@@ -231,8 +233,10 @@ class ExplainFunctionOverTableTest extends PostgresTestBase {
                 dsl.configuration(), schema(TEST_COMPOSITE_MIXED), name(TEST_COMPOSITE_MIXED),
                 FN_SCHEMA, "mark_mixed", new String[]{"7", "a"}, new String[]{"7", "b"}, false, "t.b = 'x'", ChunkingStrategy.primary_key, null, false, null);
 
-        assertTrue(plans.get(0).getOSqlText().contains("AND (t.b = 'x'\n)"),
-                "the chunk predicate ANDs the filter, closing paren included");
+        assertEquals(1, plans.size(), "one row for the explicit chunk");
+        assertEquals("chunk_non_final", plans.get(0).getOPlanKind());
+        assertTrue(plans.get(0).getOSqlText().matches("(?s).*AND \\(t\\.b = 'x'\\s*\\).*"),
+                "the chunk predicate ANDs the filter");
     }
 
     /**
@@ -251,9 +255,11 @@ class ExplainFunctionOverTableTest extends PostgresTestBase {
         assertEquals(3, plans.size());
         assertTrue(plans.get(1).getOSqlText().contains("SELECT public.mark_ordered_key(t.id)"),
                 "the chunk plan still calls the function with the primary-key column");
-        assertTrue(plans.get(1).getOSqlText()
-                        .matches("(?s).*t\\.created_at\\s*[><]=?.*"),
-                "the range predicate uses the ordered key column, not just mentions it");
+        String rangeSql = plans.get(1).getOSqlText();
+        assertTrue(rangeSql.contains("t.created_at = '2026-01-01 00:00:00+00'::timestamptz")
+                        && rangeSql.contains("t.id >= '0'::bigint"),
+                "the range predicate uses the ordered key columns in the chunk clause: "
+                        + rangeSql);
     }
 
     /**

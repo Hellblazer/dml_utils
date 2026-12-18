@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
 import java.sql.Statement;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
@@ -36,8 +37,7 @@ class CancelMigrationRunTest extends PostgresTestBase {
      */
     @BeforeEach
     void resetFixtures() {
-        dsl.deleteFrom(MIGRATION_RUN).execute();
-        dsl.truncate(TEST_BIGINT).execute();
+        resetRunsAndBigint();
     }
 
     /**
@@ -50,6 +50,8 @@ class CancelMigrationRunTest extends PostgresTestBase {
         String label = uniqueLabel("cancel");
         Long runId = populateSingleRelation(label, TEMPLATE, 2);
         assertNotNull(runId, "populate creates a run");
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.completeMigrationBoundary(
+                dsl.configuration(), runId, 0L, OffsetDateTime.now(), 2L);
 
         Long cancelled = Routines.cancelMigrationRun(dsl.configuration(), label);
 
@@ -60,14 +62,17 @@ class CancelMigrationRunTest extends PostgresTestBase {
         assertTrue(dsl.fetchCount(MIGRATION_BOUNDARY,
                         MIGRATION_BOUNDARY.RUN_ID.eq(runId)) > 1,
                 "the run has chunk boundaries, so the assertions below are not vacuous");
-        assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
+        assertEquals(1, dsl.fetchCount(MIGRATION_BOUNDARY,
                         MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                                .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
+                                .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNotNull())
                                 .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
-                "every unclaimed boundary is marked cancelled");
+                "the completed boundary stays completed and is not cancelled");
         assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
                         MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNotNull())),
-                "nothing completed before the cancellation");
+                                .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNull())
+                                .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
+                "every unclaimed pending boundary is marked cancelled");
     }
 
     /**
@@ -78,10 +83,16 @@ class CancelMigrationRunTest extends PostgresTestBase {
     void aSecondCancellationReturnsNull() {
         seedBigint(1, 2, 3);
         String label = uniqueLabel("cancel-twice");
-        assertNotNull(populateSingleRelation(label, TEMPLATE, 2));
+        long runId = populateSingleRelation(label, TEMPLATE, 2);
         assertNotNull(Routines.cancelMigrationRun(dsl.configuration(), label));
+        OffsetDateTime cancelledAt = migrationRun(runId).getCancelledAt();
+        List<OffsetDateTime> boundaryCancelledAt = boundaryCancelledAtValues(runId);
 
         assertNull(Routines.cancelMigrationRun(dsl.configuration(), label));
+        assertEquals(cancelledAt, migrationRun(runId).getCancelledAt(),
+                "the second cancel leaves the run's cancelled_at unchanged");
+        assertEquals(boundaryCancelledAt, boundaryCancelledAtValues(runId),
+                "the second cancel leaves the boundary timestamps unchanged");
     }
 
     /**
@@ -159,8 +170,18 @@ class CancelMigrationRunTest extends PostgresTestBase {
         assertNotNull(migrationRun(runId).getCancelledAt(),
                 "archive cancels the unfinished run");
         assertNotNull(migrationRun(runId).getArchivedAt(), "the run is archived");
+        OffsetDateTime cancelledAt = migrationRun(runId).getCancelledAt();
+        OffsetDateTime archivedAt = migrationRun(runId).getArchivedAt();
+        List<OffsetDateTime> boundaryCancelledAt = boundaryCancelledAtValues(runId);
         assertNull(Routines.cancelMigrationRun(dsl.configuration(), label),
                 "an archived run is not cancellable");
+        MigrationRunRecord unchanged = migrationRun(runId);
+        assertEquals(cancelledAt, unchanged.getCancelledAt(),
+                "the no-op cancel leaves cancelled_at unchanged");
+        assertEquals(archivedAt, unchanged.getArchivedAt(),
+                "the no-op cancel leaves archived_at unchanged");
+        assertEquals(boundaryCancelledAt, boundaryCancelledAtValues(runId),
+                "the no-op cancel leaves the boundary timestamps unchanged");
     }
 
     /**
@@ -209,18 +230,28 @@ class CancelMigrationRunTest extends PostgresTestBase {
                     .forUpdate()
                     .execute();
 
-            assertEquals(runId, Routines.cancelMigrationRun(dsl.configuration(), label),
-                    "the cancel does not wait for the claimed boundary");
+            try (Connection caller = openTestConnection();
+                 Statement setting = caller.createStatement()) {
+                setting.execute("SET lock_timeout = '1s'");
+                DSLContext callerDsl = DSL.using(caller, SQLDialect.POSTGRES);
+                assertEquals(runId, Routines.cancelMigrationRun(callerDsl.configuration(), label),
+                        "the cancel does not wait for the claimed boundary");
+            }
 
-            assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
+            assertTrue(dsl.fetchCount(MIGRATION_BOUNDARY,
+                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)) > 1,
+                    "the run has boundaries, so the assertions below are not vacuous");
+            assertEquals(1, dsl.fetchCount(MIGRATION_BOUNDARY,
                             MIGRATION_BOUNDARY.RUN_ID.eq(runId)
                                     .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
-                                    .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNotNull())),
+                                    .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
                     "the claimed boundary is left pending");
-            assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
+            assertEquals(dsl.fetchCount(MIGRATION_BOUNDARY,
+                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)) - 1,
+                    dsl.fetchCount(MIGRATION_BOUNDARY,
                             MIGRATION_BOUNDARY.RUN_ID.eq(runId)
                                     .and(MIGRATION_BOUNDARY.BOUNDARY_NO.ne(0L))
-                                    .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
+                                    .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNotNull())),
                     "every unclaimed boundary is marked");
         }
 
@@ -234,9 +265,10 @@ class CancelMigrationRunTest extends PostgresTestBase {
     }
 
     /**
-     * A leaf transaction that claimed the run before the cancel commits its
-     * boundaries first: the cancel waits on the run row, then marks them. A
-     * claim that starts later sees {@code cancelled_at} and writes nothing.
+     * An in-flight transaction that holds the run row and inserts a pending
+     * boundary blocks the cancel until it commits; the cancel then marks the
+     * committed boundary, and a leaf claim started after cancellation returns no
+     * leaf.
      */
     @Test
     void waitsForAnInFlightLeafBeforeMarkingItsBoundaries() throws Exception {
@@ -279,7 +311,30 @@ class CancelMigrationRunTest extends PostgresTestBase {
                         MIGRATION_BOUNDARY.RUN_ID.eq(runId)
                                 .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
                 "the boundary committed by the in-flight leaf is marked");
+
+        String lateLabel = uniqueLabel("cancel-late-claim");
+        long lateRun = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .populateMigrationBoundaries(dsl.configuration(),
+                        "dml_utils_fixtures", "test_partitioned_range", lateLabel, TEMPLATE,
+                        2, 1, ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000, true);
+        assertNotNull(lateRun);
+        assertEquals(lateRun, Routines.cancelMigrationRun(dsl.configuration(), lateLabel));
+        assertTrue(io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                        .claimNextMigrationLeaf(dsl.configuration(), lateRun).isEmpty(),
+                "a leaf claim started after cancellation returns no leaf");
     }
 
-
+    /**
+     * Returns the boundary {@code cancelled_at} values in boundary order.
+     *
+     * @param runId the run id
+     * @return the cancelled-at values
+     */
+    private List<OffsetDateTime> boundaryCancelledAtValues(long runId) {
+        return dsl.select(MIGRATION_BOUNDARY.CANCELLED_AT)
+                .from(MIGRATION_BOUNDARY)
+                .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
+                .orderBy(MIGRATION_BOUNDARY.BOUNDARY_NO)
+                .fetch(MIGRATION_BOUNDARY.CANCELLED_AT);
+    }
 }

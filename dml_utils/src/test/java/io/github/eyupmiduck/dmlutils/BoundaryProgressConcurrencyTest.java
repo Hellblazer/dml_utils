@@ -16,7 +16,9 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunWorkerProgress.MIGRATION_RUN_WORKER_PROGRESS;
@@ -45,12 +47,23 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
 
     /**
      * A packed-looking server may cap background workers below 16; exercise the
-     * requested thread count up to the live {@code max_worker_processes}.
+     * requested thread count up to the live {@code max_worker_processes}, failing
+     * loudly when the server cannot supply the required workers.
+     *
+     * @param requested the requested thread count
+     * @param minimum   the minimum worker count the test needs
+     * @return the usable thread count
      */
-    private int threadsUpTo(int requested) {
+    private int threadsUpTo(int requested, int minimum) {
         int max = dsl.fetchOne("SELECT current_setting('max_worker_processes')::int")
                 .get(0, Integer.class);
-        return Math.min(requested, max);
+        assertTrue(max >= minimum,
+                "the test server needs at least " + minimum + " background workers, has "
+                        + max);
+        int threads = Math.min(requested, max);
+        assertTrue(threads >= minimum,
+                "the test needs at least " + minimum + " threads, got " + threads);
+        return threads;
     }
 
     /**
@@ -143,21 +156,21 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
      */
     @Test
     void highThreadRunAggregatesShardsAndCompletesExactlyOnce() throws Exception {
-        int maxWorkers = dsl.fetchOne("SELECT current_setting('max_worker_processes')::int")
-                .get(0, Integer.class);
-        assertTrue(maxWorkers >= 1, "the test container must allow at least one worker");
+        int fourThreads = threadsUpTo(4, 2);
+        int cappedThreads = threadsUpTo(16, 2);
         Set<Integer> threadCounts = new LinkedHashSet<>();
-        if (maxWorkers >= 4) {
-            threadCounts.add(4);
+        threadCounts.add(fourThreads);
+        if (cappedThreads != fourThreads) {
+            threadCounts.add(cappedThreads);
         }
-        threadCounts.add(Math.min(16, maxWorkers));
+        assertFalse(threadCounts.isEmpty(),
+                "the test must exercise at least one worker count; capped=" + cappedThreads);
 
         String template = "UPDATE <driving_table>"
                 + " SET payload = (SELECT 'done' FROM pg_sleep(0.01))"
                 + " WHERE <chunking_clause>";
         for (int threads : threadCounts) {
-            dsl.deleteFrom(MIGRATION_RUN).execute();
-            dsl.truncate(TEST_BIGINT).execute();
+            resetRunsAndBigint();
             dsl.execute("INSERT INTO dml_utils_fixtures.test_bigint (id)"
                     + " SELECT g FROM generate_series(1, 64) AS g");
             String label = uniqueLabel("threads-" + threads);
@@ -207,7 +220,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
      */
     @Test
     void pausedMultiWorkerRunShardsAggregateToCompletedBoundaries() throws Exception {
-        int threads = threadsUpTo(4);
+        int threads = threadsUpTo(4, 2);
         int lockKey = java.util.concurrent.ThreadLocalRandom.current()
                 .nextInt(1, Integer.MAX_VALUE);
         dsl.execute("INSERT INTO dml_utils_fixtures.test_bigint (id)"
@@ -295,7 +308,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
      */
     @Test
     void failedRunLeavesConsistentProgressAndCleansUpShards() throws Exception {
-        int threads = threadsUpTo(4);
+        int threads = threadsUpTo(4, 2);
         dsl.execute("INSERT INTO dml_utils_fixtures.test_bigint (id)"
                 + " SELECT g FROM generate_series(1, 16) AS g");
         String template = "UPDATE <driving_table> SET payload = CASE"
@@ -373,6 +386,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
 
             int reconcilerPid = backendPid(reconciler);
             CompletableFuture<Void> reconcile = null;
+            Throwable failure = null;
             try {
                 reconcile = CompletableFuture.runAsync(() ->
                         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
@@ -383,7 +397,12 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
                 while (System.nanoTime() < deadline) {
                     if (reconcile.isDone()) {
-                        reconcile.get();
+                        try {
+                            reconcile.get();
+                        } catch (ExecutionException failureCause) {
+                            fail("reconciliation failed before the worker committed: "
+                                    + failureCause.getCause(), failureCause.getCause());
+                        }
                         fail("reconciliation finished before the worker committed");
                     }
                     Boolean waiting = dsl.fetchOne("""
@@ -403,15 +422,42 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
                         "reconciliation must wait for the in-flight worker shard lock");
                 worker.commit();
                 reconcile.get(30, TimeUnit.SECONDS);
+            } catch (Exception | Error error) {
+                failure = error;
+                throw error;
             } finally {
-                if (!worker.getAutoCommit()) {
-                    worker.rollback();
-                }
-                if (reconcile != null && !reconcile.isDone()) {
-                    try {
-                        reconcile.get(5, TimeUnit.SECONDS);
-                    } catch (Exception ignored) {
-                        // Preserve the primary test failure.
+                try {
+                    if (!worker.getAutoCommit()) {
+                        worker.rollback();
+                    }
+                } catch (Exception | Error rollbackError) {
+                    if (failure != null) {
+                        failure.addSuppressed(rollbackError);
+                    } else {
+                        throw rollbackError;
+                    }
+                } finally {
+                    if (reconcile != null && !reconcile.isDone()) {
+                        try {
+                            reconcile.get(30, TimeUnit.SECONDS);
+                        } catch (TimeoutException timeout) {
+                            cancelBackend(reconcilerPid);
+                            try {
+                                reconcile.get(10, TimeUnit.SECONDS);
+                            } catch (Exception | Error cleanupError) {
+                                if (failure != null) {
+                                    failure.addSuppressed(cleanupError);
+                                } else {
+                                    throw cleanupError;
+                                }
+                            }
+                        } catch (Exception | Error cleanupError) {
+                            if (failure != null) {
+                                failure.addSuppressed(cleanupError);
+                            } else {
+                                throw cleanupError;
+                            }
+                        }
                     }
                 }
             }

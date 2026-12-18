@@ -13,8 +13,9 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Verifies {@code dml_utils_lib.explain_chunk_plans}: it returns the JSON plans
  * for the three statements a chunked run generates — the boundary-population
- * insert, a non-final chunk and the final chunk — for both chunking strategies,
- * and rejects an invalid template.
+ * insert, a non-final chunk and the final chunk — for the blocks path and the
+ * key-based path used by primary_key and ordered_key, and rejects an invalid
+ * template.
  */
 class ExplainChunkPlansTest extends PostgresTestBase {
 
@@ -47,20 +48,24 @@ class ExplainChunkPlansTest extends PostgresTestBase {
 
     /**
      * A timestamptz/bigint composite key yields the same three plan kinds with
-     * timestamp literals in the chunk predicate.
+     * timestamp literals in the chunk predicate for both primary_key and
+     * ordered_key, which share the key-based path.
      */
     @Test
     void returnsTheThreePlansForATimestamptzCompositeKey() {
-        List<ExplainChunkPlansRecord> plans = Routines.explainChunkPlans(
-                dsl.configuration(), TEMPLATE, FIXTURE_SCHEMA, "test_ordered_key", "t",
-                new String[]{"created_at", "id"}, new String[]{"timestamptz", "bigint"},
-                10L, ChunkingStrategy.primary_key);
+        for (ChunkingStrategy strategy : List.of(ChunkingStrategy.primary_key,
+                ChunkingStrategy.ordered_key)) {
+            List<ExplainChunkPlansRecord> plans = Routines.explainChunkPlans(
+                    dsl.configuration(), TEMPLATE, FIXTURE_SCHEMA, "test_ordered_key", "t",
+                    new String[]{"created_at", "id"}, new String[]{"timestamptz", "bigint"},
+                    10L, strategy);
 
-        assertPlanKinds(plans);
-        assertTrue(plans.get(1).getOSqlText()
-                        .contains("'2026-01-01T00:00:00Z'::timestamptz"),
-                "the non-final chunk uses the synthetic timestamptz start");
-        plans.forEach(plan -> assertEquals("ModifyTable", planNodeType(plan.getOPlan())));
+            assertPlanKinds(plans);
+            assertTrue(plans.get(1).getOSqlText()
+                            .contains("'2026-01-01 00:00:00+00'::timestamptz"),
+                    "the non-final chunk uses the synthetic timestamptz start for " + strategy);
+            plans.forEach(plan -> assertEquals("ModifyTable", planNodeType(plan.getOPlan())));
+        }
     }
 
     /**
@@ -161,6 +166,7 @@ class ExplainChunkPlansTest extends PostgresTestBase {
                 dsl.configuration(), TEMPLATE, FIXTURE_SCHEMA, "test_ordered_key", "t",
                 columns, kinds, start, end, false);
 
+        assertEquals(1, plans.size(), "one row for the explicit chunk");
         assertEquals(runnerSql, plans.get(0).getOSqlText(),
                 "the explain path must explain the runner's exact SQL");
         assertNotNull(plans.get(0).getOPlan(), "the row carries the JSON plan");

@@ -108,9 +108,18 @@ class PgBackgroundRequirementsTest extends PostgresTestBase {
                 for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
                     messages.append(cause.getMessage()).append('\n');
                 }
-                assertTrue(messages.toString().contains("pg_background 2.0 or later"),
+                assertTrue(messages.toString().contains("pg_background 2.0"),
                         () -> "the error should name the pg_background precondition: "
                                 + messages);
+                try (Statement check = owner.createStatement();
+                     var rows = check.executeQuery(
+                             "SELECT count(*) FROM pg_catalog.pg_namespace"
+                                     + " WHERE nspname IN ('dml_utils', 'dml_utils_data',"
+                                     + " 'dml_utils_lib')")) {
+                    rows.next();
+                    assertEquals(0, rows.getInt(1),
+                            "the failed precondition must not create a dml_utils schema");
+                }
             }
         } finally {
             dropDatabase(database);

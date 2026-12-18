@@ -8,10 +8,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -19,8 +16,8 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Verifies the install changelog's role bootstrap: it creates
  * {@code ddl_utils_caller} when the connecting user is a superuser, and a
- * concurrent install in another database of the same cluster does not fail on
- * the duplicate.
+ * concurrent install does not fail on the duplicate (the test runs both racers
+ * against the same database; the role-name conflict is cluster-wide).
  */
 class InstallRoleBootstrapTest extends PostgresTestBase {
 
@@ -95,6 +92,7 @@ class InstallRoleBootstrapTest extends PostgresTestBase {
         String sql = TestResources.read(BOOTSTRAP).replace("ddl_utils_caller", role);
 
         ExecutorService executor = Executors.newSingleThreadExecutor();
+        boolean terminated = false;
         try (Connection winner = openAdminConnection(database);
              Connection loser = openAdminConnection(database);
              Connection observer = openAdminConnection(database)) {
@@ -113,29 +111,68 @@ class InstallRoleBootstrapTest extends PostgresTestBase {
                     loserError.set(error);
                 }
             });
+            Throwable failure = null;
             try {
                 awaitRoleLock(observer, loserPid);
                 winner.commit();
                 call.get(10, TimeUnit.SECONDS);
                 assertTrue(roleExists(observer, role),
                         "the install created the role");
+            } catch (Exception | Error error) {
+                failure = error;
+                throw error;
             } finally {
-                winner.rollback();
-                try {
-                    call.get(5, TimeUnit.SECONDS);
-                } catch (Exception stillRunning) {
-                    // The failure path below reports the real problem; do not let
-                    // the cleanup replace it.
-                }
-                dropRole(database, role);
+                Throwable primaryFailure = failure;
+                runCleanups(primaryFailure,
+                        () -> winner.rollback(),
+                        () -> awaitLoserFinished(call, loserPid),
+                        () -> dropRole(database, role));
             }
 
             assertNull(loserError.get(),
                     () -> "a concurrent install failed: " + loserError.get());
         } finally {
             executor.shutdownNow();
-            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS),
-                    "the racing install finished");
+            try {
+                terminated = executor.awaitTermination(10, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        assertTrue(terminated, "the racing install finished");
+    }
+
+    /**
+     * Waits for the racing install task to finish, cancelling and terminating the
+     * loser's backend when it is still running so the connection cannot be closed
+     * under it and the probe role cannot leak.
+     *
+     * @param call     the racing install task
+     * @param loserPid the loser's backend pid
+     * @throws Exception if the task is still running after cleanup
+     */
+    private void awaitLoserFinished(Future<?> call, int loserPid) throws Exception {
+        try {
+            call.get(10, TimeUnit.SECONDS);
+        } catch (TimeoutException timeout) {
+            cancelBackend(loserPid);
+            try {
+                call.get(10, TimeUnit.SECONDS);
+            } catch (ExecutionException expected) {
+                // The loser task records its own error in loserError.
+            } catch (TimeoutException stillRunning) {
+                terminateBackend(loserPid);
+                try {
+                    call.get(10, TimeUnit.SECONDS);
+                } catch (ExecutionException expected) {
+                    // The loser task records its own error in loserError.
+                } catch (TimeoutException impossible) {
+                    stillRunning.addSuppressed(impossible);
+                    throw stillRunning;
+                }
+            }
+        } catch (ExecutionException expected) {
+            // The loser task records its own error in loserError.
         }
     }
 

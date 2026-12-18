@@ -173,4 +173,6 @@ COMMENT ON FUNCTION dml_utils_lib.calculate_migration_run_boundaries IS
         'for a resume unless every leaf is already calculated. A cancelled run stops '
         'without finalizing. Requires READ COMMITTED (assert_read_committed raises '
         '0A000 otherwise), because the loop re-reads the run row between leaves to '
-        'notice pause and cancel.';
+        'notice pause and cancel. This direct helper runs all leaves in the '
+        'caller''s transaction (holding its snapshot/xmin); the coordinator uses '
+        'the one-leaf-per-COMMIT calculate phase instead.';

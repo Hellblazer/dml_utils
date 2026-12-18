@@ -3,8 +3,7 @@ package io.github.eyupmiduck.dmlutils;
 import io.github.eyupmiduck.changelogvalidator.testing.TestResources;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies the default-privilege hardening: changeset 004 revokes PUBLIC's
@@ -73,6 +72,39 @@ class DefaultPrivilegesTest extends PostgresTestBase {
                 .get(0, Integer.class);
         assertEquals(0, publicDefaults,
                 "PUBLIC must not hold a default EXECUTE/USAGE grant for the owner role");
+    }
+
+    /**
+     * A function and a type created later by the owner really lack PUBLIC
+     * EXECUTE and USAGE, proving the global default ACLs apply to new objects.
+     *
+     * @throws Exception if the probe objects cannot be created or dropped
+     */
+    @Test
+    void newlyCreatedObjectsDoNotGrantPublicPrivileges() throws Exception {
+        String function = "dml_utils_fixtures.default_acl_probe_fn";
+        String type = "dml_utils_fixtures.default_acl_probe_type";
+        executeAsOwner("DROP FUNCTION IF EXISTS " + function + "()");
+        executeAsOwner("DROP TYPE IF EXISTS " + type);
+        try {
+            executeAsOwner("CREATE FUNCTION " + function
+                    + "() RETURNS void LANGUAGE sql AS 'SELECT NULL::void'");
+            executeAsOwner("CREATE TYPE " + type + " AS ENUM ('a')");
+
+            assertFalse(Boolean.TRUE.equals(dsl.fetchOne(
+                            "SELECT pg_catalog.has_function_privilege('public',"
+                                    + " ?::pg_catalog.regprocedure, 'EXECUTE')",
+                            function + "()").get(0, Boolean.class)),
+                    "PUBLIC must not be able to execute a newly created function");
+            assertFalse(Boolean.TRUE.equals(dsl.fetchOne(
+                            "SELECT pg_catalog.has_type_privilege('public',"
+                                    + " ?::pg_catalog.regtype, 'USAGE')",
+                            type).get(0, Boolean.class)),
+                    "PUBLIC must not be able to use a newly created type");
+        } finally {
+            executeAsOwner("DROP FUNCTION IF EXISTS " + function + "()");
+            executeAsOwner("DROP TYPE IF EXISTS " + type);
+        }
     }
 
 }

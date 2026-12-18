@@ -125,7 +125,16 @@ BEGIN
         l_label := 'function:' || pg_catalog.json_build_array(VARIADIC l_label_parts)::text;
     ELSE
         -- An explicit label skips the derivation (and the filter hash, which can
-        -- be expensive for a large IN list or regex).
+        -- be expensive for a large IN list or regex), but validate it before it
+        -- reaches the run table and its btree label indexes.
+        IF pg_catalog.btrim(i_label, E' \t\n\r\f\013') = '' THEN
+            RAISE EXCEPTION 'i_label must not be blank'
+                USING ERRCODE = '22023';
+        END IF;
+        IF pg_catalog.octet_length(i_label) > 2000 THEN
+            RAISE EXCEPTION 'i_label is too long for the migration_run label indexes'
+                USING ERRCODE = '22023';
+        END IF;
         l_label := i_label;
     END IF;
 

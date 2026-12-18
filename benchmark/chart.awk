@@ -3,14 +3,16 @@
 # Reads the results CSV
 # (strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise,workload)
 # on stdin and writes an SVG of the mean total time vs threads to stdout. Pass
-# -v strategy=..., -v chunk_size=N, -v pk_columns=k1+k2,
-# -v partition_wise=yes|no and -v workload=insert|noop to plot only that group.
+# -v strategy=..., -v chunk_unit=rows|blocks, -v chunk_size=N,
+# -v pk_columns=k1+k2, -v partition_wise=yes|no and -v workload=insert|noop to
+# plot only that group.
 # A missing workload column is treated as insert. Pure awk: no plotting library
 # needed, so the benchmark keeps working with nothing but Docker and the shell.
 
 BEGIN {
     FS = ","
     if (strategy == "") strategy = ""
+    if (chunk_unit == "") chunk_unit = ""
     if (chunk_size == "") chunk_size = ""
     if (pk_columns == "") pk_columns = ""
     if (partition_wise == "") partition_wise = "no"
@@ -21,6 +23,7 @@ NR == 1 { next }   # header
 
 {
     if (strategy != "" && $1 != strategy) next
+    if (chunk_unit != "" && $2 != chunk_unit) next
     if (chunk_size != "" && $3 != chunk_size) next
     if (pk_columns != "" && $10 != pk_columns) next
     row_pw = ($11 == "yes") ? "yes" : "no"

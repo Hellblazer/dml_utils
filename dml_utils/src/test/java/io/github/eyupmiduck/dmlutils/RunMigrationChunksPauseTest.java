@@ -60,7 +60,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
      */
     @Test
     void pausesAnInFlightRunAndLeavesItResumable() throws Exception {
-        seedBigint(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+        seedBigint(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
         String label = uniqueLabel("pause-in-flight");
 
         int lockKey = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Integer.MAX_VALUE);
@@ -134,12 +134,17 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
         });
 
         long runId = awaitThrottleSleep(label);
+        long pauseStartNanos = System.nanoTime();
         assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
 
         // The throttle is 60s, so a coordinator that does not abort it on pause
         // cannot finish inside this deadline: the test fails if the sleep is not
         // interrupted, not merely later.
         run.get(10, TimeUnit.SECONDS);
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - pauseStartNanos);
+        assertTrue(elapsedMillis < 10_000,
+                "pause and coordinator return must not wait out the 60s sleep: "
+                        + elapsedMillis + " ms");
 
         MigrationRunRecord record = migrationRun(runId);
         assertNotNull(record.getPausedAt(), "the sleeping run is paused");
@@ -216,18 +221,18 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
 
 
     /**
-     * Waits until the first chunk has completed and the coordinator is inside the
+     * Waits until the first chunk has completed and a worker is inside the
      * throttle's {@code pg_sleep}, so the pause genuinely interrupts the sleep
      * rather than being seen at the next launch gate. A completed chunk alone does
-     * not prove that: the coordinator may not have reached the sleep yet.
+     * not prove that: the worker may not have reached the sleep yet.
      *
      * @param label the run label
      * @return the run id
-     * @throws InterruptedException if the wait is interrupted
+     * @throws Exception if the probe connection fails or the wait is interrupted
      */
     private long awaitThrottleSleep(String label) throws Exception {
-        // Probe as the owner: the coordinator runs on an owner connection, and
-        // another role cannot read its query text from pg_stat_activity.
+        // Probe as the owner: the worker is launched by the owner connection, and
+        // another role cannot read its state from pg_stat_activity.
         try (Connection probeConnection = openOwnerConnection()) {
             DSLContext probe = DSL.using(probeConnection, SQLDialect.POSTGRES);
             for (int attempt = 0; attempt < 400; attempt++) {
@@ -238,16 +243,16 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
                         && Boolean.TRUE.equals(probe.fetchOne(
                                 "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity AS a"
                                         + " WHERE a.datname = pg_catalog.current_database()"
-                                        + " AND a.application_name = ?"
+                                        + " AND a.application_name LIKE ?"
                                         + " AND a.wait_event = 'PgSleep')",
-                                "dml_utils run " + runId + " worker 1")
+                                "dml_utils run " + runId + " worker %")
                         .get(0, Boolean.class))) {
                     return runId;
                 }
                 Thread.sleep(25);
             }
         }
-        return fail("the coordinator never entered the throttle sleep for " + label);
+        return fail("the worker never entered the throttle sleep for " + label);
     }
 
 
@@ -260,7 +265,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
      * @throws InterruptedException if the wait is interrupted
      */
     private long awaitChunkInFlight(String label, int lockKey) throws InterruptedException {
-        return awaitChunkInFlightAfter(label, 0, lockKey);
+        return awaitChunkInFlightAfter(label, 0, lockKey, true);
     }
 
     /**
@@ -275,6 +280,24 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
      */
     private long awaitChunkInFlightAfter(String label, int completedAtLeast, int lockKey)
             throws InterruptedException {
+        return awaitChunkInFlightAfter(label, completedAtLeast, lockKey, false);
+    }
+
+    /**
+     * Waits until at least {@code completedAtLeast} chunks have completed and a
+     * worker is running a chunk, proved by the advisory lock the slow template
+     * takes. When {@code requireNonFinal} is set, the observed in-flight chunk
+     * must not be the final chunk, so a pause cannot race with completion.
+     *
+     * @param label            the run label
+     * @param completedAtLeast the minimum completed chunk count
+     * @param requireNonFinal  whether the in-flight chunk must have a later chunk
+     * @return the run id
+     * @throws InterruptedException if the wait is interrupted
+     */
+    private long awaitChunkInFlightAfter(String label, int completedAtLeast, int lockKey,
+                                         boolean requireNonFinal)
+            throws InterruptedException {
         // Probe on an owner connection: pg_background workers launched by the
         // owner are only fully visible in pg_stat_activity to their own role, and
         // this ties the observation to this run's chunk worker instead of any
@@ -284,7 +307,9 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
             for (int attempt = 0; attempt < 200; attempt++) {
                 Long runId = probe.fetchValue(MIGRATION_RUN.RUN_ID,
                         MIGRATION_RUN.LABEL.eq(label));
-                if (runId != null && completedChunkStarts(runId) >= completedAtLeast) {
+                if (runId != null && completedChunkStarts(runId) >= completedAtLeast
+                        && (!requireNonFinal
+                        || completedChunkStarts(runId) < totalChunks(runId) - 1)) {
                     if (Boolean.TRUE.equals(probe.fetchOne(
                                     "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks AS l"
                                             + " JOIN pg_catalog.pg_stat_activity AS a ON a.pid = l.pid"

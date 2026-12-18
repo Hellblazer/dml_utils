@@ -5,6 +5,10 @@
 REVOKE EXECUTE ON FUNCTION dml_utils_lib.terminal_leaf_for_run(
     dml_utils_data.non_null_bigint
     ) FROM dml_utils_caller;
+-- 033-regrant-recreated-functions already granted this caller EXECUTE before 009 ran.
+GRANT EXECUTE ON FUNCTION dml_utils_lib.terminal_leaf_for_run(
+    dml_utils_data.non_null_bigint
+    ) TO dml_utils_caller;
 
 SELECT ddl_utils.drop_constraint(
                i_schema_name => 'dml_utils_data',

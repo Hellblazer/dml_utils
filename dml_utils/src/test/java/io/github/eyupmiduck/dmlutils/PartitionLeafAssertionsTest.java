@@ -35,6 +35,9 @@ class PartitionLeafAssertionsTest extends PartitionTestBase {
     @Test
     void rejectsAForeignLeafRelation() throws Exception {
         try {
+            assertDoesNotThrow(() -> Routines.assertPartitionedLeafRelations(
+                            dsl.configuration(), relationOid(SCHEMA + ".test_partitioned_foreign")),
+                    "the parent passes before the foreign leaf is attached");
             executeAsOwner("CREATE SERVER IF NOT EXISTS leaf_relation_foreign_server"
                     + " FOREIGN DATA WRAPPER postgres_fdw");
             executeAsOwner("CREATE FOREIGN TABLE " + SCHEMA + ".test_partitioned_foreign_leaf"
@@ -98,14 +101,14 @@ class PartitionLeafAssertionsTest extends PartitionTestBase {
      */
     @Test
     void rejectsALeafTheCallerCannotRead() throws Exception {
-        executeAsOwner("REVOKE SELECT ON " + SCHEMA + ".test_partitioned_list_a"
+        executeAsOwner("REVOKE SELECT ON " + SCHEMA + ".test_partitioned_list_z"
                 + " FROM " + TEST_USER + ", dml_utils_caller");
         try {
             assertSqlState("42501", () -> Routines.assertPartitionedLeafPrivileges(
                     dsl.configuration(), relationOid(SCHEMA + ".test_partitioned_list")));
         } finally {
             executeAsOwner("GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON "
-                    + SCHEMA + ".test_partitioned_list_a TO "
+                    + SCHEMA + ".test_partitioned_list_z TO "
                     + TEST_USER + ", dml_utils_caller");
         }
     }

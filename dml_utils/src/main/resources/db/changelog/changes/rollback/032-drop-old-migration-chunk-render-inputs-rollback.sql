@@ -1,0 +1,1 @@
+-- Old signatures are not restored on rollback; the current routine rollback drops the new one.

@@ -26,7 +26,8 @@ BEGIN
     PERFORM dml_utils_lib.assert_primary_key_arity_matches(
             i_schema_name => i_schema_name,
             i_table_name => i_table_name,
-            i_column_count => pg_catalog.cardinality(l_primary_key_columns));
+            i_column_count => COALESCE(
+                    pg_catalog.cardinality(l_primary_key_columns), 0));
 
     RETURN l_primary_key_columns;
 END;

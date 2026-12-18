@@ -22,14 +22,27 @@ DECLARE
     l_rendered                          text;
 BEGIN
     -- Reject a reversed or empty range and an end outside tid's block space;
-    -- these are the same guards and diagnostics as render_block_chunk_sql.
-    IF i_start_block < 0 OR i_end_block <= i_start_block THEN
+    -- negative bounds are rejected earlier by the non_negative_bigint domain.
+    IF i_end_block <= i_start_block THEN
         RAISE EXCEPTION 'block range must satisfy 0 <= start < end'
             USING ERRCODE = '22023';
     END IF;
 
     IF i_end_block > 4294967295 THEN
         RAISE EXCEPTION 'block range end must not exceed 4294967295'
+            USING ERRCODE = '22023';
+    END IF;
+
+    -- The prepared template must carry both sentinels. Without the checks a
+    -- tokenless template renders as predicate-less SQL (signalling the full
+    -- table once per chunk), and a missing table sentinel leaves any hard-coded
+    -- table in place. Match the key-strategy renderer's fail-closed contract.
+    IF pg_catalog.strpos(i_template, l_chunking_clause_sentinel) = 0 THEN
+        RAISE EXCEPTION 'prepared template is missing the chunking-clause placeholder'
+            USING ERRCODE = '22023';
+    END IF;
+    IF pg_catalog.strpos(i_template, l_driving_table_sentinel) = 0 THEN
+        RAISE EXCEPTION 'prepared template is missing the driving-table placeholder'
             USING ERRCODE = '22023';
     END IF;
 
@@ -49,7 +62,7 @@ BEGIN
         OR pg_catalog.strpos(l_chunking_clause, l_driving_table_sentinel) > 0
         OR pg_catalog.strpos(l_chunking_clause, l_chunking_clause_sentinel) > 0
     THEN
-        RAISE EXCEPTION 'template or identifier contains a reserved substitution character'
+        RAISE EXCEPTION 'identifier or chunking clause contains a reserved substitution character'
             USING ERRCODE = '22023';
     END IF;
 
@@ -64,6 +77,7 @@ COMMENT ON FUNCTION dml_utils_lib.render_prepared_block_chunk_sql IS
         'the quoted table/alias and the half-open ctid range [i_start_block, '
         'i_end_block), without re-scanning the template or compiling the lexical '
         'scanner per chunk. Raises 22023 for a reversed or empty range, an end '
-        'block above 4294967295 (the largest tid block number), or a substituted '
-        'value containing a reserved substitution character. The caller prepares '
-        'the template once with prepare_block_chunk_sql_render.';
+        'block above 4294967295 (the largest tid block number), a template missing '
+        'either placeholder, or a substituted value containing a reserved '
+        'substitution character. The caller prepares the template once with '
+        'prepare_block_chunk_sql_render.';

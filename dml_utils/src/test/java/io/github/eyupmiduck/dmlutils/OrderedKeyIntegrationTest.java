@@ -52,10 +52,10 @@ class OrderedKeyIntegrationTest extends PostgresTestBase {
         seedUuid(6);
         String label = uniqueLabel("ordered-uuid");
 
-        run(label, TEST_ORDERED_KEY_UUID, UUID_INDEX, 2, 4, APPEND_TEMPLATE);
+        run(label, TEST_ORDERED_KEY_UUID, UUID_INDEX, 3, 4, APPEND_TEMPLATE);
 
         assertExactlyOnce(TEST_ORDERED_KEY_UUID, TEST_ORDERED_KEY_UUID.PAYLOAD, 6);
-        assertRunCounts(label, 3);
+        assertRunCounts(label, 2);
     }
 
     /**
@@ -105,10 +105,10 @@ class OrderedKeyIntegrationTest extends PostgresTestBase {
         seedOrderedKey(5);
         String label = uniqueLabel("ordered-mixed");
 
-        run(label, TEST_ORDERED_KEY, MIXED_INDEX, 2, 2, APPEND_TEMPLATE);
+        run(label, TEST_ORDERED_KEY, MIXED_INDEX, 3, 2, APPEND_TEMPLATE);
 
         assertExactlyOnce(TEST_ORDERED_KEY, TEST_ORDERED_KEY.PAYLOAD, 5);
-        assertRunCounts(label, 3);
+        assertRunCounts(label, 2);
     }
 
     /**
@@ -161,11 +161,16 @@ class OrderedKeyIntegrationTest extends PostgresTestBase {
         Routines.setMigrationRunSqlText(dsl.configuration(), label, APPEND_TEMPLATE);
         // Only the label matters on resume: the stored sql_text was just set to
         // APPEND_TEMPLATE, and the stored chunk size, threads, strategy and key are
-        // used, so this call's chunkSize/threads/index arguments are ignored.
-        run(label, TEST_ORDERED_KEY_TEXT, null, 2, 1, APPEND_TEMPLATE);
+        // used, so deliberately different caller values must be ignored.
+        run(label, TEST_ORDERED_KEY_TEXT, null, 100, 3,
+                "UPDATE <driving_table> SET payload = 'from-caller' WHERE <chunking_clause>");
 
         assertExactlyOnce(TEST_ORDERED_KEY_TEXT, TEST_ORDERED_KEY_TEXT.PAYLOAD, 6);
         assertRunCounts(label, 3);
+        assertEquals(2, migrationRun(label).getChunkSize().intValue(),
+                "the stored chunk size wins over the caller's");
+        assertEquals(1, migrationRun(label).getThreads().intValue(),
+                "the stored thread count wins over the caller's");
     }
 
     /**
@@ -220,8 +225,8 @@ class OrderedKeyIntegrationTest extends PostgresTestBase {
 
     private void assertRunCounts(String label, long expectedChunks) {
         MigrationRunRecord run = migrationRun(label);
-        assertEquals(expectedChunks, run.getTotalChunks().longValue(), "chunk count");
-        assertEquals(expectedChunks, run.getTotalChunksCompleted().longValue(),
+        assertEquals(Long.valueOf(expectedChunks), run.getTotalChunks(), "chunk count");
+        assertEquals(Long.valueOf(expectedChunks), run.getTotalChunksCompleted(),
                 "completed chunk count");
         assertTrue(runCompleted(run.getRunId()), "the run should complete");
     }

@@ -31,18 +31,30 @@ class PrivilegeTest extends PrivilegeContract {
             "db/changelog/changes/rollback/999-grant-privileges-rollback.sql";
 
     /**
-     * Splits a SQL script into statements on top-level semicolons.
+     * Splits a SQL script into statements with the shared lexer, which handles
+     * comments, quoted literals and dollar-quoted bodies.
      *
      * @param script the script
      * @return the statements
      */
     private static List<String> splitStatements(String script) {
-        StringBuilder withoutComments = new StringBuilder();
-        for (String line : script.split("\n", -1)) {
-            int comment = line.indexOf("--");
-            withoutComments.append(comment < 0 ? line : line.substring(0, comment)).append('\n');
+        return SqlStatements.split(script);
+    }
+
+    /**
+     * Returns whether the throwable's full cause chain contains the target.
+     *
+     * @param error  the thrown error
+     * @param target the sentinel
+     * @return true when the chain contains the sentinel
+     */
+    private static boolean hasCause(Throwable error, Throwable target) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (current == target) {
+                return true;
+            }
         }
-        return List.of(withoutComments.toString().split(";"));
+        return false;
     }
 
     /**
@@ -118,11 +130,9 @@ class PrivilegeTest extends PrivilegeContract {
             try {
                 ownerDsl.transaction(config -> {
                     DSLContext tx = DSL.using(config);
-                    // The rollback is a long GRANT/REVOKE script. Strip line
-                    // comments first (a comment may contain a semicolon), then send
-                    // one statement at a time, the same way MigrationTablesTest
-                    // executes rollback scripts: no dollar-quoted body or literal
-                    // semicolon occurs in this file.
+                    // The rollback is a long GRANT/REVOKE script; send one
+                    // statement at a time using the shared lexer, which skips
+                    // comments and keeps literals and dollar-quoted bodies whole.
                     String script = TestResources.read(ROLLBACK);
                     for (String statement : splitStatements(script)) {
                         if (!statement.isBlank()) {
@@ -135,7 +145,7 @@ class PrivilegeTest extends PrivilegeContract {
                 });
                 fail("the rollback transaction should have been rolled back");
             } catch (RuntimeException error) {
-                if (error != rollback && error.getCause() != rollback) {
+                if (!hasCause(error, rollback)) {
                     throw error;
                 }
             }

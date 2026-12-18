@@ -1,9 +1,10 @@
 package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
+import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies {@code dml_utils_lib.assert_single_statement}: a single statement is
@@ -17,9 +18,26 @@ class AssertSingleStatementTest extends PostgresTestBase {
         assertDoesNotThrow(() -> Routines.assertSingleStatement(dsl.configuration(), sql));
     }
 
-    private void rejects(String sql) {
-        assertSqlState("22023", () -> Routines.assertSingleStatement(
-                dsl.configuration(), sql));
+    private void rejects(String sql, String expectedMessagePart) {
+        DataAccessException failure = assertThrows(DataAccessException.class,
+                () -> Routines.assertSingleStatement(dsl.configuration(), sql));
+        assertEquals("22023", sqlState(failure), failure.getMessage());
+        assertTrue(failure.getMessage() != null
+                        && failure.getMessage().contains(expectedMessagePart),
+                () -> "expected message containing '" + expectedMessagePart + "' for "
+                        + sql + ": " + failure.getMessage());
+    }
+
+    private void rejectsMultipleStatements(String sql) {
+        rejects(sql, "must contain exactly one statement");
+    }
+
+    private void rejectsUnterminated(String sql) {
+        rejects(sql, "ends inside an unterminated");
+    }
+
+    private void rejectsNoStatement(String sql) {
+        rejects(sql, "must contain one statement");
     }
 
     /**
@@ -40,9 +58,9 @@ class AssertSingleStatementTest extends PostgresTestBase {
     void acceptsCommentsAfterTheTerminatorButNotASecondStatement() {
         accepts("SELECT 1; -- done");
         accepts("SELECT 1;\n/* done */\n");
-        rejects("SELECT 1; SELECT 2");
-        rejects("SELECT 1; -- trailing\nSELECT 2");
-        rejects("SELECT 1;;");
+        rejectsMultipleStatements("SELECT 1; SELECT 2");
+        rejectsMultipleStatements("SELECT 1; -- trailing\nSELECT 2");
+        rejectsMultipleStatements("SELECT 1;;");
     }
 
     /**
@@ -55,7 +73,7 @@ class AssertSingleStatementTest extends PostgresTestBase {
         accepts("SELECT 'a;b'");
         accepts("SELECT 'it''s; fine'");
         accepts("SELECT E'it\\'s; fine'");
-        rejects("SELECT 'a;b'; SELECT 2");
+        rejectsMultipleStatements("SELECT 'a;b'; SELECT 2");
     }
 
     /**
@@ -65,8 +83,8 @@ class AssertSingleStatementTest extends PostgresTestBase {
     @Test
     void endsALineCommentAtCarriageReturn() {
         accepts("SELECT 1; -- done\r");
-        rejects("SELECT 1; -- c\rSELECT 2");
-        rejects("SELECT 1; -- c\r\nSELECT 2");
+        rejectsMultipleStatements("SELECT 1; -- c\rSELECT 2");
+        rejectsMultipleStatements("SELECT 1; -- c\r\nSELECT 2");
     }
 
 
@@ -83,8 +101,8 @@ class AssertSingleStatementTest extends PostgresTestBase {
         accepts("SELECT $$a;b$$");
         accepts("SELECT $body$a;b$body$");
         accepts("SELECT $body$a;$$;b$body$");
-        rejects("SELECT \"a;b\"; SELECT 2");
-        rejects("SELECT $$a;b$$; SELECT 2");
+        rejectsMultipleStatements("SELECT \"a;b\"; SELECT 2");
+        rejectsMultipleStatements("SELECT $$a;b$$; SELECT 2");
     }
 
     /**
@@ -96,9 +114,9 @@ class AssertSingleStatementTest extends PostgresTestBase {
     @Test
     void treatsAnEContinuingAnIdentifierAsText() {
         accepts("SELECT xE'a\\'");
-        rejects("SELECT xE'a\\'; SELECT 2'");
+        rejectsMultipleStatements("SELECT xE'a\\'; SELECT 2'");
         accepts("SELECT \u00e9E'a\\'");
-        rejects("SELECT \u00e9E'a\\'; SELECT 2'");
+        rejectsMultipleStatements("SELECT \u00e9E'a\\'; SELECT 2'");
     }
 
     /**
@@ -109,7 +127,7 @@ class AssertSingleStatementTest extends PostgresTestBase {
     @Test
     void acceptsADigitInsideATagButNotAsItsFirstCharacter() {
         accepts("SELECT $t1$;$t1$ AS x");
-        rejects("SELECT $1$; SELECT 2$1$");
+        rejectsMultipleStatements("SELECT $1$; SELECT 2$1$");
     }
 
     /**
@@ -120,9 +138,9 @@ class AssertSingleStatementTest extends PostgresTestBase {
     @Test
     void treatsADollarInsideAnIdentifierAsText() {
         accepts("SELECT 0 AS a$b$");
-        rejects("SELECT 0 AS a$b$; SELECT 2");
+        rejectsMultipleStatements("SELECT 0 AS a$b$; SELECT 2");
         // A non-ASCII identifier character also blocks the opener.
-        rejects("SELECT 0 AS a\u00e9$$; SELECT 2$$");
+        rejectsMultipleStatements("SELECT 0 AS a\u00e9$$; SELECT 2$$");
     }
 
     /**
@@ -140,11 +158,11 @@ class AssertSingleStatementTest extends PostgresTestBase {
      */
     @Test
     void rejectsTextWithoutAStatement() {
-        rejects(";");
-        rejects("   ;   ");
-        rejects("-- only a comment");
-        rejects("/* only a comment */");
-        rejects("-- c\n/* d */;");
+        rejectsNoStatement(";");
+        rejectsNoStatement("   ;   ");
+        rejectsNoStatement("-- only a comment");
+        rejectsNoStatement("/* only a comment */");
+        rejectsNoStatement("-- c\n/* d */;");
     }
 
     /**
@@ -154,11 +172,11 @@ class AssertSingleStatementTest extends PostgresTestBase {
      */
     @Test
     void rejectsAnUnterminatedConstruct() {
-        rejects("SELECT 'abc");
-        rejects("SELECT E'abc\\");
-        rejects("SELECT \"a");
-        rejects("SELECT $body$a;b");
-        rejects("SELECT 1 /* a /* b */");
+        rejectsUnterminated("SELECT 'abc");
+        rejectsUnterminated("SELECT E'abc\\");
+        rejectsUnterminated("SELECT \"a");
+        rejectsUnterminated("SELECT $body$a;b");
+        rejectsUnterminated("SELECT 1 /* a /* b */");
     }
 
     /**
@@ -168,6 +186,6 @@ class AssertSingleStatementTest extends PostgresTestBase {
     @Test
     void treatsAnUnterminatedDollarTagAsOrdinaryText() {
         accepts("SELECT 1 FROM $");
-        rejects("SELECT $x; SELECT 2");
+        rejectsMultipleStatements("SELECT $x; SELECT 2");
     }
 }

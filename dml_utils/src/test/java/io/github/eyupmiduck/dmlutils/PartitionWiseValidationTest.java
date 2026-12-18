@@ -91,13 +91,21 @@ class PartitionWiseValidationTest extends PartitionTestBase {
         insertRangeRows(0L);
         String index = "test_partitioned_range_only_idx";
         String label = uniqueLabel("validation-only-index");
-        executeAsOwner("CREATE UNIQUE INDEX " + index + " ON ONLY "
-                + PARTITION_SCHEMA + "." + PARTITIONED_RANGE + " (id)");
+        Throwable failure = null;
         try {
+            executeAsOwner("DROP INDEX IF EXISTS " + PARTITION_SCHEMA + "." + index);
+            executeAsOwner("CREATE UNIQUE INDEX " + index + " ON ONLY "
+                    + PARTITION_SCHEMA + "." + PARTITIONED_RANGE + " (id)");
             assertSqlState("55000", () -> run(PARTITIONED_RANGE, label, 2,
                     ChunkingStrategy.ordered_key, index));
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
         } finally {
-            executeAsOwner("DROP INDEX IF EXISTS " + PARTITION_SCHEMA + "." + index);
+            Throwable primaryFailure = failure;
+            runCleanups(primaryFailure,
+                    () -> executeAsOwner("DROP INDEX IF EXISTS "
+                            + PARTITION_SCHEMA + "." + index));
         }
 
         assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
@@ -130,22 +138,31 @@ class PartitionWiseValidationTest extends PartitionTestBase {
         Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId);
         String highLeaf = PARTITION_SCHEMA + ".test_partitioned_range_high";
 
+        Throwable failure = null;
         try {
             executeAsOwner("REVOKE UPDATE ON " + highLeaf + " FROM "
                     + TEST_USER + ", dml_utils_caller");
             assertSqlState("42501", () -> run(PARTITIONED_RANGE, label, 1,
                     ChunkingStrategy.primary_key, null));
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
         } finally {
-            executeAsOwner("GRANT UPDATE ON " + highLeaf + " TO "
-                    + TEST_USER + ", dml_utils_caller");
+            Throwable primaryFailure = failure;
+            runCleanups(primaryFailure,
+                    () -> executeAsOwner("GRANT UPDATE ON " + highLeaf + " TO "
+                            + TEST_USER + ", dml_utils_caller"));
         }
 
         MigrationRunRecord failed = migrationRun(label);
         assertNull(failed.getCompletedAt(), "the run stays incomplete after a failed chunk");
         long completedBeforeResume = completedChunkStarts(runId);
-        assertTrue(completedBeforeResume > 0,
-                "earlier chunks should stay committed");
-        assertTrue(completedBeforeResume < failed.getTotalChunks().longValue());
+        assertTrue(completedBeforeResume < totalChunks(runId),
+                "the run must not have completed every chunk");
+        assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
+                        TEST_PARTITIONED_RANGE.PAYLOAD.ne("done")
+                                .and(TEST_PARTITIONED_RANGE.ID.lt(200L))),
+                "chunks before the revoked leaf should stay committed");
 
         run(PARTITIONED_RANGE, label, 1, ChunkingStrategy.primary_key, null);
 
@@ -166,13 +183,19 @@ class PartitionWiseValidationTest extends PartitionTestBase {
         long runId = populateOrdered(label, parentIndex);
         Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId);
 
-        executeAsOwner("DROP INDEX " + PARTITION_SCHEMA + "." + parentIndex);
+        Throwable failure = null;
         try {
+            executeAsOwner("DROP INDEX " + PARTITION_SCHEMA + "." + parentIndex);
             assertSqlState("55000", () -> run(PARTITIONED_RANGE, label, 2,
                     ChunkingStrategy.ordered_key, parentIndex));
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
         } finally {
-            executeAsOwner("CREATE UNIQUE INDEX " + parentIndex + " ON "
-                    + PARTITION_SCHEMA + "." + PARTITIONED_RANGE + " (id)");
+            Throwable primaryFailure = failure;
+            runCleanups(primaryFailure,
+                    () -> executeAsOwner("CREATE UNIQUE INDEX " + parentIndex + " ON "
+                            + PARTITION_SCHEMA + "." + PARTITIONED_RANGE + " (id)"));
         }
 
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
@@ -241,23 +264,32 @@ class PartitionWiseValidationTest extends PartitionTestBase {
                 ChunkingStrategy.ordered_key, "t", 0, index, true, 3, 1000, true);
         assertNotNull(migrationRun(label));
 
+        Throwable failure = null;
         try {
             executeAsOwner("DROP INDEX IF EXISTS " + PARTITION_SCHEMA + "." + index);
             executeAsOwner("CREATE UNIQUE INDEX " + index + " ON "
                     + PARTITION_SCHEMA + ".test_partitioned_multi (bucket, id)");
             assertSqlState("55000", () -> run("test_partitioned_multi", label, 2,
                     ChunkingStrategy.ordered_key, index));
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
         } finally {
-            executeAsOwner("DROP INDEX IF EXISTS " + PARTITION_SCHEMA + "." + index);
-            executeAsOwner("CREATE UNIQUE INDEX " + index + " ON "
-                    + PARTITION_SCHEMA + ".test_partitioned_multi (id, bucket)");
+            Throwable primaryFailure = failure;
+            runCleanups(primaryFailure,
+                    () -> executeAsOwner("DROP INDEX IF EXISTS "
+                            + PARTITION_SCHEMA + "." + index),
+                    () -> executeAsOwner("CREATE UNIQUE INDEX " + index + " ON "
+                            + PARTITION_SCHEMA + ".test_partitioned_multi (id, bucket)"));
         }
 
         assertNull(migrationRun(label).getCompletedAt());
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_MULTI,
                         TEST_PARTITIONED_MULTI.PAYLOAD.eq("done")),
                 "a mismatched resume must not process a chunk");
-        assertTrue(runId > 0, "populateMigrationBoundaries should return the new run id");
+        assertEquals(runId, runId(label), "the failed resume must reuse the populated run");
+        assertEquals(1, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a mismatched resume must not create a second run row");
     }
 
 

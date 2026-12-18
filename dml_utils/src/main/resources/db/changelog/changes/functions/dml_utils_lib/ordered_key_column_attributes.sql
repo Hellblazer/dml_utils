@@ -15,6 +15,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.ordered_key_column_attributes(
     LANGUAGE plpgsql
     STABLE
     SECURITY INVOKER
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 DECLARE
@@ -38,6 +39,19 @@ BEGIN
     END IF;
 
     SELECT oid INTO l_btree FROM pg_catalog.pg_am WHERE amname = 'btree';
+
+    -- An expression key column has indkey entry 0 and no pg_attribute row; the
+    -- inner join below would silently drop it and return a short, misnumbered
+    -- key list. Fail closed for direct callers instead.
+    IF EXISTS (SELECT 1
+               FROM pg_catalog.unnest(l_index.indkey) WITH ORDINALITY AS k(attnum, position)
+               WHERE k.position <= l_index.indnkeyatts
+                 AND k.attnum = 0)
+    THEN
+        RAISE EXCEPTION 'ordered-key index %.% has an expression key column',
+            i_schema_name, i_index_name
+            USING ERRCODE = '0A000';
+    END IF;
 
     -- indkey/indclass/indcollation hold one entry per key column; limiting to
     -- indnkeyatts deliberately ignores INCLUDE columns, which do not take part

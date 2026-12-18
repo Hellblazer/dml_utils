@@ -47,13 +47,12 @@ class DdlUtilsPreconditionTest extends PostgresTestBase {
     }
 
     /**
-     * Applying the changelog to a database that has no ddl_utils schema fails at
-     * 008, leaves {@code migration_key} with its four original attributes and
-     * records no later changeset, so the migration can be re-run once ddl_utils
-     * is installed.
+     * Applying the changelog to a database that has no ddl_utils schema halts at
+     * the changelog-level precondition before creating any schema, and re-running
+     * after ddl_utils is installed applies the full changelog.
      */
     @Test
-    void haltsBeforeChangingMigrationKeyWhenDdlUtilsIsMissing() throws Exception {
+    void haltsBeforeCreatingSchemasWhenDdlUtilsIsMissing() throws Exception {
         String database = "no_ddl_utils_" + UUID.randomUUID().toString().replace('-', '_');
         createDatabase(database);
         try {
@@ -62,16 +61,37 @@ class DdlUtilsPreconditionTest extends PostgresTestBase {
                 Throwable failure = assertThrows(Exception.class,
                         () -> applyChangelog(owner, new ClassLoaderResourceAccessor()));
 
-                assertTrue(messages(failure).contains("008-add-bytea-key-kind"),
-                        "the failure names the changeset that halted: " + messages(failure));
-                assertEquals(4, count(owner, KEY_ATTRIBUTES),
-                        "migration_key keeps its original attributes");
-                assertEquals(1, count(owner, trackedChangeSets("005-create-domains")),
-                        "the changesets before 008 ran");
-                assertEquals(0, count(owner, trackedChangeSets("008-add-bytea-key-kind")),
-                        "008 is not recorded as run");
-                assertEquals(0, count(owner, trackedChangeSets("006-create-migration-key-check")),
-                        "nothing after 008 ran");
+                boolean preconditionHalt = false;
+                for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+                    preconditionHalt |= cause instanceof liquibase.exception.PreconditionFailedException;
+                }
+                assertTrue(preconditionHalt,
+                        "the changelog halted on its prerequisite precondition: "
+                                + messages(failure));
+                assertTrue(messages(failure).contains("000-check-pg-background"),
+                        "the failure names the precondition changeset: " + messages(failure));
+                assertTrue(messages(failure).contains("ddl_utils"),
+                        "the failure names the missing ddl_utils prerequisite: "
+                                + messages(failure));
+                assertEquals(0, count(owner,
+                                "SELECT count(*) FROM pg_catalog.pg_namespace"
+                                        + " WHERE nspname IN ('dml_utils', 'dml_utils_lib',"
+                                        + " 'dml_utils_data')"),
+                        "no dml_utils schema exists before the prerequisite passes");
+                assertEquals(0, count(owner, trackedChangeSets("000-check-pg-background")),
+                        "the halted changeset is not recorded as run");
+            }
+            try (Connection admin = openAdminConnection(database)) {
+                installDdlUtils(admin);
+            }
+            try (Connection owner = openOwnerConnection(database)) {
+                applyChangelog(owner, new ClassLoaderResourceAccessor());
+                assertEquals(5, count(owner, KEY_ATTRIBUTES),
+                        "the re-run after installing ddl_utils creates migration_key with bytea");
+                assertEquals(1, count(owner, trackedChangeSets("000-check-pg-background")),
+                        "the re-run records the prerequisite changeset");
+                assertEquals(1, count(owner, trackedChangeSets("008-add-bytea-key-kind")),
+                        "the re-run records 008 after its prerequisite is present");
             }
         } finally {
             dropDatabase(database);

@@ -36,6 +36,14 @@ BEGIN
         RAISE EXCEPTION 'run % has no leaf manifest', i_run_id
             USING ERRCODE = '55000';
     END IF;
+    IF EXISTS (SELECT 1
+               FROM dml_utils_data.migration_run_leaf AS leaf
+               WHERE leaf.run_id = i_run_id
+                 AND leaf.state <> 'calculated')
+    THEN
+        RAISE EXCEPTION 'run % still has uncalculated leaves', i_run_id
+            USING ERRCODE = '55000';
+    END IF;
 
     -- The terminal belongs to the last non-empty leaf in manifest order. An
     -- empty leaf (boundary_count = 0) is calculated but has no chunk to end.
@@ -62,7 +70,8 @@ COMMENT ON FUNCTION dml_utils_lib.terminal_leaf_for_run IS
     'Returns the last non-empty manifest leaf of a partition-wise run with its '
         'stored high-water key arrays, or NULL fields when every leaf is empty '
         '(including a parent with zero leaves). Raises P0002 for an unknown run and '
-        '55000 for a run that never snapshotted a manifest, using '
+        '55000 for a run that never snapshotted a manifest or still has '
+        'uncalculated leaves, using '
         'migration_run.manifest_snapshotted_at so an empty run is not confused with '
         'a missing one. Used by finalize_migration_boundaries to choose the single '
         'terminal boundary.';

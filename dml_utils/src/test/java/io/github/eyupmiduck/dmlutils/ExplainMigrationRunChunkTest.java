@@ -5,8 +5,8 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.ExplainMigrat
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationBoundariesRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
-import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.MigrationChunkRenderInputs;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.PrepareChunkSqlRender;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.MigrationChunkRenderInputsRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.MigrationRunBoundaryKeyRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -64,6 +64,10 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
         assertEquals("chunk_non_final", plan.getOPlanKind());
         assertEquals(runnerSql(runId, 0L), plan.getOSqlText(),
                 "the explained SQL matches the coordinator's render");
+        assertTrue(plan.getOSqlText()
+                        .contains("t.id >= '1'::bigint AND t.id < '3'::bigint"),
+                "the first chunk renders the concrete half-open key range: "
+                        + plan.getOSqlText());
         assertTrue(plan.getOSqlText().contains("UPDATE "),
                 "the stored template is rendered");
         assertNotNull(plan.getOPlan(), "the row carries the JSON plan");
@@ -88,8 +92,10 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
         assertEquals("chunk_final", plan.getOPlanKind());
         assertEquals(runnerSql(runId, finalChunk), plan.getOSqlText(),
                 "the final chunk matches the coordinator's inclusive render");
-        assertTrue(plan.getOSqlText().contains("<="),
-                () -> "the final chunk uses an inclusive upper bound: " + plan.getOSqlText());
+        assertTrue(plan.getOSqlText()
+                        .contains("t.id >= '5'::bigint AND t.id <= '6'::bigint"),
+                () -> "the final chunk renders the inclusive upper bound: "
+                        + plan.getOSqlText());
     }
 
     /**
@@ -106,8 +112,12 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
 
         assertEquals("chunk_non_final", plan.getOPlanKind());
         assertEquals(runnerSql(runId, 0L), plan.getOSqlText());
-        assertTrue(plan.getOSqlText().contains("::timestamptz"),
-                "the ordered key casts its timestamptz column");
+        assertTrue(plan.getOSqlText()
+                        .contains("t.created_at = '2026-01-01 00:00:01+00'::timestamptz"),
+                "the ordered key casts its timestamptz column and uses the stored start key");
+        assertTrue(plan.getOSqlText().contains("t.id >= '1'::bigint")
+                        && plan.getOSqlText().contains("t.id < '3'::bigint"),
+                "the ordered key renders the concrete composite range bounds");
         assertNotNull(plan.getOPlan());
     }
 
@@ -125,8 +135,10 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
 
         assertEquals("chunk_non_final", plan.getOPlanKind());
         assertEquals(runnerSql(runId, 0L), plan.getOSqlText());
-        assertTrue(plan.getOSqlText().contains("ctid"),
-                "a block chunk filters on the physical ctid range");
+        assertTrue(plan.getOSqlText()
+                        .contains("((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(1,0)'::tid))"),
+                "a block chunk renders the concrete half-open ctid range: "
+                        + plan.getOSqlText());
         assertNotNull(plan.getOPlan());
     }
 
@@ -172,10 +184,12 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
         assertEquals("chunk_non_final", plan.getOPlanKind());
         assertEquals(runnerSql(runId, 0L), plan.getOSqlText(),
                 "the composite-key predicate matches the runner");
-        assertTrue(plan.getOSqlText().contains("t.a"),
-                "the first key column is qualified and quoted");
-        assertTrue(plan.getOSqlText().contains("t.b"),
-                "the second key column is qualified and quoted");
+        assertTrue(plan.getOSqlText().contains("t.a = "),
+                "the first key column is qualified and prefix-equality is rendered");
+        assertTrue(plan.getOSqlText().contains("t.a < "),
+                "the first key column carries the upper bound");
+        assertTrue(plan.getOSqlText().contains("t.b >= "),
+                "the second key column carries the residual lower bound");
     }
 
     /**
@@ -212,11 +226,13 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
                 ChunkingStrategy.primary_key, null, true, 2);
         calculateRun(runId);
 
-        int firstLeaf = Routines.migrationBoundaries(dsl.configuration(), runId).getFirst()
-                .getLeafOrdinal();
-        long lastChunkOfFirstLeaf = Routines.migrationBoundaries(dsl.configuration(), runId)
-                .stream()
-                .filter(boundary -> boundary.getLeafOrdinal() == firstLeaf)
+        List<MigrationBoundariesRecord> boundaries =
+                Routines.migrationBoundaries(dsl.configuration(), runId);
+        assertFalse(boundaries.isEmpty(), "the run should have boundaries");
+        Integer firstLeaf = boundaries.getFirst().getLeafOrdinal();
+        assertNotNull(firstLeaf, "the first leaf boundary should name its leaf ordinal");
+        long lastChunkOfFirstLeaf = boundaries.stream()
+                .filter(boundary -> firstLeaf.equals(boundary.getLeafOrdinal()))
                 .mapToLong(MigrationBoundariesRecord::getBoundaryNo)
                 .max()
                 .orElseThrow();
@@ -371,10 +387,11 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
             keyColumns = key.getOKeyColumns();
             keyKinds = key.getOKeyKinds();
         }
-        MigrationChunkRenderInputs chunk = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+        MigrationChunkRenderInputsRecord chunk = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .migrationChunkRenderInputs(dsl.configuration(), runId, boundaryNo,
                         run.getPartitionWise(), keyKinds,
-                        run.getDrivingTableSchemaName(), run.getDrivingTableName());
+                        run.getDrivingTableSchemaName(), run.getDrivingTableName())
+                .getFirst();
 
         if (run.getChunkBy() == ChunkingStrategy.blocks) {
             return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines

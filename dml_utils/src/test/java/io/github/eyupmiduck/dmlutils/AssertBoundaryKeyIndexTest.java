@@ -42,7 +42,8 @@ class AssertBoundaryKeyIndexTest extends PostgresTestBase {
 
     /**
      * A blank index name is treated as invalid even when ordered_key is selected,
-     * rather than reaching the catalog lookup as a missing index.
+     * so callers get the parameter error instead of a later missing-index 42704
+     * from the index-usable checks.
      */
     @Test
     void rejectsABlankIndexName() {
@@ -50,5 +51,9 @@ class AssertBoundaryKeyIndexTest extends PostgresTestBase {
                 dsl.configuration(), ChunkingStrategy.ordered_key, "   "));
         assertSqlState("22023", () -> Routines.assertBoundaryKeyIndex(
                 dsl.configuration(), ChunkingStrategy.ordered_key, "\t\n"));
+        assertSqlState("22023", () -> Routines.assertBoundaryKeyIndex(
+                dsl.configuration(), ChunkingStrategy.ordered_key, ""));
+        assertSqlState("22023", () -> Routines.assertBoundaryKeyIndex(
+                dsl.configuration(), ChunkingStrategy.ordered_key, "\r\f\u000B"));
     }
 }

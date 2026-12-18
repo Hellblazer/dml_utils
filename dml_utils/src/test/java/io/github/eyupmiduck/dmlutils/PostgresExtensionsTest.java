@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -40,11 +41,32 @@ class PostgresExtensionsTest extends ExtensionContract {
     }
 
     /**
-     * The best-effort worker cleanup helper tolerates an unknown handle in both
-     * cancel-and-detach and detach-only modes without surfacing an error.
+     * The best-effort worker cleanup helper cancels and detaches a real
+     * background worker, and tolerates an unknown handle in both modes without
+     * surfacing an error.
      */
     @Test
-    void cleanupBackgroundWorkerIgnoresAnUnknownHandle() {
+    void cleanupBackgroundWorkerStopsARealWorkerAndIgnoresAnUnknownHandle() throws Exception {
+        org.jooq.Record handle = dsl.fetchOne(
+                "SELECT (h).pid AS pid, (h).cookie AS cookie"
+                        + " FROM public.pg_background_launch(?::text) AS h",
+                "SELECT pg_catalog.pg_sleep(30)");
+        int pid = handle.get("pid", Integer.class);
+        long cookie = handle.get("cookie", Long.class);
+        try {
+            Routines.cleanupBackgroundWorker(dsl.configuration(), pid, cookie, true);
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (Boolean.TRUE.equals(dsl.fetchOne(
+                    "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity"
+                            + " WHERE pid = ?)", pid).get(0, Boolean.class))) {
+                if (System.nanoTime() > deadline) {
+                    fail("the cancelled background worker " + pid + " stayed alive");
+                }
+                Thread.sleep(25);
+            }
+        } finally {
+            dsl.execute("SELECT pg_catalog.pg_cancel_backend(?)", pid);
+        }
         assertDoesNotThrow(() -> Routines.cleanupBackgroundWorker(dsl.configuration(),
                 Integer.MAX_VALUE, Long.MAX_VALUE, true));
         assertDoesNotThrow(() -> Routines.cleanupBackgroundWorker(dsl.configuration(),
@@ -52,11 +74,46 @@ class PostgresExtensionsTest extends ExtensionContract {
     }
 
     /**
-     * The cancellation-in-worker helper tolerates a missing run id without
-     * raising, matching the best-effort cancellation path.
+     * The cancellation-in-worker helper cancels a real run in its autonomous
+     * worker and tolerates a missing run id without raising.
      */
     @Test
-    void markMigrationRunCancelledInWorkerIgnoresAMissingRun() {
+    void markMigrationRunCancelledInWorkerCancelsARealRunAndIgnoresAMissingRun() throws Exception {
+        String label = "extensions-cancel-" + java.util.UUID.randomUUID();
+        try (java.sql.Connection owner = openOwnerConnection()) {
+            org.jooq.DSLContext ownerDsl = org.jooq.impl.DSL.using(
+                    owner, org.jooq.SQLDialect.POSTGRES);
+            Long runId = ownerDsl.insertInto(MIGRATION_RUN)
+                    .set(MIGRATION_RUN.LABEL, label)
+                    .set(MIGRATION_RUN.SQL_TEXT, "SELECT 1")
+                    .set(MIGRATION_RUN.CHUNK_SIZE, 1)
+                    .set(MIGRATION_RUN.THREADS, 1)
+                    .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "public")
+                    .set(MIGRATION_RUN.DRIVING_TABLE_NAME, "t")
+                    .set(MIGRATION_RUN.STARTED_AT, java.time.OffsetDateTime.now())
+                    .returningResult(MIGRATION_RUN.RUN_ID)
+                    .fetchOne(MIGRATION_RUN.RUN_ID);
+            assertNotNull(runId, "the run insert returns its id");
+            try {
+                try (java.sql.Connection callerConnection = openTestConnection()) {
+                    callerConnection.setAutoCommit(true);
+                    setRole(callerConnection, "dml_utils_caller");
+                    org.jooq.DSLContext caller = org.jooq.impl.DSL.using(
+                            callerConnection, org.jooq.SQLDialect.POSTGRES);
+                    Routines.markMigrationRunCancelledInWorker(caller.configuration(), runId);
+                }
+                Boolean cancelled = ownerDsl.select(MIGRATION_RUN.CANCELLED_AT.isNotNull())
+                        .from(MIGRATION_RUN)
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .fetchOne(MIGRATION_RUN.CANCELLED_AT.isNotNull());
+                assertTrue(Boolean.TRUE.equals(cancelled),
+                        "the helper cancelled the run in its autonomous worker");
+            } finally {
+                ownerDsl.deleteFrom(MIGRATION_RUN)
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .execute();
+            }
+        }
         assertDoesNotThrow(() -> Routines.markMigrationRunCancelledInWorker(
                 dsl.configuration(), Long.MAX_VALUE));
     }

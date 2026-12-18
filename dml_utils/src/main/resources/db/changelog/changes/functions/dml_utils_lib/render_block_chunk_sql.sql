@@ -18,9 +18,9 @@ DECLARE
     l_template text;
 BEGIN
     -- Reject a reversed or empty range and an end outside tid's block space
-    -- first, preserving this one-shot renderer's diagnostic order. The same
-    -- guards are repeated by render_prepared_block_chunk_sql for direct callers.
-    IF i_start_block < 0 OR i_end_block <= i_start_block THEN
+    -- first, preserving this one-shot renderer's diagnostic order; negative
+    -- bounds are rejected earlier by the non_negative_bigint domain.
+    IF i_end_block <= i_start_block THEN
         RAISE EXCEPTION 'block range must satisfy 0 <= start < end'
             USING ERRCODE = '22023';
     END IF;

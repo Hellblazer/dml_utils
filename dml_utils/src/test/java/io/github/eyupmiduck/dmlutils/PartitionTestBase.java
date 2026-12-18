@@ -25,6 +25,7 @@ abstract class PartitionTestBase extends PostgresTestBase {
     static final String PARTITION_SCHEMA = "dml_utils_fixtures";
     static final String PARTITIONED_RANGE = "test_partitioned_range";
     static final String PARTITIONED_RANGE_MID = "test_partitioned_range_mid";
+    static final String PARTITIONED_RANGE_HIGH = "test_partitioned_range_high";
 
     /**
      * Creates a partition-wise run over the range fixture and returns its id.
@@ -194,18 +195,21 @@ abstract class PartitionTestBase extends PostgresTestBase {
 
     /**
      * Restores the middle range leaf to its canonical attached state, recreating
-     * it when a test dropped it, and re-applies the fixture grants.
+     * it when a test dropped it, and re-applies the grants on the middle and high
+     * range leaves.
      *
      * @throws SQLException if the restore fails
      */
     protected void restoreMidPartition() throws SQLException {
-        // Keep the standalone table's OID and rows: the detach/reattach tests
-        // resume a run over the same leaf, and its rows are the fixture's data, not
-        // leftovers. The next test's @BeforeEach truncates the parent (and so the
-        // reattached child), which clears anything a test changed. Only a missing
-        // leaf is recreated, and only a failed attach triggers the canonical
-        // recreate below, so a half-finished detach/attach cannot leave every later
-        // test on a detached fixture.
+        // Keep the standalone table's OID and rows through a normal detach/attach:
+        // the detach/reattach tests resume a run over the same leaf, and its rows
+        // are the fixture's data, not leftovers. The next test's @BeforeEach
+        // truncates the parent (and so the reattached child), which clears anything
+        // a test changed. Only a missing leaf is recreated, and only a failed
+        // attach triggers the canonical recreate below (which discards any
+        // out-of-bound rows). A failed attach is still rethrown after the
+        // fixture is made consistent, so a test that left invalid rows cannot
+        // silently pass on a freshly empty partition.
         if (partitionAttached()) {
             executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
                     + " DETACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
@@ -223,7 +227,8 @@ abstract class PartitionTestBase extends PostgresTestBase {
                 // A standalone table that cannot be reattached (for example a row
                 // outside the bound) would otherwise stay detached for every later
                 // test. Recreate the canonical partition, preserving the original
-                // failure if the recovery also fails.
+                // failure if the recovery also fails, and rethrow it when the
+                // recovery succeeds so the test still fails loudly.
                 try {
                     executeAsOwner("DROP TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
                     executeAsOwner("CREATE TABLE " + PARTITION_SCHEMA + "."
@@ -234,10 +239,14 @@ abstract class PartitionTestBase extends PostgresTestBase {
                     attachFailure.addSuppressed(recoveryFailure);
                     throw attachFailure;
                 }
+                throw attachFailure;
             }
         }
         executeAsOwner("GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON "
                 + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID
+                + " TO " + TEST_USER + ", dml_utils_caller");
+        executeAsOwner("GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON "
+                + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_HIGH
                 + " TO " + TEST_USER + ", dml_utils_caller");
         if (!partitionAttached()) {
             throw new IllegalStateException("the middle range leaf is not attached after restore");

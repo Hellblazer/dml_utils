@@ -23,6 +23,35 @@ class AssertPartitionedOrderedKeyLeavesTest extends PartitionTestBase {
     private static final String ON_ONLY_INDEX = "test_partitioned_range_parent_on_only_idx";
 
     /**
+     * Runs a test body with cleanup that cannot mask the body's failure: a
+     * cleanup error is attached as suppressed to the primary failure, or thrown
+     * when the body succeeded.
+     *
+     * @param body    the test body
+     * @param cleanup the restore action
+     * @throws Exception if the body or cleanup fails
+     */
+    private static void withCleanup(TestBody body, TestCleanup cleanup) throws Exception {
+        Throwable failure = null;
+        try {
+            body.run();
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
+        } finally {
+            try {
+                cleanup.run();
+            } catch (Exception | Error cleanupError) {
+                if (failure != null) {
+                    failure.addSuppressed(cleanupError);
+                } else {
+                    throw cleanupError;
+                }
+            }
+        }
+    }
+
+    /**
      * Empties the fixture and the migration metadata between tests.
      */
     @BeforeEach
@@ -49,7 +78,7 @@ class AssertPartitionedOrderedKeyLeavesTest extends PartitionTestBase {
     @Test
     void rejectsAnUnusableParentIndexEvenWithoutLeaves() throws Exception {
         long runId = insertOrderedRun(uniqueLabel("key-leaves-on-only"), ON_ONLY_INDEX);
-        try {
+        withCleanup(() -> {
             executeAsOwner("CREATE UNIQUE INDEX " + ON_ONLY_INDEX + " ON ONLY "
                     + PARTITION_SCHEMA + "." + PARTITIONED_RANGE + " (id)");
 
@@ -59,9 +88,8 @@ class AssertPartitionedOrderedKeyLeavesTest extends PartitionTestBase {
 
             assertSqlState("55000", () -> Routines.assertPartitionedOrderedKeyLeaves(
                     dsl.configuration(), runId, ON_ONLY_INDEX));
-        } finally {
-            executeAsOwner("DROP INDEX IF EXISTS " + PARTITION_SCHEMA + "." + ON_ONLY_INDEX);
-        }
+        }, () -> executeAsOwner("DROP INDEX IF EXISTS " + PARTITION_SCHEMA + "."
+                + ON_ONLY_INDEX));
     }
 
     /**
@@ -75,30 +103,41 @@ class AssertPartitionedOrderedKeyLeavesTest extends PartitionTestBase {
                 ChunkingStrategy.ordered_key, 1, PARENT_INDEX);
 
         executeAsOwner("DROP INDEX " + PARTITION_SCHEMA + "." + PARENT_INDEX);
-        try {
+        withCleanup(() -> {
             executeAsOwner("CREATE UNIQUE INDEX " + PARENT_INDEX + " ON ONLY "
                     + PARTITION_SCHEMA + "." + PARTITIONED_RANGE + " (id)");
 
             assertSqlState("55000", () -> Routines.assertPartitionedOrderedKeyLeaves(
                     dsl.configuration(), runId, PARENT_INDEX));
-        } finally {
+        }, () -> {
             executeAsOwner("DROP INDEX IF EXISTS " + PARTITION_SCHEMA + "." + PARENT_INDEX);
             executeAsOwner("CREATE UNIQUE INDEX " + PARENT_INDEX + " ON "
                     + PARTITION_SCHEMA + "." + PARTITIONED_RANGE + " (id)");
-        }
+        });
     }
 
     /**
      * The supplied name must be the run's stored ordered_key_index, so a caller
-     * cannot validate a different unique index on the same table ({@code 22023}).
+     * cannot validate a different real unique index on the same table
+     * ({@code 22023}).
+     *
+     * @throws Exception if the other index cannot be created or dropped
      */
     @Test
-    void rejectsAnIndexThatIsNotTheRunsStoredIndex() {
+    void rejectsAnIndexThatIsNotTheRunsStoredIndex() throws Exception {
         long runId = populatePartitionWise("key-leaves-mismatch", PARTITIONED_RANGE, TEMPLATE,
                 ChunkingStrategy.ordered_key, 1, PARENT_INDEX);
+        String otherIndex = "test_partitioned_range_other_unique_idx";
 
-        assertSqlState("22023", () -> Routines.assertPartitionedOrderedKeyLeaves(
-                dsl.configuration(), runId, "some_other_ordered_key_idx"));
+        withCleanup(
+                () -> {
+                    executeAsOwner("CREATE UNIQUE INDEX " + otherIndex + " ON "
+                            + PARTITION_SCHEMA + "." + PARTITIONED_RANGE + " (id, payload)");
+                    assertSqlState("22023", () -> Routines.assertPartitionedOrderedKeyLeaves(
+                            dsl.configuration(), runId, otherIndex));
+                },
+                () -> executeAsOwner("DROP INDEX IF EXISTS " + PARTITION_SCHEMA + "."
+                        + otherIndex));
     }
 
     /**
@@ -112,13 +151,11 @@ class AssertPartitionedOrderedKeyLeavesTest extends PartitionTestBase {
         long runId = populatePartitionWise("key-leaves-missing-parent", PARTITIONED_RANGE,
                 TEMPLATE, ChunkingStrategy.ordered_key, 1, PARENT_INDEX);
         executeAsOwner("DROP INDEX " + PARTITION_SCHEMA + "." + PARENT_INDEX);
-        try {
-            assertSqlState("42704", () -> Routines.assertPartitionedOrderedKeyLeaves(
-                    dsl.configuration(), runId, PARENT_INDEX));
-        } finally {
-            executeAsOwner("CREATE UNIQUE INDEX " + PARENT_INDEX + " ON "
-                    + PARTITION_SCHEMA + "." + PARTITIONED_RANGE + " (id)");
-        }
+        withCleanup(() -> assertSqlState("42704",
+                        () -> Routines.assertPartitionedOrderedKeyLeaves(
+                                dsl.configuration(), runId, PARENT_INDEX)),
+                () -> executeAsOwner("CREATE UNIQUE INDEX " + PARENT_INDEX + " ON "
+                        + PARTITION_SCHEMA + "." + PARTITIONED_RANGE + " (id)"));
     }
 
     /**
@@ -133,15 +170,19 @@ class AssertPartitionedOrderedKeyLeavesTest extends PartitionTestBase {
                 TEMPLATE, ChunkingStrategy.ordered_key, 1, PARENT_INDEX);
         String child = childIndexFor("test_partitioned_range_low");
         // A system catalog can only be updated by the superuser, not the owner.
-        executeAsSuperuser("UPDATE pg_catalog.pg_index SET indisvalid = false, indisready = false"
-                + " WHERE indexrelid = '" + PARTITION_SCHEMA + "." + child + "'::regclass");
-        try {
-            assertSqlState("55000", () -> Routines.assertPartitionedOrderedKeyLeaves(
-                    dsl.configuration(), runId, PARENT_INDEX));
-        } finally {
-            executeAsSuperuser("UPDATE pg_catalog.pg_index SET indisvalid = true, indisready = true"
-                    + " WHERE indexrelid = '" + PARTITION_SCHEMA + "." + child + "'::regclass");
-        }
+        withCleanup(
+                () -> {
+                    executeAsSuperuser("UPDATE pg_catalog.pg_index"
+                            + " SET indisvalid = false, indisready = false"
+                            + " WHERE indexrelid = '" + PARTITION_SCHEMA + "." + child
+                            + "'::regclass");
+                    assertSqlState("55000", () -> Routines.assertPartitionedOrderedKeyLeaves(
+                            dsl.configuration(), runId, PARENT_INDEX));
+                },
+                () -> executeAsSuperuser("UPDATE pg_catalog.pg_index"
+                        + " SET indisvalid = true, indisready = true"
+                        + " WHERE indexrelid = '" + PARTITION_SCHEMA + "." + child
+                        + "'::regclass"));
     }
 
     /**
@@ -198,5 +239,21 @@ class AssertPartitionedOrderedKeyLeavesTest extends PartitionTestBase {
                 .fetchOne(MIGRATION_RUN.RUN_ID);
         assertNotNull(runId, "the ordered run insert returned no id");
         return runId;
+    }
+
+    /**
+     * A test body that may throw a checked exception.
+     */
+    @FunctionalInterface
+    private interface TestBody {
+        void run() throws Exception;
+    }
+
+    /**
+     * A cleanup action that may throw a checked exception.
+     */
+    @FunctionalInterface
+    private interface TestCleanup {
+        void run() throws Exception;
     }
 }

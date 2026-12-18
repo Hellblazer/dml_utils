@@ -166,16 +166,20 @@ class SetMigrationRunRetriesTest extends PostgresTestBase {
                 dsl.configuration(), label, -1, 1));
         assertDomainViolation(() -> Routines.setMigrationRunRetries(
                 dsl.configuration(), label, 1, -1));
+
+        MigrationRunRecord run = migrationRun(runId(label));
+        assertEquals(RETRIES, run.getMaxRetries(), "the created retry count is unchanged");
+        assertEquals(RETRY_BACKOFF_MS, run.getRetryBackoffMs(),
+                "the created retry backoff is unchanged");
     }
 
     /**
      * Creates the run and its boundaries without processing any chunk.
      *
      * @param label the run label
-     * @return the new run id
      */
-    private Long populate(String label) {
-        return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
+    private void populate(String label) {
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), schema(TEST_BIGINT), name(TEST_BIGINT), label,
                 TEMPLATE, 1, 1, ChunkingStrategy.primary_key, "t", 0, null, false,
                 RETRIES, RETRY_BACKOFF_MS, true);

@@ -13,10 +13,10 @@ import java.util.List;
  * text) with the bytea column third.
  *
  * <p>Every (model, tenant, collection) combination holds the same set of hashes:
- * 20 md5-derived 16-byte values plus keys that stress unsigned byte order (the
- * empty key, bytes either side of the sign bit, a prefix and its extension). The
- * set is deterministic, so a run's chunk boundaries repeat from one run to the
- * next.
+ * 20 32-byte values built from two concatenated md5 digests plus keys that
+ * stress unsigned byte order (the empty key, bytes either side of the sign bit,
+ * a prefix and its extension). The set is deterministic, so a run's chunk
+ * boundaries repeat from one run to the next.
  */
 final class ChunksFixture {
 
@@ -72,18 +72,18 @@ final class ChunksFixture {
     }
 
     /**
-     * Seeds {@link #ROWS} rows into one of the two fixture tables.
+     * Seeds {@link #ROWS} rows into one of the fixture tables.
      *
      * @param dsl   the test role's context
-     * @param table {@link #PLAIN} or {@link #PARTITIONED}
+     * @param table {@link #PLAIN}, {@link #PARTITIONED} or {@link #BYTEA_FIRST}
      */
     static void seed(DSLContext dsl, String table) {
         dsl.execute("INSERT INTO " + SCHEMA + "." + table
                 + " (tenant_id, collection, chash, embedding_model)"
                 + " SELECT t, c, h.chash, m"
-                + " FROM pg_catalog.unnest(ARRAY['m1', 'm2']) AS m,"
-                + "      pg_catalog.unnest(ARRAY['t0', 't1', 't2']) AS t,"
-                + "      pg_catalog.unnest(ARRAY['a', 'b']) AS c,"
+                + " FROM pg_catalog.unnest(ARRAY" + sqlList(MODELS) + ") AS m,"
+                + "      pg_catalog.unnest(ARRAY" + sqlList(TENANTS) + ") AS t,"
+                + "      pg_catalog.unnest(ARRAY" + sqlList(COLLECTIONS) + ") AS c,"
                 + "      (SELECT pg_catalog.decode(pg_catalog.md5(g::text)"
                 + "                                || pg_catalog.md5(g::text || 'x'), 'hex') AS chash"
                 + "       FROM pg_catalog.generate_series(1, 20) AS g"
@@ -93,10 +93,22 @@ final class ChunksFixture {
     }
 
     /**
+     * Formats string values as a SQL array literal.
+     *
+     * @param values the string values
+     * @return the array literal, for example {@code ['a', 'b']}
+     */
+    private static String sqlList(List<String> values) {
+        return values.stream()
+                .map(value -> "'" + value.replace("'", "''") + "'")
+                .collect(java.util.stream.Collectors.joining(", ", "[", "]"));
+    }
+
+    /**
      * Returns every row of a seeded table as {@link #ROW_EXPRESSION} text, sorted.
      *
      * @param dsl   the test role's context
-     * @param table {@link #PLAIN} or {@link #PARTITIONED}
+     * @param table {@link #PLAIN}, {@link #PARTITIONED} or {@link #BYTEA_FIRST}
      * @return the sorted row texts
      */
     static List<String> allRows(DSLContext dsl, String table) {

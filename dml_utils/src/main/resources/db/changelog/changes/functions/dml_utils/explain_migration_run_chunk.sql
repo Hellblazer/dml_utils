@@ -24,11 +24,11 @@ DECLARE
     l_chunk_by              dml_utils_data.chunking_strategy;
     l_partition_wise        boolean;
     l_boundary              record;
-    l_next_boundary         record;
     l_start_key             dml_utils_data.migration_key;
     l_end_key               dml_utils_data.migration_key;
     l_boundary_leaf_ordinal integer;
     l_next_leaf_ordinal     integer;
+    l_next_boundary_no      bigint;
     l_last_boundary_no      bigint;
     l_is_final              boolean;
     l_leaf_schema_name      text;
@@ -71,9 +71,22 @@ BEGIN
     -- prepare_chunk_sql_render).
     PERFORM dml_utils_lib.assert_chunking_template(i_sql_text => l_sql_text);
 
-    SELECT b.boundary_id, b.leaf_ordinal
+    -- Read the start boundary, its successor and the run's current last
+    -- boundary in one statement so the READ COMMITTED snapshot cannot change
+    -- between them while a partition-wise run is still calculating boundaries.
+    SELECT b.boundary_id                   AS start_key,
+           b.leaf_ordinal                  AS boundary_leaf_ordinal,
+           next.boundary_no                AS next_boundary_no,
+           next.boundary_id                AS end_key,
+           next.leaf_ordinal               AS next_leaf_ordinal,
+           (SELECT pg_catalog.max(later.boundary_no)
+            FROM dml_utils_data.migration_boundary AS later
+            WHERE later.run_id = b.run_id) AS last_boundary_no
     INTO l_boundary
     FROM dml_utils_data.migration_boundary AS b
+             LEFT JOIN dml_utils_data.migration_boundary AS next
+                       ON next.run_id = b.run_id
+                           AND next.boundary_no = b.boundary_no + 1
     WHERE b.run_id = i_run_id
       AND b.boundary_no = i_boundary_no;
 
@@ -81,38 +94,24 @@ BEGIN
         RAISE EXCEPTION 'boundary % for run % does not exist', i_boundary_no, i_run_id
             USING ERRCODE = 'P0002';
     END IF;
+    l_start_key := l_boundary.start_key;
+    l_boundary_leaf_ordinal := l_boundary.boundary_leaf_ordinal;
+    l_next_boundary_no := l_boundary.next_boundary_no;
+    l_end_key := l_boundary.end_key;
+    l_next_leaf_ordinal := l_boundary.next_leaf_ordinal;
+    l_last_boundary_no := l_boundary.last_boundary_no;
 
-    l_start_key := l_boundary.boundary_id;
-    l_boundary_leaf_ordinal := l_boundary.leaf_ordinal;
-
-    -- A chunk is a boundary plus the next boundary that closes it. The last
-    -- boundary is the run's terminal high-water mark, not a chunk; a partially
-    -- calculated run can also expose a last boundary with no successor yet.
-    SELECT b.boundary_id, b.leaf_ordinal
-    INTO l_next_boundary
-    FROM dml_utils_data.migration_boundary AS b
-    WHERE b.run_id = i_run_id
-      AND b.boundary_no = i_boundary_no + 1;
-
-    IF NOT FOUND THEN
+    IF l_next_boundary_no IS NULL THEN
         RAISE EXCEPTION 'boundary % for run % has no following boundary and is not a chunk',
             i_boundary_no, i_run_id
             USING ERRCODE = '22023';
     END IF;
-
-    l_end_key := l_next_boundary.boundary_id;
-    l_next_leaf_ordinal := l_next_boundary.leaf_ordinal;
 
     -- The runner marks a chunk final when its end boundary is the run's last.
     -- These selection rules must stay in lockstep with
     -- dml_utils_lib/migration_chunk_render_inputs.sql (its o_is_final
     -- computation and the leaf-terminal high-water replacement below); the
     -- SQL-equality tests compare this function with the worker's render inputs.
-    SELECT pg_catalog.max(b.boundary_no)
-    INTO l_last_boundary_no
-    FROM dml_utils_data.migration_boundary AS b
-    WHERE b.run_id = i_run_id;
-
     l_is_final := (i_boundary_no + 1 = l_last_boundary_no);
 
     IF l_partition_wise THEN
@@ -123,6 +122,11 @@ BEGIN
         IF l_boundary_leaf_ordinal IS NULL THEN
             RAISE EXCEPTION 'boundary % for partition-wise run % has no manifest leaf',
                 i_boundary_no, i_run_id
+                USING ERRCODE = '55000';
+        END IF;
+        IF l_next_leaf_ordinal IS NULL THEN
+            RAISE EXCEPTION 'successor boundary % for partition-wise run % has no manifest leaf',
+                i_boundary_no + 1, i_run_id
                 USING ERRCODE = '55000';
         END IF;
 

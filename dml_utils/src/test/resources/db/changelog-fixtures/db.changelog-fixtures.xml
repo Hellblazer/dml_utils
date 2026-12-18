@@ -2,7 +2,7 @@
 <databaseChangeLog
         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
-        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-5.0.xsd">
 
     <changeSet id="fixture-001-create-schema" author="lee.horner">
         <!-- The schema may already exist after a lost Liquibase history. A plain
@@ -17,6 +17,10 @@
             </sqlCheck>
         </preConditions>
         <sqlFile path="changes/001-create-fixture-schema.sql" relativeToChangelogFile="true"/>
+        <!-- Rollback intentionally drops dml_utils_fixtures even when the
+             precondition MARK_RAN this changeset because the schema pre-existed:
+             this changelog owns the test fixture schema, and rollback/dropAll
+             tears it down unconditionally. -->
         <rollback>
             <sqlFile path="changes/rollback/001-create-fixture-schema-rollback.sql"
                      relativeToChangelogFile="true"/>

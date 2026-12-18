@@ -5,6 +5,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.assert_single_statement(
     LANGUAGE plpgsql
     IMMUTABLE
     SECURITY INVOKER
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 DECLARE
@@ -28,6 +29,9 @@ BEGIN
         RAISE EXCEPTION 'i_sql_text must contain exactly one statement'
             USING ERRCODE = '22023',
                 HINT = 'only whitespace or comments may follow the statement terminator';
+    ELSIF l_scan.o_statement_error IS NOT NULL THEN
+        RAISE EXCEPTION 'i_sql_text must contain exactly one statement'
+            USING ERRCODE = '22023';
     END IF;
 
     IF NOT l_scan.o_has_statement THEN
@@ -46,6 +50,12 @@ BEGIN
                 END
             USING ERRCODE = '22023',
                 HINT = 'close the construct or remove it before calling the guard';
+    ELSIF l_scan.o_state IS DISTINCT FROM 'code'
+        AND l_scan.o_state IS DISTINCT FROM 'line_comment'
+    THEN
+        RAISE EXCEPTION 'i_sql_text ended in unsupported lexical state %',
+            l_scan.o_state
+            USING ERRCODE = '22023';
     END IF;
 END;
 $$;

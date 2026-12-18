@@ -3,9 +3,13 @@ package io.github.eyupmiduck.dmlutils;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.MigrationKeyPairValues;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -38,15 +42,18 @@ class MigrationKeyPairValuesTest extends PostgresTestBase {
      */
     @Test
     void pinsTheSearchPath() {
-        String config = dsl.fetchOne("""
-                        SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
-                        FROM pg_catalog.pg_proc AS p
-                        WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
-                          AND p.proname = 'migration_key_pair_values'
-                        """)
-                .get(0, String.class);
-        assertTrue(config.contains("search_path=pg_catalog"),
-                () -> "migration_key_pair_values must pin search_path: " + config);
+        var row = dsl.fetchOne("""
+                SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
+                FROM pg_catalog.pg_proc AS p
+                WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
+                  AND p.proname = 'migration_key_pair_values'
+                """);
+        assertNotNull(row, "migration_key_pair_values must exist in dml_utils_lib");
+        String config = row.get(0, String.class);
+        assertTrue(config.toLowerCase(java.util.Locale.ROOT)
+                        .contains("search_path=pg_catalog, pg_temp"),
+                () -> "migration_key_pair_values must pin search_path to"
+                        + " pg_catalog, pg_temp: " + config);
     }
 
     /**
@@ -136,20 +143,36 @@ class MigrationKeyPairValuesTest extends PostgresTestBase {
 
     /**
      * A bytea key yields its bytes as bare hex digits, in the same form whatever
-     * {@code bytea_output} is, at its own position of a composite key.
+     * {@code bytea_output} is (checked in the default session and in one set to
+     * {@code escape} output, where {@code bytea::text} differs), at its own
+     * position of a composite key.
      */
     @Test
-    void flattensBothBoundsForAByteaKeyAsHex() {
-        MigrationKeyPairValues values = Routines.migrationKeyPairValues(
-                dsl.configuration(),
-                new MigrationKeyRecord(null, new String[]{"a", null}, null, null,
-                        new byte[][]{null, new byte[]{0x00, (byte) 0xff}}),
-                new MigrationKeyRecord(null, new String[]{"a", null}, null, null,
-                        new byte[][]{null, new byte[]{0x01, (byte) 0x80}}),
-                new String[]{"text", "bytea"});
+    void flattensBothBoundsForAByteaKeyAsHex() throws SQLException {
+        MigrationKeyRecord start = new MigrationKeyRecord(null, new String[]{"a", null},
+                null, null, new byte[][]{null, new byte[]{0x00, (byte) 0xff}});
+        MigrationKeyRecord end = new MigrationKeyRecord(null, new String[]{"a", null},
+                null, null, new byte[][]{null, new byte[]{0x01, (byte) 0x80}});
+        String[] kinds = {"text", "bytea"};
 
+        MigrationKeyPairValues values = Routines.migrationKeyPairValues(
+                dsl.configuration(), start, end, kinds);
         assertArrayEquals(new String[]{"a", "00ff"}, values.getOStartValues());
         assertArrayEquals(new String[]{"a", "0180"}, values.getOEndValues());
+
+        try (Connection connection = openTestConnection()) {
+            DSLContext escape = DSL.using(connection, SQLDialect.POSTGRES);
+            escape.execute("SET bytea_output = 'escape'");
+            assertEquals("\\000\\377", escape.fetchOne(
+                                    "SELECT pg_catalog.decode('00ff', 'hex')::text")
+                            .get(0, String.class),
+                    "the session really prints bytea in escape form");
+
+            MigrationKeyPairValues escaped = Routines.migrationKeyPairValues(
+                    escape.configuration(), start, end, kinds);
+            assertArrayEquals(new String[]{"a", "00ff"}, escaped.getOStartValues());
+            assertArrayEquals(new String[]{"a", "0180"}, escaped.getOEndValues());
+        }
     }
 
     /**

@@ -13,10 +13,19 @@ DECLARE
     l_cancelled_at             timestamptz;
     l_paused_at                timestamptz;
 BEGIN
-    SELECT run.boundaries_calculated_at, run.paused_at
-    INTO l_boundaries_calculated_at, l_paused_at
+    SELECT run.boundaries_calculated_at, run.paused_at, run.cancelled_at
+    INTO l_boundaries_calculated_at, l_paused_at, l_cancelled_at
     FROM dml_utils_data.migration_run AS run
     WHERE run.run_id = i_run_id;
+
+    -- A cancellation that committed after boundary calculation must not fall
+    -- through to the processing path (or report a misleading tree-changed error).
+    IF l_cancelled_at IS NOT NULL THEN
+        PERFORM dml_utils_lib.mark_migration_run_cancelled_in_worker(
+                i_run_id => i_run_id);
+        RAISE NOTICE 'run for label % is cancelled', i_label;
+        RETURN false;
+    END IF;
 
     IF l_boundaries_calculated_at IS NULL THEN
         PERFORM dml_utils_lib.calculate_migration_run_boundaries(i_run_id => i_run_id);

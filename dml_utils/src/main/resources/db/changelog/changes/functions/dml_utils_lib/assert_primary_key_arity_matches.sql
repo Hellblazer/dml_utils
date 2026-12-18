@@ -12,6 +12,13 @@ $$
 DECLARE
     l_key_column_count smallint;
 BEGIN
+    -- Validate the relation first so a typo/dropped relation reports the missing
+    -- schema/table (3F000/42P01/42809/0A000) rather than "has no primary key".
+    PERFORM dml_utils_lib.assert_schema_exists(i_schema_name => i_schema_name);
+    PERFORM dml_utils_lib.assert_table_exists(
+            i_schema_name => i_schema_name,
+            i_table_name => i_table_name);
+
     -- Read the declared arity. This is the only place that compares it with the
     -- rows a caller read from primary_key_attributes, so primary_key_columns and
     -- primary_key_kinds (and resolve_function_chunk_target) share one contract.

@@ -22,6 +22,10 @@ DECLARE
     l_block_last_start bigint;
     l_cancelled_at     timestamptz;
 BEGIN
+    -- The post-claim cancellation and terminal-snapshot checks rely on each
+    -- statement taking a fresh READ COMMITTED snapshot.
+    PERFORM dml_utils_lib.assert_read_committed();
+
     SELECT o_leaf_ordinal,
            o_leaf_schema_name,
            o_leaf_name,

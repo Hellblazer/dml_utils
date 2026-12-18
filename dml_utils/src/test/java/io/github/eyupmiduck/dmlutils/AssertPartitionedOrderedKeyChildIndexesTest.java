@@ -9,8 +9,9 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
  * Verifies {@code dml_utils_lib.assert_partitioned_ordered_key_child_indexes}: a
  * valid range or multi-level parent index has a child index for every storage
  * leaf, while a stale, zero or mismatched parent OID fails with {@code 42704}
- * before the leaf walk (the missing-child {@code 0A000} path is covered by
- * {@code PartitionWiseValidationTest}).
+ * before the leaf walk. The missing-child {@code 0A000} branch is a defensive
+ * guard that PostgreSQL's catalog consistency keeps unreachable through normal
+ * DDL, so it is not exercised here.
  */
 class AssertPartitionedOrderedKeyChildIndexesTest extends PartitionTestBase {
 

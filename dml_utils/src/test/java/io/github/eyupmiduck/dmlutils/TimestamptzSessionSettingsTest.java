@@ -11,8 +11,7 @@ import java.util.List;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedTime.TEST_PARTITIONED_TIME;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestTimestamptzPk.TEST_TIMESTAMPTZ_PK;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies that the timestamptz boundary helpers and the render path are
@@ -28,6 +27,7 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
             "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>";
     private static final String WRAPPER = "public.dml_test_render_run_chunk";
     private static final String HOSTILE_WRAPPER = "public.dml_test_render_hostile";
+    private static final int HOSTILE_E2E_ROWS = 48;
 
     /**
      * Empties the timestamptz fixtures and migration metadata before each test.
@@ -49,13 +49,14 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
     void boundaryHelpersPinDateStyleAndTimeZone() {
         for (String function : List.of("migration_key_pair_values", "migration_key_values",
                 "build_chunk_boundary_literals")) {
-            String config = dsl.fetchOne("""
-                            SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
-                            FROM pg_catalog.pg_proc AS p
-                            WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
-                              AND p.proname = ?
-                            """, function)
-                    .get(0, String.class)
+            var row = dsl.fetchOne("""
+                    SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
+                    FROM pg_catalog.pg_proc AS p
+                    WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
+                      AND p.proname = ?
+                    """, function);
+            assertNotNull(row, () -> function + " must exist in dml_utils_lib");
+            String config = row.get(0, String.class)
                     .toLowerCase(java.util.Locale.ROOT);
             assertTrue(config.contains("datestyle=iso"), () -> function + " must pin DateStyle: " + config);
             assertTrue(config.contains("timezone=utc"), () -> function + " must pin TimeZone: " + config);
@@ -101,9 +102,10 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
                     .execute();
         }
         String index = "dml_test_part_time_ordered_key_idx";
-        executeAsOwner("CREATE UNIQUE INDEX " + index + " ON " + SCHEMA
-                + ".test_partitioned_time (created_at)");
         try {
+            executeAsOwner("DROP INDEX IF EXISTS " + SCHEMA + "." + index);
+            executeAsOwner("CREATE UNIQUE INDEX " + index + " ON " + SCHEMA
+                    + ".test_partitioned_time (created_at)");
             long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                     SCHEMA, "test_partitioned_time", uniqueLabel("ts-part"),
                     TEMPLATE, 2, 1, ChunkingStrategy.ordered_key, "t", 0,
@@ -131,32 +133,33 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
     void endToEndTimestamptzRunProcessesEveryRowUnderHostileSessionSettings() throws Exception {
         dsl.execute("INSERT INTO " + SCHEMA + ".test_timestamptz_pk (created_at)"
                 + " SELECT '2026-01-01 00:00:00+00'::timestamptz + g * interval '1 hour'"
-                + " FROM generate_series(0, 47) AS g");
+                + " FROM generate_series(0, " + (HOSTILE_E2E_ROWS - 1) + ") AS g");
         String label = uniqueLabel("ts-hostile-e2e");
 
         // Run the CALL in a background worker launched from a function whose
         // function-level SET gives that session SQL DateStyle and an
         // abbreviation-colliding zone. Unlike a client SET, function-level SET is
         // restored on exit and sends no ParameterStatus change to pgJDBC.
-        executeAsOwner("CREATE OR REPLACE FUNCTION public.dml_test_hostile_run(p_label text)"
-                + " RETURNS void LANGUAGE plpgsql"
-                + " SET datestyle = 'SQL, MDY'"
-                + " SET timezone = 'Asia/Shanghai'"
-                + " AS $wrap$ DECLARE l_outcome record; BEGIN"
-                + " SELECT outcome.completed, outcome.has_error, outcome.sqlstate,"
-                + " outcome.error_message INTO l_outcome"
-                + " FROM public.pg_background_run(pg_catalog.format("
-                + " 'CALL dml_utils.run_migration_chunks("
-                + " i_sql_text => %L, i_driving_table_schema_name => %L,"
-                + " i_driving_table_name => ''test_timestamptz_pk'', i_label => %L,"
-                + " i_chunk_size => 10, i_threads => 1)',"
-                + " " + DSL.inline(TEMPLATE) + ", " + DSL.inline(SCHEMA) + ", p_label)) AS outcome;"
-                + " IF NOT COALESCE(l_outcome.completed, false) OR COALESCE(l_outcome.has_error, false) THEN"
-                + " RAISE EXCEPTION 'hostile run failed: % (%)', l_outcome.error_message, l_outcome.sqlstate;"
-                + " END IF; END $wrap$");
-        executeAsOwner("GRANT EXECUTE ON FUNCTION public.dml_test_hostile_run(text) TO "
-                + TEST_USER + ", dml_utils_caller");
         try {
+            executeAsOwner("DROP FUNCTION IF EXISTS public.dml_test_hostile_run(text)");
+            executeAsOwner("CREATE OR REPLACE FUNCTION public.dml_test_hostile_run(p_label text)"
+                    + " RETURNS void LANGUAGE plpgsql"
+                    + " SET datestyle = 'SQL, MDY'"
+                    + " SET timezone = 'Asia/Shanghai'"
+                    + " AS $wrap$ DECLARE l_outcome record; BEGIN"
+                    + " SELECT outcome.completed, outcome.has_error, outcome.sqlstate,"
+                    + " outcome.error_message INTO l_outcome"
+                    + " FROM public.pg_background_run(pg_catalog.format("
+                    + " 'CALL dml_utils.run_migration_chunks("
+                    + " i_sql_text => %L, i_driving_table_schema_name => %L,"
+                    + " i_driving_table_name => ''test_timestamptz_pk'', i_label => %L,"
+                    + " i_chunk_size => 10, i_threads => 1)',"
+                    + " " + DSL.inline(TEMPLATE) + ", " + DSL.inline(SCHEMA) + ", p_label)) AS outcome;"
+                    + " IF NOT COALESCE(l_outcome.completed, false) OR COALESCE(l_outcome.has_error, false) THEN"
+                    + " RAISE EXCEPTION 'hostile run failed: % (%)', l_outcome.error_message, l_outcome.sqlstate;"
+                    + " END IF; END $wrap$");
+            executeAsOwner("GRANT EXECUTE ON FUNCTION public.dml_test_hostile_run(text) TO "
+                    + TEST_USER + ", dml_utils_caller");
             dsl.select(DSL.function(DSL.name("public", "dml_test_hostile_run"),
                             Object.class, DSL.val(label)))
                     .fetch();
@@ -164,7 +167,7 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
             executeAsOwner("DROP FUNCTION IF EXISTS public.dml_test_hostile_run(text)");
         }
 
-        assertEquals(48, dsl.fetchCount(TEST_TIMESTAMPTZ_PK,
+        assertEquals(HOSTILE_E2E_ROWS, dsl.fetchCount(TEST_TIMESTAMPTZ_PK,
                 TEST_TIMESTAMPTZ_PK.PAYLOAD.eq("done")), "every row must be processed");
         assertTrue(runCompleted(label), "the run must complete");
     }
@@ -231,7 +234,12 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
                 + " LANGUAGE plpgsql"
                 + " SET datestyle = 'SQL, MDY'"
                 + " SET timezone = 'Asia/Shanghai'"
-                + " AS $wrap$ BEGIN RETURN " + WRAPPER + "(p_run_id, p_boundary_no); END $wrap$");
+                + " AS $wrap$ BEGIN"
+                + " IF current_setting('DateStyle') <> 'SQL, MDY'"
+                + " OR current_setting('TimeZone') <> 'Asia/Shanghai' THEN"
+                + " RAISE EXCEPTION 'hostile wrapper GUCs not effective: % / %',"
+                + " current_setting('DateStyle'), current_setting('TimeZone'); END IF;"
+                + " RETURN " + WRAPPER + "(p_run_id, p_boundary_no); END $wrap$");
         executeAsOwner("GRANT EXECUTE ON FUNCTION " + WRAPPER
                 + "(bigint, bigint) TO " + TEST_USER + ", dml_utils_caller");
         executeAsOwner("GRANT EXECUTE ON FUNCTION " + HOSTILE_WRAPPER
@@ -248,8 +256,10 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
      */
     private String renderChunk(long runId, long boundaryNo, boolean hostile) {
         String function = hostile ? HOSTILE_WRAPPER : WRAPPER;
-        return dsl.select(DSL.function(DSL.name(function.split("\\.")), String.class,
+        String rendered = dsl.select(DSL.function(DSL.name(function.split("\\.")), String.class,
                         DSL.val(runId), DSL.val(boundaryNo)))
                 .fetchOne(0, String.class);
+        assertNotNull(rendered, () -> function + " must render a SQL string");
+        return rendered;
     }
 }

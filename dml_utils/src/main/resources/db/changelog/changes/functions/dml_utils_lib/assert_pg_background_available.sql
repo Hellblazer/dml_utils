@@ -27,9 +27,14 @@ BEGIN
                         'install the pg_background extension in schema public; the routines call public.pg_background_* directly';
     END IF;
 
-    IF pg_catalog.split_part(l_version, '.', 1) !~ '^[0-9]+$'
-        OR pg_catalog.split_part(l_version, '.', 1)::integer < 2
-    THEN
+    -- Check the major version in separate steps; PostgreSQL does not guarantee
+    -- OR short-circuit order, so a malformed version must not be cast before the
+    -- shape check has accepted it.
+    IF pg_catalog.split_part(l_version, '.', 1) !~ '^[0-9]+$' THEN
+        RAISE EXCEPTION 'pg_background 2.0 or later is required, found %', l_version
+            USING ERRCODE = '0A000';
+    END IF;
+    IF pg_catalog.split_part(l_version, '.', 1)::numeric < 2 THEN
         RAISE EXCEPTION 'pg_background 2.0 or later is required, found %', l_version
             USING ERRCODE = '0A000';
     END IF;

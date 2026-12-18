@@ -72,7 +72,7 @@ class MigrationErrorTest extends PostgresTestBase {
     void recordsAWorkerFailureWithBlankValuesAsFallbacks() {
         Long blankBoth = insertRunWithBoundary();
         Routines.recordMigrationWorkerFailure(
-                dsl.configuration(), blankBoth, 0L, " \t", "\n ");
+                dsl.configuration(), blankBoth, 0L, " \t\r\f\013", "\n\r\f\013");
 
         MigrationErrorRecord both = dsl.selectFrom(MIGRATION_ERROR)
                 .where(MIGRATION_ERROR.RUN_ID.eq(blankBoth))
@@ -81,9 +81,19 @@ class MigrationErrorTest extends PostgresTestBase {
         assertEquals("55000", both.getSqlstate());
         assertEquals("chunk failed without an error message", both.getMessage());
 
+        Long emptyBoth = insertRunWithBoundary();
+        Routines.recordMigrationWorkerFailure(
+                dsl.configuration(), emptyBoth, 0L, "", "");
+        MigrationErrorRecord empty = dsl.selectFrom(MIGRATION_ERROR)
+                .where(MIGRATION_ERROR.RUN_ID.eq(emptyBoth))
+                .fetchOne();
+        assertNotNull(empty, "empty-string inputs still record the failure");
+        assertEquals("55000", empty.getSqlstate());
+        assertEquals("chunk failed without an error message", empty.getMessage());
+
         Long blankMessage = insertRunWithBoundary();
         Routines.recordMigrationWorkerFailure(
-                dsl.configuration(), blankMessage, 0L, "22012", "   ");
+                dsl.configuration(), blankMessage, 0L, "22012", "\r\f\013");
 
         MigrationErrorRecord kept = dsl.selectFrom(MIGRATION_ERROR)
                 .where(MIGRATION_ERROR.RUN_ID.eq(blankMessage))
@@ -91,19 +101,30 @@ class MigrationErrorTest extends PostgresTestBase {
         assertNotNull(kept, "a blank message still records the failure");
         assertEquals("22012", kept.getSqlstate(), "the sqlstate is kept");
         assertEquals("chunk failed without an error message", kept.getMessage());
+
+        Long emptyMessage = insertRunWithBoundary();
+        Routines.recordMigrationWorkerFailure(
+                dsl.configuration(), emptyMessage, 0L, "22012", "");
+        MigrationErrorRecord keptEmpty = dsl.selectFrom(MIGRATION_ERROR)
+                .where(MIGRATION_ERROR.RUN_ID.eq(emptyMessage))
+                .fetchOne();
+        assertNotNull(keptEmpty, "an empty message still records the failure");
+        assertEquals("22012", keptEmpty.getSqlstate(), "the sqlstate is kept");
+        assertEquals("chunk failed without an error message", keptEmpty.getMessage());
     }
 
     /**
-     * The worker-failure keys are non-null domains.
+     * The worker-failure keys are non-null/non-negative domains.
      */
     @Test
     void rejectsNullWorkerFailureKeys() {
+        Long runId = insertRunWithBoundary();
         assertDomainViolation(() -> Routines.recordMigrationWorkerFailure(
                 dsl.configuration(), null, 0L, "22012", "boom"));
         assertDomainViolation(() -> Routines.recordMigrationWorkerFailure(
-                dsl.configuration(), 1L, null, "22012", "boom"));
+                dsl.configuration(), runId, null, "22012", "boom"));
         assertDomainViolation(() -> Routines.recordMigrationWorkerFailure(
-                dsl.configuration(), 1L, -1L, "22012", "boom"));
+                dsl.configuration(), runId, -1L, "22012", "boom"));
     }
 
     /**
@@ -184,18 +205,26 @@ class MigrationErrorTest extends PostgresTestBase {
     void listsTheRunsErrorsInErrorOrder() {
         Long runId = insertRunWithBoundary();
         Long otherRunId = insertRunWithBoundary();
-        Routines.recordMigrationError(dsl.configuration(), runId, 0L, "22012", "first");
-        Routines.recordMigrationError(dsl.configuration(), runId, 0L, "23505", "second");
+        // Insert the first error with the larger explicit error_id so physical
+        // insertion order differs from error_id order.
+        dsl.execute("INSERT INTO dml_utils_data.migration_error"
+                + " (error_id, run_id, boundary_no, sqlstate, message)"
+                + " OVERRIDING SYSTEM VALUE"
+                + " VALUES (1000, ?, 0, '22012', 'first')", runId);
+        dsl.execute("INSERT INTO dml_utils_data.migration_error"
+                + " (error_id, run_id, boundary_no, sqlstate, message)"
+                + " OVERRIDING SYSTEM VALUE"
+                + " VALUES (500, ?, 0, '23505', 'second')", runId);
         Routines.recordMigrationError(dsl.configuration(), otherRunId, 0L, "42P01", "elsewhere");
 
         List<MigrationErrorsRecord> errors =
                 io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.migrationErrors(
                         dsl.configuration(), runId);
 
-        assertEquals(List.of("22012", "23505"),
+        assertEquals(List.of("23505", "22012"),
                 errors.stream().map(MigrationErrorsRecord::getSqlstate).toList(),
                 "only this run's errors, ordered by error id");
-        assertEquals(List.of("first", "second"),
+        assertEquals(List.of("second", "first"),
                 errors.stream().map(MigrationErrorsRecord::getMessage).toList());
         assertEquals(0L, errors.getFirst().getBoundaryNo());
         assertNotNull(errors.getFirst().getErrorId());

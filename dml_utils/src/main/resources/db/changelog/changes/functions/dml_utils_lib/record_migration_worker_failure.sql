@@ -11,13 +11,29 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.record_migration_worker_failure(
 AS
 $$
 DECLARE
-    l_outcome record;
+    l_outcome    record;
+    l_sqlstate   text;
+    l_message    text;
+    l_started_at timestamptz := pg_catalog.clock_timestamp();
 BEGIN
     -- Record the failure in its own worker/transaction, so the row commits
     -- autonomously and survives the coordinator's re-raise. Best effort: a
     -- recording failure must not mask the original worker error, but it must not
     -- be silent either. The worker outcome is inspected for exactly that reason.
     BEGIN
+        -- A NULL *or blank* value would be rejected by record_migration_error's
+        -- non-null domain in the worker, losing the record; blank means the same
+        -- ASCII whitespace set the domain trims.
+        l_sqlstate := COALESCE(
+                NULLIF(pg_catalog.btrim(i_sqlstate, E' \t\n\r\f\013'), ''),
+                '55000');
+        IF l_sqlstate !~ '^[0-9A-Za-z]{5}$' THEN
+            l_sqlstate := '55000';
+        END IF;
+        l_message := COALESCE(
+                NULLIF(pg_catalog.btrim(i_error_message, E' \t\n\r\f\013'), ''),
+                'chunk failed without an error message');
+
         SELECT outcome.completed,
                outcome.has_error,
                outcome.sqlstate,
@@ -25,22 +41,22 @@ BEGIN
         INTO l_outcome
         FROM public.pg_background_run(pg_catalog.format(
                 'SELECT dml_utils_lib.record_migration_error(%L, %L, %L, %L)',
-                i_run_id,
-                i_boundary_no,
-            -- A NULL *or blank* value would be rejected by
-            -- record_migration_error's non-null domain in the worker, losing
-            -- the record; blank means the same ASCII whitespace set the domain
-            -- trims.
-                COALESCE(NULLIF(pg_catalog.btrim(i_sqlstate, E' \t\n\r\f\013'), ''), '55000'),
-                COALESCE(
-                        NULLIF(pg_catalog.btrim(i_error_message, E' \t\n\r\f\013'), ''),
-                        'chunk failed without an error message'))
+                i_run_id, i_boundary_no, l_sqlstate, l_message)
              ) AS outcome;
 
         -- A worker that never ran its payload reports completed = false (and
-        -- has_error = false); that is still a lost record.
+        -- has_error = false), and a worker that died before redirecting its
+        -- output reports completed = true/has_error = false. Verify the row was
+        -- actually committed too, so neither lost record is silent.
         IF NOT COALESCE(l_outcome.completed, false)
             OR COALESCE(l_outcome.has_error, false)
+            OR NOT EXISTS (SELECT 1
+                           FROM dml_utils_data.migration_error AS error_row
+                           WHERE error_row.run_id = i_run_id
+                             AND error_row.boundary_no = i_boundary_no
+                             AND error_row.sqlstate = l_sqlstate
+                             AND error_row.message = l_message
+                             AND error_row.created_at >= l_started_at)
         THEN
             RAISE WARNING
                 'recording the failure of run % boundary % failed: % (%)',
@@ -59,6 +75,8 @@ COMMENT ON FUNCTION dml_utils_lib.record_migration_worker_failure IS
     'Records a failed chunk in dml_utils_data.migration_error through an '
         'autonomous pg_background transaction. A NULL or blank (any ASCII '
         'whitespace) sqlstate or message is replaced with a generic value so the '
-        'record is never lost. A recording '
-        'failure is reported as a WARNING instead of being raised, so the caller '
-        'can still re-raise the original worker error.';
+        'record is never lost; the persisted error row is verified as well as the '
+        'worker outcome (which can report completed=true/has_error=false when a '
+        'worker dies without an outcome). A recording failure is reported as a '
+        'WARNING instead of being raised, so the caller can still re-raise the '
+        'original worker error.';

@@ -48,6 +48,46 @@ class MigrationTablesTest extends PostgresTestBase {
                 .get(0, Integer.class);
     }
 
+    /**
+     * Returns the user triggers on a migration table, sorted by name.
+     *
+     * @param context the context to query with
+     * @param table   the table name in {@code dml_utils_data}
+     * @return the trigger names
+     */
+    private static List<String> triggerNames(DSLContext context, String table) {
+        return context.fetch("""
+                        SELECT t.tgname
+                        FROM pg_catalog.pg_trigger AS t
+                                 JOIN pg_catalog.pg_class AS c ON c.oid = t.tgrelid
+                                 JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+                        WHERE n.nspname = 'dml_utils_data'
+                          AND c.relname = ?
+                          AND NOT t.tgisinternal
+                        ORDER BY t.tgname
+                        """, table)
+                .getValues(0, String.class);
+    }
+
+    /**
+     * Returns all routine signatures in a schema, sorted.
+     *
+     * @param context the context to query with
+     * @param schema  the schema name
+     * @return the routine signatures as {@code name(args)}
+     */
+    private static List<String> routineSignatures(DSLContext context, String schema) {
+        return context.fetch("""
+                        SELECT p.proname || '('
+                                   || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')'
+                        FROM pg_catalog.pg_proc AS p
+                                 JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+                        WHERE n.nspname = ?
+                        ORDER BY 1
+                        """, schema)
+                .getValues(0, String.class);
+    }
+
     private static void executeStatements(DSLContext context, String sql) {
         for (String statement : splitStatements(sql)) {
             if (!statement.isBlank()) {
@@ -75,7 +115,7 @@ class MigrationTablesTest extends PostgresTestBase {
     }
 
     /**
-     * The migration tables exist in the {@code dml_utils} schema with the
+     * The migration tables exist in the {@code dml_utils_data} schema with the
      * expected columns.
      */
     @Test
@@ -329,7 +369,13 @@ class MigrationTablesTest extends PostgresTestBase {
             try {
                 ownerDsl.transaction(config -> {
                     DSLContext tx = DSL.using(config);
+                    List<String> before = routineSignatures(tx, schema);
                     executeStatements(tx, script);
+                    List<String> expected = before.stream()
+                            .filter(signature -> !signature.startsWith(name + "("))
+                            .toList();
+                    assertEquals(expected, routineSignatures(tx, schema),
+                            "the rollback drops only " + schema + "." + name);
                     assertEquals(0, routineCount(tx, schema, name),
                             "the rollback should drop " + schema + "." + name);
                     throw rollback;
@@ -371,6 +417,7 @@ class MigrationTablesTest extends PostgresTestBase {
             throws Exception {
         String script = TestResources.read(resource);
         RuntimeException rollback = new RollbackTransaction();
+        List<String> triggersBefore = triggerNames(dsl, table);
         try (Connection owner = openOwnerConnection()) {
             DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
             try {
@@ -378,6 +425,11 @@ class MigrationTablesTest extends PostgresTestBase {
                     DSLContext tx = DSL.using(config);
                     // The script is one guarded DO statement, so execute it whole.
                     tx.execute(script);
+                    List<String> expected = triggersBefore.stream()
+                            .filter(name -> !name.equals(trigger))
+                            .toList();
+                    assertEquals(expected, triggerNames(tx, table),
+                            "the rollback drops only dml_utils_data." + table + "." + trigger);
                     assertEquals(0, triggerCount(tx, table, trigger),
                             "the rollback should drop dml_utils_data." + table + "." + trigger);
                     throw rollback;
@@ -389,8 +441,9 @@ class MigrationTablesTest extends PostgresTestBase {
                 }
             }
         }
-        assertEquals(1, triggerCount(dsl, table, trigger),
-                "the transactional rollback should restore dml_utils_data." + table + "." + trigger);
+        assertEquals(triggersBefore, triggerNames(dsl, table),
+                "the transactional rollback should restore the trigger set on dml_utils_data."
+                        + table);
     }
 
     /**
@@ -869,6 +922,11 @@ class MigrationTablesTest extends PostgresTestBase {
                 .set(MIGRATION_RUN.ORDERED_KEY_KINDS, new String[]{"bigint"})
                 .where(MIGRATION_RUN.RUN_ID.eq(run))
                 .execute());
+        assertSqlState("22023", () -> dsl.update(MIGRATION_RUN)
+                .set(MIGRATION_RUN.ORDERED_KEY_COLLATIONS,
+                        new String[]{"pg_catalog.C", "pg_catalog.C"})
+                .where(MIGRATION_RUN.RUN_ID.eq(run))
+                .execute());
     }
 
     /**
@@ -1036,20 +1094,22 @@ class MigrationTablesTest extends PostgresTestBase {
         insertLeaf(run, 1, "pending", null, 100001L);
         insertBoundary(run, 0L, 1);
 
-        dsl.update(MIGRATION_RUN_LEAF)
-                .set(MIGRATION_RUN_LEAF.STATE, "calculating")
-                .where(MIGRATION_RUN_LEAF.RUN_ID.eq(run))
-                .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
-                .execute();
+        assertEquals(1, dsl.update(MIGRATION_RUN_LEAF)
+                        .set(MIGRATION_RUN_LEAF.STATE, "calculating")
+                        .where(MIGRATION_RUN_LEAF.RUN_ID.eq(run))
+                        .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
+                        .execute(),
+                "the leaf state update must match its row");
 
         OffsetDateTime started = OffsetDateTime.now();
-        dsl.update(MIGRATION_BOUNDARY)
-                .set(MIGRATION_BOUNDARY.STARTED_AT, started)
-                .set(MIGRATION_BOUNDARY.COMPLETED_AT, started)
-                .set(MIGRATION_BOUNDARY.ROWS_AFFECTED, 0L)
-                .where(MIGRATION_BOUNDARY.RUN_ID.eq(run))
-                .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
-                .execute();
+        assertEquals(1, dsl.update(MIGRATION_BOUNDARY)
+                        .set(MIGRATION_BOUNDARY.STARTED_AT, started)
+                        .set(MIGRATION_BOUNDARY.COMPLETED_AT, started)
+                        .set(MIGRATION_BOUNDARY.ROWS_AFFECTED, 0L)
+                        .where(MIGRATION_BOUNDARY.RUN_ID.eq(run))
+                        .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
+                        .execute(),
+                "the boundary timing update must match its row");
     }
 
     private <T> int updateLeaf(Long runId, int ordinal, Field<T> field, T value) {
@@ -1307,7 +1367,7 @@ class MigrationTablesTest extends PostgresTestBase {
                         MIGRATION_RUN.CHUNK_BY, MIGRATION_RUN.THREADS,
                         MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, MIGRATION_RUN.DRIVING_TABLE_NAME,
                         MIGRATION_RUN.PRIMARY_KEY_COLUMNS, MIGRATION_RUN.PRIMARY_KEY_KINDS)
-                .values("primary-key-bytea", "SELECT 1", 1, ChunkingStrategy.primary_key, 1,
+                .values(uniqueLabel("primary-key-bytea"), "SELECT 1", 1, ChunkingStrategy.primary_key, 1,
                         PUBLIC_SCHEMA, "migration_tables_source",
                         new String[]{"tenant_id", "chash"}, new String[]{"text", "bytea"})
                 .execute();
@@ -1335,7 +1395,7 @@ class MigrationTablesTest extends PostgresTestBase {
                         MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, MIGRATION_RUN.DRIVING_TABLE_NAME,
                         MIGRATION_RUN.ORDERED_KEY_INDEX, MIGRATION_RUN.ORDERED_KEY_COLUMNS,
                         MIGRATION_RUN.ORDERED_KEY_KINDS)
-                .values("ordered-key-bytea", "SELECT 1", 1, ChunkingStrategy.ordered_key, 1,
+                .values(uniqueLabel("ordered-key-bytea"), "SELECT 1", 1, ChunkingStrategy.ordered_key, 1,
                         PUBLIC_SCHEMA, "migration_tables_source",
                         "migration_tables_source_key", new String[]{"tenant_id", "chash"},
                         new String[]{"text", "bytea"})
@@ -1365,7 +1425,7 @@ class MigrationTablesTest extends PostgresTestBase {
                         MIGRATION_RUN.CHUNK_BY, MIGRATION_RUN.THREADS,
                         MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, MIGRATION_RUN.DRIVING_TABLE_NAME,
                         MIGRATION_RUN.PRIMARY_KEY_COLUMNS, MIGRATION_RUN.PRIMARY_KEY_KINDS)
-                .values("primary-key-four", "SELECT 1", 1, ChunkingStrategy.primary_key, 1,
+                .values(uniqueLabel("primary-key-four"), "SELECT 1", 1, ChunkingStrategy.primary_key, 1,
                         PUBLIC_SCHEMA, "migration_tables_source",
                         new String[]{"tenant_id", "collection", "chash", "embedding_model"},
                         new String[]{"text", "text", "bytea", "text"})
@@ -1395,7 +1455,7 @@ class MigrationTablesTest extends PostgresTestBase {
                         MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, MIGRATION_RUN.DRIVING_TABLE_NAME,
                         MIGRATION_RUN.ORDERED_KEY_INDEX, MIGRATION_RUN.ORDERED_KEY_COLUMNS,
                         MIGRATION_RUN.ORDERED_KEY_KINDS)
-                .values("ordered-key-four", "SELECT 1", 1, ChunkingStrategy.ordered_key, 1,
+                .values(uniqueLabel("ordered-key-four"), "SELECT 1", 1, ChunkingStrategy.ordered_key, 1,
                         PUBLIC_SCHEMA, "migration_tables_source",
                         "migration_tables_source_key",
                         new String[]{"embedding_model", "tenant_id", "collection", "chash"},
@@ -1699,6 +1759,10 @@ class MigrationTablesTest extends PostgresTestBase {
                 .execute());
         assertSqlState("22023", () -> dsl.update(MIGRATION_RUN)
                 .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "other")
+                .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                .execute());
+        assertSqlState("22023", () -> dsl.update(MIGRATION_RUN)
+                .set(MIGRATION_RUN.PRIMARY_KEY_COLLATIONS, new String[]{"pg_catalog.C"})
                 .where(MIGRATION_RUN.RUN_ID.eq(runId))
                 .execute());
         assertSqlState("22023", () -> dsl.update(MIGRATION_RUN)

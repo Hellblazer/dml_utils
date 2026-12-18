@@ -21,13 +21,13 @@ permissions:
 
 jobs:
   lint:
-    # Pinned to the workflow_library commit; bump the SHA deliberately when
-    # upgrading the library.
+    # Pinned to workflow_library main; bump the SHA deliberately together with
+    # the scripts/ submodule.
     permissions:
       contents: read
       packages: read
       security-events: write
-    uses: eyupmiduck/workflow_library/.github/workflows/liquibase-changelog-linter.yml@83d3de534b94b63f7876709f2e969621136caaf8
+    uses: eyupmiduck/workflow_library/.github/workflows/liquibase-changelog-linter.yml@4024b26859149a01d211a94e814c69f0f5c73558 # workflow_library main (2026-12-16)
     with:
       maven-module: dml_utils
       changelog-root: dml_utils/src/main/resources/db/changelog

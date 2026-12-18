@@ -14,6 +14,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
+import java.util.concurrent.TimeUnit;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
@@ -36,8 +37,7 @@ class PauseMigrationRunTest extends PostgresTestBase {
      */
     @BeforeEach
     void resetFixtures() {
-        dsl.deleteFrom(MIGRATION_RUN).execute();
-        dsl.truncate(TEST_BIGINT).execute();
+        resetRunsAndBigint();
     }
 
     /**
@@ -225,9 +225,9 @@ class PauseMigrationRunTest extends PostgresTestBase {
     void pauseWaitsForTheRunRowEvenWhenAlreadyPaused() throws Exception {
         seedBigint(1, 2, 3);
         String label = uniqueLabel("pause-locked");
-        Long runId = populateSingleRelation(label, TEMPLATE, 2);
-        assertNotNull(runId);
-        assertNotNull(Routines.pauseMigrationRun(dsl.configuration(), label));
+        long runId = populateSingleRelation(label, TEMPLATE, 2);
+        assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label),
+                "the initial pause returns the run id");
 
         assertCallWaitsForTheRunRow(label, "pause_migration_run");
 
@@ -245,8 +245,7 @@ class PauseMigrationRunTest extends PostgresTestBase {
     void resumeWaitsForTheRunRowEvenWhenNotPaused() throws Exception {
         seedBigint(1, 2, 3);
         String label = uniqueLabel("resume-locked");
-        Long runId = populateSingleRelation(label, TEMPLATE, 2);
-        assertNotNull(runId);
+        long runId = populateSingleRelation(label, TEMPLATE, 2);
 
         assertCallWaitsForTheRunRow(label, "resume_migration_run");
 
@@ -279,6 +278,7 @@ class PauseMigrationRunTest extends PostgresTestBase {
             try (Statement setting = caller.createStatement()) {
                 setting.execute("SET lock_timeout = '1s'");
                 DSLContext callerDsl = DSL.using(caller, SQLDialect.POSTGRES);
+                long waitStartNanos = System.nanoTime();
                 assertSqlState("55P03", () -> {
                     switch (routine) {
                         case "pause_migration_run" -> Routines.pauseMigrationRun(callerDsl.configuration(), label);
@@ -286,6 +286,11 @@ class PauseMigrationRunTest extends PostgresTestBase {
                         default -> throw new IllegalArgumentException("unknown routine: " + routine);
                     }
                 });
+                long waitedMillis = TimeUnit.NANOSECONDS.toMillis(
+                        System.nanoTime() - waitStartNanos);
+                assertTrue(waitedMillis >= 900,
+                        () -> routine + " returned before waiting on the run row holder: "
+                                + waitedMillis + " ms");
             }
 
             holder.commit();

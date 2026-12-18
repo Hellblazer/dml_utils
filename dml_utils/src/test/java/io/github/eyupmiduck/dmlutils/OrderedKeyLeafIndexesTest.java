@@ -84,6 +84,10 @@ class OrderedKeyLeafIndexesTest extends PostgresTestBase {
             assertNotNull(row.getChildIndexName());
             assertTrue(childNames.add(row.getChildIndexName()),
                     "each child index name is distinct");
+            String childIndexRelation = relationNameByOid.get(row.getChildIndexOid());
+            assertNotNull(childIndexRelation, "the child index is a catalog relation");
+            assertTrue(childIndexRelation.endsWith("." + row.getChildIndexName()),
+                    "the child index name names the row's child index OID");
             String childTable = indexedTables.get(row.getChildIndexOid());
             assertEquals(relationNameByOid.get(row.getLeafOid()), childTable,
                     "the child index belongs to the leaf the row names");
@@ -107,7 +111,13 @@ class OrderedKeyLeafIndexesTest extends PostgresTestBase {
         Map<Long, String> relationNameByOid = relationNames();
         Set<String> indexedLeaves = new HashSet<>();
         for (OrderedKeyLeafIndexesRecord row : rows) {
+            assertNotNull(row.getLeafOid());
+            assertNotNull(row.getChildIndexOid());
+            assertNotNull(row.getChildIndexName());
             String childTable = indexedTables.get(row.getChildIndexOid());
+            assertNotNull(childTable, "the child index is a catalog index");
+            assertNotNull(relationNameByOid.get(row.getLeafOid()),
+                    "the leaf is a catalog relation");
             assertEquals(relationNameByOid.get(row.getLeafOid()), childTable,
                     "the child index belongs to the leaf the row names");
             indexedLeaves.add(childTable);

@@ -49,6 +49,13 @@ BEGIN
                 USING ERRCODE = '22023';
         END IF;
         IF i_partition_wise::boolean THEN
+            -- Validate the schema/table before resolving the index name so a
+            -- missing relation reports 3F000/42P01 rather than a misleading
+            -- missing-index 42704.
+            PERFORM dml_utils_lib.assert_schema_exists(i_schema_name => i_schema_name);
+            PERFORM dml_utils_lib.assert_table_exists(
+                    i_schema_name => i_schema_name,
+                    i_table_name => i_table_name);
             -- Validate the parent index shape and take its descriptor now. The
             -- leaf child indexes are checked against the manifest after it is
             -- inserted, so the validated set is exactly the stored set.
@@ -68,6 +75,14 @@ BEGIN
                          i_schema_name => i_schema_name,
                          i_table_name => i_table_name,
                          i_index_name => i_boundary_key_index) AS a;
+
+            -- array_agg over no rows yields one NULL row, not an empty array;
+            -- fail closed instead of building a mixed index/descriptor.
+            IF o_key_columns IS NULL OR o_key_kinds IS NULL THEN
+                RAISE EXCEPTION 'index %.% has no usable ordered-key attributes',
+                    i_schema_name, i_boundary_key_index
+                    USING ERRCODE = '55000';
+            END IF;
         ELSE
             -- One traversal validates the index and yields both arrays; the
             -- helper's table checks and shape checks run once, not three times.

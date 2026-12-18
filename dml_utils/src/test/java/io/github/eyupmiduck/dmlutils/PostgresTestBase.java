@@ -125,7 +125,8 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
             .callerRole("dml_utils_caller")
             .routineRollbackDirectories(
                     "db/changelog/changes/functions-rollback",
-                    "db/changelog/changes/procedures-rollback")
+                    "db/changelog/changes/procedures-rollback",
+                    "db/changelog/changes/rollback")
             .triggerRollbackDirectories("db/changelog/changes/triggers-rollback")
             .roundTripSchemas("dml_utils", "dml_utils_lib", "dml_utils_data",
                     "dml_utils_fixtures", "ddl_utils", "ddl_utils_lib")
@@ -398,6 +399,54 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         List<String> copy = new ArrayList<>(values);
         Collections.sort(copy);
         return copy;
+    }
+
+    /**
+     * Wraps a SQL body in a dollar-quote tag that does not occur in the body.
+     *
+     * @param body the SQL body
+     * @return the dollar-quoted body
+     */
+    protected static String dollarQuoted(String body) {
+        String tag = "$body$";
+        int suffix = 0;
+        while (body.contains(tag)) {
+            tag = "$body" + suffix++ + "$";
+        }
+        return tag + body + tag;
+    }
+
+    /**
+     * Runs every cleanup action even when one fails. A cleanup failure is
+     * suppressed on the primary test failure when there is one; otherwise the
+     * first cleanup failure is thrown with later failures suppressed.
+     *
+     * @param primaryFailure the failure already being unwound, or null
+     * @param cleanups       the cleanup actions
+     * @throws Exception if a cleanup fails and there is no primary failure
+     */
+    protected static void runCleanups(Throwable primaryFailure, CleanupAction... cleanups)
+            throws Exception {
+        Throwable firstCleanupFailure = null;
+        for (CleanupAction cleanup : cleanups) {
+            try {
+                cleanup.run();
+            } catch (Exception | Error cleanupFailure) {
+                if (primaryFailure != null) {
+                    primaryFailure.addSuppressed(cleanupFailure);
+                } else if (firstCleanupFailure == null) {
+                    firstCleanupFailure = cleanupFailure;
+                } else {
+                    firstCleanupFailure.addSuppressed(cleanupFailure);
+                }
+            }
+        }
+        if (primaryFailure == null && firstCleanupFailure != null) {
+            if (firstCleanupFailure instanceof Exception exception) {
+                throw exception;
+            }
+            throw (Error) firstCleanupFailure;
+        }
     }
 
     /**
@@ -717,13 +766,15 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         // Append rather than overwrite: a row processed twice would then hold the
         // value twice, so an exact match proves each row was processed once
         // (which a plain assignment could not show). The literal is quoted by
-        // DSL.inline, so a value containing a quote cannot break the body.
-        dsl.execute("CREATE OR REPLACE FUNCTION public." + quoteIdentifier(functionName)
-                + "(p_a bigint, p_b text) RETURNS void LANGUAGE sql AS $$"
-                + " UPDATE " + schema(TEST_COMPOSITE_MIXED) + "."
+        // DSL.inline, and the body is wrapped in a dollar-quote tag that cannot
+        // occur in it, so neither quotes nor dollar-quote tags can break the body.
+        String body = "UPDATE " + schema(TEST_COMPOSITE_MIXED) + "."
                 + name(TEST_COMPOSITE_MIXED)
                 + " SET payload = coalesce(payload, '') || " + DSL.inline(value)
-                + " WHERE a = p_a AND b = p_b $$");
+                + " WHERE a = p_a AND b = p_b";
+        dsl.execute("CREATE OR REPLACE FUNCTION public." + quoteIdentifier(functionName)
+                + "(p_a bigint, p_b text) RETURNS void LANGUAGE sql AS "
+                + dollarQuoted(body));
     }
 
     /**
@@ -1225,7 +1276,7 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      */
     protected boolean processingLockHeld(long runId) {
         Long key = Routines.migrationRunProcessingLockKey(dsl.configuration(), runId);
-        return advisoryLockHeld(key);
+        return key != null && advisoryLockHeld(key);
     }
 
     /**
@@ -1280,37 +1331,43 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
-     * Counts sessions waiting on a two-int advisory lock key.
+     * Counts sessions in this database waiting on a two-int advisory lock key.
      *
-     * @param lockKey the advisory lock class id
+     * @param lockKey   the advisory lock class id
+     * @param secondKey the advisory lock object id
      * @return the waiter count
      */
-    protected int countAdvisoryLockWaiters(int lockKey) {
+    protected int countAdvisoryLockWaiters(int lockKey, int secondKey) {
         return dsl.fetchOne(
                 "SELECT count(*) FROM pg_catalog.pg_locks"
                         + " WHERE locktype = 'advisory' AND NOT granted"
-                        + " AND classid = ? AND objid = 4242",
-                lockKey).get(0, Integer.class);
+                        + " AND objsubid = 2"
+                        + " AND database = (SELECT oid FROM pg_catalog.pg_database"
+                        + "                 WHERE datname = pg_catalog.current_database())"
+                        + " AND classid = ? AND objid = ?",
+                lockKey, secondKey).get(0, Integer.class);
     }
 
     /**
-     * Waits until at least the expected number of sessions wait on a two-int
-     * advisory lock key.
+     * Waits until at least the expected number of sessions in this database wait
+     * on a two-int advisory lock key.
      *
-     * @param lockKey  the advisory lock class id
-     * @param expected the expected waiter count
+     * @param lockKey   the advisory lock class id
+     * @param secondKey the advisory lock object id
+     * @param expected  the expected waiter count
      * @throws InterruptedException if the wait is interrupted
      */
-    protected void awaitAdvisoryWaiters(int lockKey, int expected)
+    protected void awaitAdvisoryWaiters(int lockKey, int secondKey, int expected)
             throws InterruptedException {
         for (int attempt = 0; attempt < 400; attempt++) {
-            if (countAdvisoryLockWaiters(lockKey) >= expected) {
+            if (countAdvisoryLockWaiters(lockKey, secondKey) >= expected) {
                 return;
             }
             Thread.sleep(25);
         }
         org.junit.jupiter.api.Assertions.fail(
-                "expected " + expected + " waiters on advisory lock " + lockKey);
+                "expected " + expected + " waiters on advisory lock "
+                        + lockKey + ", " + secondKey);
     }
 
     /**
@@ -1371,9 +1428,30 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         }
         try {
             call.get(15, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            call.cancel(true);
+        } catch (java.util.concurrent.TimeoutException timeout) {
+            if (label != null) {
+                try {
+                    io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.cancelMigrationRun(
+                            dsl.configuration(), label);
+                } catch (RuntimeException ignoredCancel) {
+                    // Best effort cleanup.
+                }
+            }
+            call.cancel(true);
         } catch (Exception ignored) {
             call.cancel(true);
         }
+    }
+
+    /**
+     * A cleanup action that may throw a checked exception.
+     */
+    @FunctionalInterface
+    protected interface CleanupAction {
+        void run() throws Exception;
     }
 
     /**

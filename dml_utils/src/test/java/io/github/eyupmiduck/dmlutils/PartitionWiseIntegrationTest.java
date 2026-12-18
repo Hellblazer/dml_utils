@@ -247,9 +247,9 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
         run(PARTITIONED_RANGE, firstLabel, 2, 1, ChunkingStrategy.primary_key, null);
         assertNotNull(migrationRun(firstLabel).getCompletedAt());
 
-        executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
-                + " DETACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
         try {
+            executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
+                    + " DETACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
             executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
                     + " ATTACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID
                     + " FOR VALUES FROM (100) TO (200)");
@@ -264,7 +264,14 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
         String secondLabel = uniqueLabel("integration-detach-second");
         run(PARTITIONED_RANGE, secondLabel, 2, 1, ChunkingStrategy.primary_key, null);
 
-        assertNotNull(migrationRun(secondLabel).getCompletedAt());
+        long secondRunId = runId(secondLabel);
+        MigrationRunRecord secondRun = migrationRun(secondRunId);
+        assertNotNull(secondRun.getCompletedAt());
+        assertEquals(3, leaves(secondRunId).size(),
+                "the restored tree is snapshotted with every leaf attached");
+        for (MigrationRunLeafRecord leaf : leaves(secondRunId)) {
+            assertEquals("calculated", leaf.getState());
+        }
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
                 TEST_PARTITIONED_RANGE.PAYLOAD.ne("done")));
     }
@@ -299,9 +306,8 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
                     + " EXECUTE FUNCTION " + PARTITION_SCHEMA + ".fail_leaf_two()");
             assertSqlState("55000", () -> run(PARTITIONED_RANGE, label, 1));
         } finally {
-            executeAsOwner("DROP TRIGGER IF EXISTS fail_leaf_two"
-                    + " ON dml_utils_data.migration_boundary");
-            executeAsOwner("DROP FUNCTION IF EXISTS " + PARTITION_SCHEMA + ".fail_leaf_two()");
+            executeAsOwner("DROP FUNCTION IF EXISTS " + PARTITION_SCHEMA
+                    + ".fail_leaf_two() CASCADE");
         }
 
         List<MigrationRunLeafRecord> leaves = leaves(runId);

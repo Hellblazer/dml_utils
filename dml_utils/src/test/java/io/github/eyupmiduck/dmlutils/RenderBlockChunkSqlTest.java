@@ -1,8 +1,13 @@
 package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
 import org.jooq.exception.DataAccessException;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
+
+import java.sql.Connection;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -75,6 +80,15 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
                         "prepared and one-shot block render must agree: " + template);
             }
         }
+        assertEquals("INSERT INTO target (id, payload)"
+                        + " SELECT t.id, '<chunking_clause>; <driving_table>',"
+                        + " $$<driving_table>$$"
+                        + " FROM public.some_table t"
+                        + " WHERE ((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(10,0)'::tid))"
+                        + " /* keep <chunking_clause> */",
+                Routines.renderBlockChunkSql(dsl.configuration(), templates[1],
+                        PUBLIC_SCHEMA, "some_table", "t", 0L, 10L),
+                "tokens inside literals, dollar quotes and comments are preserved");
         assertEquals("SELECT 1", Routines.prepareBlockChunkSqlRender(dsl.configuration(), "SELECT 1"),
                 "a tokenless template is prepared unchanged");
     }
@@ -97,6 +111,12 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
         assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
                 dsl.configuration(), prepared, PUBLIC_SCHEMA, "some_table",
                 "t" + (char) 2, 0L, 10L));
+        assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
+                dsl.configuration(), prepared, "some" + (char) 1 + "_schema",
+                "some_table", "t", 0L, 10L));
+        assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
+                dsl.configuration(), prepared, "some" + (char) 2 + "_schema",
+                "some_table", "t", 0L, 10L));
         assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
                 dsl.configuration(), prepared, PUBLIC_SCHEMA, "some_table", "t", 10L, 10L));
         assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
@@ -128,49 +148,58 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
     }
 
     /**
-     * The block renderer no longer validates the template itself; validation is
-     * the worker's responsibility at setup (and explain callers validate before
-     * planning), so a tokenless template is rendered verbatim and the worker
-     * start rejects it with {@code 22023}.
+     * A tokenless template is rejected by the renderer itself (fail closed, as in
+     * the key-strategy renderer), while the worker also validates its setup so a
+     * stored template cannot render predicate-less DML.
      *
      * @throws Exception if the run setup or worker launch fails
      */
     @Test
     void validatesTheTemplateInTheWorkerNotTheRenderer() throws Exception {
-        assertEquals("SELECT 1", Routines.renderBlockChunkSql(dsl.configuration(),
-                        "SELECT 1", PUBLIC_SCHEMA, "some_table", "t", 0L, 10L),
-                "render_block_chunk_sql substitutes what it finds without validating the template");
+        assertSqlState("22023", () -> Routines.renderBlockChunkSql(dsl.configuration(),
+                "SELECT 1", PUBLIC_SCHEMA, "some_table", "t", 0L, 10L));
+        assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(dsl.configuration(),
+                "SELECT 1", PUBLIC_SCHEMA, "some_table", "t", 0L, 10L));
 
         long runId = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .populateMigrationBoundaries(dsl.configuration(), schema(), name(),
                         "bad-block-template-" + java.util.UUID.randomUUID(), TEMPLATE, 1, 1,
                         io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy.blocks,
                         "t", 0, null, false, 3, 1000, true);
-        dsl.update(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN)
+        int updated = dsl.update(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN)
                 .set(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN.SQL_TEXT,
                         "SELECT 1")
                 .where(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN.RUN_ID.eq(runId))
                 .execute();
+        assertEquals(1, updated, "the seeded run's template must be replaced");
         java.time.OffsetDateTime attempt = dsl.fetchOne(
                 "SELECT pg_catalog.clock_timestamp()").get(0, java.time.OffsetDateTime.class);
-        int coordinatorPid = dsl.fetchOne(
-                "SELECT pg_catalog.pg_backend_pid()").get(0, Integer.class);
-        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
-                .acquireMigrationRunProcessingLock(dsl.configuration(), runId);
-        try {
-            org.jooq.Record outcome = dsl.fetchOne(
-                    "SELECT has_error, sqlstate FROM public.pg_background_run(?::text)",
-                    "CALL dml_utils_lib.run_migration_worker("
-                            + "i_run_id => " + runId + ", "
-                            + "i_coordinator_pid => " + coordinatorPid + ", "
-                            + "i_attempt_started_at => '" + attempt + "'::timestamptz, "
-                            + "i_worker_no => 1)");
-            assertEquals(Boolean.TRUE, outcome.get("has_error", Boolean.class),
-                    "the worker rejects the tokenless blocks template");
-            assertEquals("22023", outcome.get("sqlstate", String.class));
-        } finally {
+        try (Connection launcherConnection = openTestConnection()) {
+            DSLContext launcher = DSL.using(launcherConnection, SQLDialect.POSTGRES);
+            launcher.execute("SET statement_timeout = '0'");
+            int coordinatorPid = launcher.fetchOne(
+                    "SELECT pg_catalog.pg_backend_pid()").get(0, Integer.class);
             io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
-                    .releaseMigrationRunProcessingLock(dsl.configuration(), runId);
+                    .acquireMigrationRunProcessingLock(launcher.configuration(), runId);
+            try {
+                org.jooq.Record outcome = launcher.fetchOne(
+                        "SELECT has_error, sqlstate FROM public.pg_background_run(?::text)",
+                        "CALL dml_utils_lib.run_migration_worker("
+                                + "i_run_id => " + runId + ", "
+                                + "i_coordinator_pid => " + coordinatorPid + ", "
+                                + "i_attempt_started_at => '" + attempt + "'::timestamptz, "
+                                + "i_worker_no => 1)");
+                assertEquals(Boolean.TRUE, outcome.get("has_error", Boolean.class),
+                        "the worker rejects the tokenless blocks template");
+                assertEquals("22023", outcome.get("sqlstate", String.class));
+            } finally {
+                io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                        .releaseMigrationRunProcessingLock(launcher.configuration(), runId);
+            }
+        } finally {
+            dsl.deleteFrom(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN)
+                    .where(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN.RUN_ID.eq(runId))
+                    .execute();
         }
     }
 
@@ -211,6 +240,8 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
                     PUBLIC_SCHEMA, "some_table", "t", 0L, 10L));
             assertSqlState("22023", () -> Routines.renderBlockChunkSql(dsl.configuration(),
                     TEMPLATE, PUBLIC_SCHEMA, "some" + sentinel + "_table", "t", 0L, 10L));
+            assertSqlState("22023", () -> Routines.renderBlockChunkSql(dsl.configuration(),
+                    TEMPLATE, "some" + sentinel + "_schema", "some_table", "t", 0L, 10L));
             assertSqlState("22023", () -> Routines.renderBlockChunkSql(dsl.configuration(),
                     TEMPLATE, PUBLIC_SCHEMA, "some_table", "t" + sentinel, 0L, 10L));
         }

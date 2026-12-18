@@ -5,6 +5,7 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.ExplainMigrat
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.ExplainMigrationChunksRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import org.jooq.Table;
+import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -82,7 +83,7 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
                 name(TEST_TIMESTAMPTZ_PK), 10, "t", ChunkingStrategy.primary_key, null, false, null);
 
         assertEquals(THREE_KINDS, planKinds(plans));
-        assertTrue(plans.get(1).getOSqlText().contains("'2026-01-01T00:00:00Z'::timestamptz"),
+        assertTrue(plans.get(1).getOSqlText().contains("'2026-01-01 00:00:00+00'::timestamptz"),
                 "the non-final chunk uses the synthetic timestamptz range");
         plans.forEach(plan -> assertEquals("ModifyTable", planNodeType(plan.getOPlan())));
     }
@@ -127,7 +128,7 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
         assertEquals(THREE_KINDS, planKinds(plans));
         assertTrue(plans.get(0).getOSqlText().contains("ORDER BY"),
                 "the boundary plan scans in key order");
-        assertTrue(plans.get(1).getOSqlText().contains("'2026-01-01T00:00:00Z'::timestamptz"),
+        assertTrue(plans.get(1).getOSqlText().contains("'2026-01-01 00:00:00+00'::timestamptz"),
                 "the non-final chunk uses the synthetic timestamptz range");
     }
 
@@ -260,8 +261,8 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
         String nonFinal = plans.get(1).getOSqlText();
         assertTrue(nonFinal.contains("t.a = '0'::bigint"),
                 "the predicate constrains the composite key column by column");
-        assertTrue(nonFinal.contains("'0'::bigint"), "the bigint position uses a bigint literal");
-        assertTrue(nonFinal.contains("'a'::text"), "the text position uses a text literal");
+        assertTrue(nonFinal.contains("t.b >= 'a'::text"),
+                "the text position uses a text literal bound to its column");
         assertTrue(plans.get(2).getOSqlText().contains("t.b <= "),
                 "the final composite chunk is inclusive");
     }
@@ -302,9 +303,12 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
                 .values(1L, "original")
                 .execute();
 
-        Routines.explainMigrationChunks(dsl.configuration(), TEMPLATE,
-                schema(TEST_BIGINT), name(TEST_BIGINT), 10, "t", ChunkingStrategy.primary_key, null, false, null);
+        List<ExplainMigrationChunksRecord> plans = Routines.explainMigrationChunks(
+                dsl.configuration(), TEMPLATE,
+                schema(TEST_BIGINT), name(TEST_BIGINT), 10, "t",
+                ChunkingStrategy.primary_key, null, false, null);
 
+        assertEquals(THREE_KINDS, planKinds(plans), "the read-only call still returns the plans");
         assertEquals(0, dsl.fetchCount(MIGRATION_RUN), "no run is created");
         assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY), "no boundary is written");
         assertEquals("original",
@@ -480,10 +484,13 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
                 .values(1L, "original")
                 .execute();
 
-        Routines.explainMigrationChunk(dsl.configuration(), TEMPLATE,
+        List<ExplainMigrationChunkRecord> plans = Routines.explainMigrationChunk(
+                dsl.configuration(), TEMPLATE,
                 schema(TEST_BIGINT), name(TEST_BIGINT),
-                new String[]{"0"}, new String[]{"10"}, false, "t", ChunkingStrategy.primary_key, null, false, null);
+                new String[]{"0"}, new String[]{"10"}, false, "t",
+                ChunkingStrategy.primary_key, null, false, null);
 
+        assertEquals(1, plans.size(), "the read-only call still returns the chunk plan");
         assertEquals(0, dsl.fetchCount(MIGRATION_RUN), "no run is created");
         assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY), "no boundary is written");
         assertEquals("original",
@@ -508,8 +515,13 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
 
             assertEquals(THREE_KINDS, planKinds(plans), table.getName());
             assertNotNull(plans.get(0).getOLeafSchemaName(), table.getName());
-            assertNotNull(plans.get(0).getOLeafName(), table.getName());
-            assertTrue(plans.get(0).getOSqlText().contains(plans.get(0).getOLeafName()),
+            String leafName = plans.get(0).getOLeafName();
+            assertNotNull(leafName, table.getName());
+            assertNotEquals(table.getName(), leafName,
+                    "the reported leaf of " + table.getName() + " is a child, not the parent");
+            assertTrue(leafName.startsWith(table.getName() + "_"),
+                    "the reported leaf of " + table.getName() + " is a storage leaf");
+            assertTrue(plans.get(0).getOSqlText().contains(leafName),
                     "the plan targets the selected leaf of " + table.getName());
         }
     }
@@ -525,13 +537,16 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
                 name(TEST_PARTITIONED_RANGE), 10, "t", ChunkingStrategy.primary_key, null,
                 true, null);
         assertEquals(1, first.get(0).getOLeafOrdinal());
+        assertEquals("test_partitioned_range_low", first.get(0).getOLeafName());
+        assertTrue(first.get(0).getOSqlText().contains("test_partitioned_range_low"));
 
         List<ExplainMigrationChunksRecord> second = Routines.explainMigrationChunks(
                 dsl.configuration(), TEMPLATE, schema(TEST_PARTITIONED_RANGE),
                 name(TEST_PARTITIONED_RANGE), 10, "t", ChunkingStrategy.primary_key, null,
                 true, 2);
         assertEquals(2, second.get(0).getOLeafOrdinal());
-        assertTrue(second.get(0).getOSqlText().contains(second.get(0).getOLeafName()));
+        assertEquals("test_partitioned_range_mid", second.get(0).getOLeafName());
+        assertTrue(second.get(0).getOSqlText().contains("test_partitioned_range_mid"));
     }
 
     /**
@@ -566,8 +581,8 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
                 "test_partitioned_range_ordered_key_idx", true, 1);
 
         assertEquals(THREE_KINDS, planKinds(plans));
-        assertNotNull(plans.get(0).getOLeafName());
-        assertTrue(plans.get(1).getOSqlText().contains(plans.get(0).getOLeafName()));
+        assertEquals("test_partitioned_range_low", plans.get(0).getOLeafName());
+        assertTrue(plans.get(1).getOSqlText().contains("test_partitioned_range_low"));
     }
 
     /**
@@ -582,8 +597,12 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
                 "test_partitioned_multi_ordered_key_idx", true, null);
 
         assertEquals(THREE_KINDS, planKinds(plans));
-        assertNotNull(plans.get(0).getOLeafName());
-        assertTrue(plans.get(0).getOSqlText().contains(plans.get(0).getOLeafName()));
+        String leafName = plans.get(0).getOLeafName();
+        assertNotNull(leafName);
+        assertNotEquals(TEST_PARTITIONED_MULTI.getName(), leafName);
+        assertTrue(leafName.startsWith(TEST_PARTITIONED_MULTI.getName() + "_"),
+                "the reported leaf is a storage leaf: " + leafName);
+        assertTrue(plans.get(0).getOSqlText().contains(leafName));
     }
 
     /**
@@ -599,7 +618,7 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
         assertEquals(THREE_KINDS, planKinds(plans));
         assertEquals(1, plans.get(0).getOLeafOrdinal());
         String leafName = plans.get(0).getOLeafName();
-        assertNotNull(leafName);
+        assertEquals("test_partitioned_range_low", leafName);
         assertTrue(plans.get(0).getOSqlText().contains(leafName),
                 "the boundary plan targets the selected leaf");
         assertTrue(plans.get(1).getOSqlText().contains(leafName)
@@ -613,14 +632,22 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
      */
     @Test
     void rejectsAnEmptyPartitionTree() {
-        assertSqlState("22023", () -> Routines.explainMigrationChunks(
-                dsl.configuration(), TEMPLATE, schema(TEST_PARTITIONED_EMPTY),
-                name(TEST_PARTITIONED_EMPTY), 10, "t", ChunkingStrategy.primary_key, null,
-                true, null));
-        assertSqlState("22023", () -> Routines.explainMigrationChunk(
-                dsl.configuration(), TEMPLATE, schema(TEST_PARTITIONED_EMPTY),
-                name(TEST_PARTITIONED_EMPTY), new String[]{"0"}, new String[]{"10"},
-                false, "t", ChunkingStrategy.primary_key, null, true, null));
+        DataAccessException chunksFailure = assertThrows(DataAccessException.class,
+                () -> Routines.explainMigrationChunks(
+                        dsl.configuration(), TEMPLATE, schema(TEST_PARTITIONED_EMPTY),
+                        name(TEST_PARTITIONED_EMPTY), 10, "t",
+                        ChunkingStrategy.primary_key, null, true, null));
+        assertEquals("22023", sqlState(chunksFailure));
+        assertTrue(chunksFailure.getMessage().contains("has no storage leaves"),
+                chunksFailure.getMessage());
+        DataAccessException chunkFailure = assertThrows(DataAccessException.class,
+                () -> Routines.explainMigrationChunk(
+                        dsl.configuration(), TEMPLATE, schema(TEST_PARTITIONED_EMPTY),
+                        name(TEST_PARTITIONED_EMPTY), new String[]{"0"}, new String[]{"10"},
+                        false, "t", ChunkingStrategy.primary_key, null, true, null));
+        assertEquals("22023", sqlState(chunkFailure));
+        assertTrue(chunkFailure.getMessage().contains("has no storage leaves"),
+                chunkFailure.getMessage());
     }
 
     /**
@@ -635,7 +662,8 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
 
         assertEquals(1, plans.size());
         assertEquals(1, plans.get(0).getOLeafOrdinal());
-        assertTrue(plans.get(0).getOSqlText().contains(plans.get(0).getOLeafName()));
+        assertEquals("test_partitioned_range_low", plans.get(0).getOLeafName());
+        assertTrue(plans.get(0).getOSqlText().contains("test_partitioned_range_low"));
     }
 
     /**
@@ -652,7 +680,8 @@ class ExplainMigrationChunksTest extends PostgresTestBase {
 
         assertEquals(1, plans.size());
         assertEquals(1, plans.get(0).getOLeafOrdinal());
-        assertTrue(plans.get(0).getOSqlText().contains(plans.get(0).getOLeafName()));
+        assertEquals("test_partitioned_range_low", plans.get(0).getOLeafName());
+        assertTrue(plans.get(0).getOSqlText().contains("test_partitioned_range_low"));
     }
 
     /**

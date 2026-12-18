@@ -101,6 +101,27 @@ class BuildBlockLeafBoundaryPopulationSqlTest extends PartitionTestBase {
     }
 
     /**
+     * A chunk size near the bigint maximum would overflow the old
+     * {@code block_count + chunk_size - 1} start-count expression; the safe form
+     * still yields one start at block 0 for the leaf.
+     */
+    @Test
+    void aHugeChunkSizeDoesNotOverflowTheStartCount() {
+        insertManyRows(0, 100);
+        long runId = populatePartitionWise("block-leaf-builder-huge", "test_partitioned_range",
+                TEMPLATE, ChunkingStrategy.blocks, 1, null);
+        int ordinal = leafOrdinal(runId, LOW);
+
+        dsl.execute(Routines.buildBlockLeafBoundaryPopulationSql(dsl.configuration(),
+                PARTITION_SCHEMA, LOW, runId, Long.MAX_VALUE, ordinal));
+
+        List<MigrationBoundaryRecord> boundaries = boundaries(runId);
+        assertEquals(1, boundaries.size(), "one start for the whole leaf");
+        assertEquals(0L, boundaries.getFirst().getBoundaryNo().longValue());
+        assertEquals(0L, boundaries.getFirst().getBoundaryId().getBigintValues()[0]);
+    }
+
+    /**
      * A leaf name that needs quoting survives the identifier round trip: the
      * builder embeds {@code format('%I.%I')} as a literal and the server resolves
      * it with {@code ::regclass}, so the space and embedded double quote stay part

@@ -21,4 +21,5 @@ run_build() {
         clean verify "$@"
 }
 
+maven_retry_require_github_settings_env
 maven_retry_run build "$@"

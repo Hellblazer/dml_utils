@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * Verifies {@code dml_utils_lib.boundary_key_pack_expression}: each key kind is
  * placed in its position-aligned migration_key array, unpopulated arrays are
- * NULL, and malformed or unsupported kind arrays are rejected with {@code 22023}.
+ * NULL, malformed or unsupported kind arrays are rejected with {@code 22023},
+ * and malformed array shapes or NULL elements fail the argument domain with
+ * {@code 23514}.
  */
 class BoundaryKeyPackExpressionTest extends PostgresTestBase {
 
@@ -119,22 +121,21 @@ class BoundaryKeyPackExpressionTest extends PostgresTestBase {
     }
 
     /**
-     * A NULL/empty/oversized kind array, a NULL kind and an unsupported kind are
-     * rejected.
+     * A NULL/empty/oversized kind array and an unsupported or wrongly cased kind
+     * are rejected.
      */
     @Test
     void rejectsBadKindArrays() {
         assertSqlState("22023", () -> pack(null));
         assertSqlState("22023", () -> pack(new String[]{}));
         assertSqlState("22023", () -> pack(new String[]{"bigint", "text", "uuid", "text", "bytea"}));
-        assertSqlState("23514", () -> pack(new String[]{null}));
         assertSqlState("22023", () -> pack(new String[]{"integer"}));
         assertSqlState("22023", () -> pack(new String[]{"BIGINT"}));
     }
 
     /**
-     * A NULL kind element is rejected by the argument domain before the body can
-     * fall through the kind chain with an empty value.
+     * A NULL kind element is rejected by the argument domain (23514) before the
+     * body's own NULL-kind guard (22023) can run.
      */
     @Test
     void rejectsANullKindElement() {

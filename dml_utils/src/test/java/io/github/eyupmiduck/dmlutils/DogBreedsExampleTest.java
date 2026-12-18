@@ -11,7 +11,6 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.MigrationRunSummary.MIGRATION_RUN_SUMMARY;
@@ -139,27 +138,30 @@ class DogBreedsExampleTest extends PostgresTestBase {
 
         // The terminal high-water boundary has no chunk to complete, so every
         // boundary must be completed or be the terminal one.
+        MigrationRunSummaryRecord summary = summaries.getFirst();
         List<MigrationBoundaryRecord> boundaries = dsl.selectFrom(MIGRATION_BOUNDARY)
                 .where(MIGRATION_BOUNDARY.RUN_ID.in(
                         dsl.select(MIGRATION_RUN.RUN_ID)
                                 .from(MIGRATION_RUN)
                                 .where(MIGRATION_RUN.LABEL.eq(label)
                                         .and(MIGRATION_RUN.ARCHIVED_AT.isNull()))))
+                .orderBy(MIGRATION_BOUNDARY.BOUNDARY_NO)
                 .fetch();
         int total = boundaries.size();
         assertTrue(total > 0, "the example stores chunk boundaries");
-        Set<Long> distinctNumbers = boundaries.stream()
-                .map(MigrationBoundaryRecord::getBoundaryNo)
-                .collect(Collectors.toSet());
-        assertEquals(total, distinctNumbers.size(),
-                "the boundary query has no duplicate boundary_no values");
-        long maxNo = distinctNumbers.stream()
-                .mapToLong(Long::longValue)
-                .max()
-                .orElse(0L);
-        assertTrue(boundaries.stream().allMatch(boundary ->
-                        boundary.getCompletedAt() != null
-                                || boundary.getBoundaryNo().longValue() == maxNo),
-                "every chunk boundary completed (the terminal boundary has no chunk)");
+        assertEquals(summary.getBoundaryCount().intValue(), total,
+                "the summary boundary_count matches the stored boundary rows");
+        long maxNo = boundaries.getLast().getBoundaryNo();
+        assertEquals(total - 1L, maxNo,
+                "boundary numbers are contiguous 0..maxNo");
+        assertNull(boundaries.getLast().getCompletedAt(),
+                "the terminal high-water boundary is incomplete");
+        for (int i = 0; i < total - 1; i++) {
+            MigrationBoundaryRecord boundary = boundaries.get(i);
+            assertEquals(i, boundary.getBoundaryNo().longValue(),
+                    "chunk boundary numbers are contiguous");
+            assertNotNull(boundary.getCompletedAt(),
+                    "chunk boundary " + i + " completed");
+        }
     }
 }

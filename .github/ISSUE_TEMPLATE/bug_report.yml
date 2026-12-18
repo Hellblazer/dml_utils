@@ -19,8 +19,8 @@ body:
       options:
         - label: I searched existing issues and could not find this bug.
           required: true
-        - label: I am running a supported PostgreSQL version (17, 18, or 19).
-          required: true
+        - label: I can reproduce this on a supported PostgreSQL version (17, 18, or 19), if available.
+          required: false
   - type: textarea
     id: what-happened
     attributes:

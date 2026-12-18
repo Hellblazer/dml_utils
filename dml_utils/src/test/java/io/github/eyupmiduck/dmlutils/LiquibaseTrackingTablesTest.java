@@ -18,7 +18,8 @@ class LiquibaseTrackingTablesTest extends TrackingTablesContract {
 
     /**
      * The schemas that must not hold Liquibase's generic tracking-table names:
-     * the application schemas plus the test-only fixture schema.
+     * the application schemas, {@code public} (Liquibase's historical default
+     * schema) and the test-only fixture schema.
      *
      * @return the application schemas
      */

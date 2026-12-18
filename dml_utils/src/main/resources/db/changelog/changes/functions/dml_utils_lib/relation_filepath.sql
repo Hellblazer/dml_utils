@@ -6,12 +6,14 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.relation_filepath(
     LANGUAGE plpgsql
     STABLE
     SECURITY INVOKER
+    SET search_path = pg_catalog, pg_temp
 AS
 $$
 DECLARE
-    l_relation regclass;
-    l_relkind  text;
-    l_filepath text;
+    l_relation   regclass;
+    l_relkind    text;
+    l_relpersist "char";
+    l_filepath   text;
 BEGIN
     -- Resolve the relation with the schema qualified explicitly, so the result
     -- does not depend on the caller's search_path.
@@ -26,8 +28,8 @@ BEGIN
     -- own (partitioned table, view, matview, foreign table). Returning that NULL
     -- would make assert_relation_filepath treat the run as a primary-key run and
     -- silently skip the heap-rewrite guard, so reject those kinds instead.
-    SELECT c.relkind::text
-    INTO l_relkind
+    SELECT c.relkind::text, c.relpersistence
+    INTO l_relkind, l_relpersist
     FROM pg_catalog.pg_class AS c
     WHERE c.oid = l_relation;
 
@@ -43,6 +45,11 @@ BEGIN
         RAISE EXCEPTION 'relation %.% has no physical heap (relkind %)',
             i_schema_name, i_table_name, l_relkind
             USING ERRCODE = '42809';
+    END IF;
+    IF l_relpersist = 't' THEN
+        RAISE EXCEPTION 'temporary relation %.% is not supported as a migration target',
+            i_schema_name, i_table_name
+            USING ERRCODE = '0A000';
     END IF;
 
     -- pg_relation_filepath returns the path relative to the data directory (for
@@ -66,8 +73,9 @@ $$;
 COMMENT ON FUNCTION dml_utils_lib.relation_filepath IS
     'Returns the pg_relation_filepath of the given plain table (its physical '
         'file, relative to the data directory), or raises undefined_table (42P01) '
-        'when it does not exist and wrong_object_type (42809) when the relation '
-        'has no heap of its own (partitioned table, view, matview, foreign table). '
+        'when it does not exist, feature_not_supported (0A000) for a temporary table, '
+        'and wrong_object_type (42809) when the relation has no heap of its own '
+        '(partitioned table, view, matview, foreign table). '
         'Used as the physical fingerprint of a block-chunked run: the filepath '
         'changes when the heap is rewritten. Fails closed (55000) if the relation is '
         'dropped while it is being read.';

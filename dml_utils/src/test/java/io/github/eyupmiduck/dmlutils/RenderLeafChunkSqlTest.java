@@ -44,7 +44,8 @@ class RenderLeafChunkSqlTest extends PostgresTestBase {
                 "the chunk should update the leaf: " + sql);
         assertFalse(sql.contains(SCHEMA + ".test_partitioned_range t"),
                 "the parent must not be the driving table");
-        assertTrue(sql.contains("t.id >= '1'::bigint"), "the range predicate should be rendered");
+        assertTrue(sql.contains("(t.id >= '1'::bigint AND t.id < '2'::bigint)"),
+                "the half-open range predicate should be rendered: " + sql);
     }
 
     /**
@@ -58,7 +59,8 @@ class RenderLeafChunkSqlTest extends PostgresTestBase {
 
         assertTrue(sql.startsWith("UPDATE " + SCHEMA + "." + leaf + " t "),
                 "the block chunk should update the leaf: " + sql);
-        assertTrue(sql.contains("ctid"), "the block predicate should be rendered");
+        assertTrue(sql.contains("((t.ctid) >= ('(0,0)'::tid) AND (t.ctid) < ('(1,0)'::tid))"),
+                "the half-open ctid range should be rendered: " + sql);
     }
 
     /**
@@ -141,9 +143,17 @@ class RenderLeafChunkSqlTest extends PostgresTestBase {
                 new String[]{"ctid"}, BLOCK_KEY_KINDS, 10L, ChunkingStrategy.blocks);
 
         assertEquals(3, plans.size());
-        for (ExplainChunkPlansRecord plan : plans) {
+        for (int i = 0; i < plans.size(); i++) {
+            ExplainChunkPlansRecord plan = plans.get(i);
             assertTrue(plan.getOSqlText().contains(SCHEMA + "." + leaf),
                     "every plan should target the leaf: " + plan.getOSqlText());
+            assertEquals("ModifyTable", planNodeType(plan.getOPlan()),
+                    "the plan should be a ModifyTable on the leaf: " + plan.getOPlan());
+            if (i > 0) {
+                assertFalse(plan.getOPlan().data().contains("\"Node Type\": \"Append\""),
+                        "the chunk plan must not append the parent's partitions: "
+                                + plan.getOPlan().data());
+            }
         }
     }
 

@@ -331,8 +331,8 @@ class PartitionWiseGuardTest extends PartitionTestBase {
     }
 
     /**
-     * Restores the range fixture's single-column primary key after a test changed
-     * or dropped it.
+     * Restores the range fixture's single-column primary key and payload
+     * nullability after a test changed or dropped it.
      *
      * @throws Exception if the owner-side DDL fails
      */
@@ -340,6 +340,8 @@ class PartitionWiseGuardTest extends PartitionTestBase {
         executeAsOwner("ALTER TABLE " + SCHEMA + "." + TABLE
                 + " DROP CONSTRAINT IF EXISTS test_partitioned_range_pkey");
         executeAsOwner("ALTER TABLE " + SCHEMA + "." + TABLE + " ADD PRIMARY KEY (id)");
+        executeAsOwner("ALTER TABLE " + SCHEMA + "." + TABLE
+                + " ALTER COLUMN payload DROP NOT NULL");
     }
 
     private String liveFilepath(String leafName) {

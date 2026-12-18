@@ -156,6 +156,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
 
             assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
             run.get(10, TimeUnit.SECONDS);
+            OffsetDateTime returnedAt = dbClock();
 
             MigrationRunRecord paused = migrationRun(runId);
             assertNotNull(paused.getPausedAt(), "the run is paused");
@@ -166,7 +167,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
             assertNotNull(interrupted.getRetryAfter(), "retry_after remains persisted");
             assertEquals(retryAfter, interrupted.getRetryAfter(),
                     "the persisted retry_after is the full backoff deadline");
-            assertTrue(dbClock().isBefore(retryAfter),
+            assertTrue(returnedAt.isBefore(retryAfter),
                     "the coordinator returned before the full backoff deadline");
 
             Routines.setMigrationRunRetries(dsl.configuration(), label, 3, 0);
@@ -220,6 +221,8 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
                     "the cancellation happened before the full backoff deadline");
             assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
                     "cancellation during backoff records no error row");
+            assertEquals(1L, sequenceValue(SEQ),
+                    "the cancelled boundary is not retried after cancellation");
         } finally {
             cleanUpRunCall(label, run);
         }
@@ -341,10 +344,12 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
      * @return the boundary record
      */
     private MigrationBoundaryRecord boundary(long runId, long boundaryNo) {
-        return dsl.selectFrom(MIGRATION_BOUNDARY)
+        MigrationBoundaryRecord boundary = dsl.selectFrom(MIGRATION_BOUNDARY)
                 .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
                 .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(boundaryNo))
                 .fetchOne();
+        assertNotNull(boundary, "boundary " + boundaryNo + " of run " + runId);
+        return boundary;
     }
 
     /**

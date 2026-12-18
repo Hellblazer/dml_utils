@@ -16,8 +16,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * Verifies {@code dml_utils_lib.build_chunk_boundary_literals}: boundary values
  * become typed SQL literals, the first differing column and its direction are
  * reported (text under the supplied collation), equal values report no
- * difference, and NULL, invalid or malformed values are rejected with
- * {@code 22023}.
+ * difference, invalid or malformed value arrays and unsupported kinds are
+ * rejected with {@code 22023}, and malformed column/kind domains or NULL kind
+ * elements are rejected with {@code 23514}.
  */
 class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
 
@@ -126,10 +127,10 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
 
         assertArrayEquals(new String[]{
                 "'00000000-0000-0000-0000-000000000001'::uuid",
-                "'2026-01-01T00:00:00Z'::timestamptz"}, result.getOStartLiterals());
+                "'2026-01-01 00:00:00+00'::timestamptz"}, result.getOStartLiterals());
         assertArrayEquals(new String[]{
                 "'00000000-0000-0000-0000-000000000002'::uuid",
-                "'2026-01-02T00:00:00Z'::timestamptz"}, result.getOEndLiterals());
+                "'2026-01-02 00:00:00+00'::timestamptz"}, result.getOEndLiterals());
         assertEquals(-1, result.getOFirstDifference());
         assertEquals(1, result.getOFirstDifferencePosition());
     }
@@ -201,7 +202,8 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
 
     /**
      * A NULL boundary value, an invalid literal for its kind and an unsupported
-     * or NULL kind are all rejected.
+     * kind are rejected with {@code 22023}; a NULL kind element fails the
+     * argument domain with {@code 23514}.
      */
     @Test
     void rejectsNullAndInvalidValues() {
@@ -264,12 +266,12 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
     }
 
     /**
-     * A collation whose schema needs quoting is accepted: quote_ident can emit
-     * {@code "MySchema".mycoll}, and rejecting that would fail a legitimate
+     * A collation whose name needs quoting is accepted: quote_ident emits
+     * {@code "en-x-icu"}, and rejecting a quoted name would fail a legitimate
      * catalog collation at render time.
      */
     @Test
-    void acceptsACollationQualifiedByAQuotedSchema() {
+    void acceptsACollationWithAQuotedName() {
         BuildChunkBoundaryLiterals result = literals(new String[]{"t.a"},
                 new String[]{"text"}, new String[]{"\"pg_catalog\".\"en-x-icu\""},
                 new String[]{"a"}, new String[]{"b"});
@@ -288,9 +290,12 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
     void comparesEqualityUnderTheColumnCollation() throws Exception {
         try (Connection owner = openOwnerConnection()) {
             DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
-            ownerDsl.execute("CREATE COLLATION dml_utils_fixtures.case_insensitive"
-                    + " (provider = icu, locale = 'und-u-ks-level1', deterministic = false)");
+            ownerDsl.execute(
+                    "DROP COLLATION IF EXISTS dml_utils_fixtures.case_insensitive");
+            Throwable failure = null;
             try {
+                ownerDsl.execute("CREATE COLLATION dml_utils_fixtures.case_insensitive"
+                        + " (provider = icu, locale = 'und-u-ks-level1', deterministic = false)");
                 BuildChunkBoundaryLiterals single = literals(new String[]{"t.a"},
                         new String[]{"text"},
                         new String[]{"dml_utils_fixtures.case_insensitive"},
@@ -307,9 +312,20 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
                 assertEquals(-1, composite.getOFirstDifference(),
                         "the equal text column is skipped, leaving the bigint");
                 assertEquals(2, composite.getOFirstDifferencePosition());
+            } catch (Exception | Error error) {
+                failure = error;
+                throw error;
             } finally {
-                ownerDsl.execute(
-                        "DROP COLLATION IF EXISTS dml_utils_fixtures.case_insensitive");
+                try {
+                    ownerDsl.execute(
+                            "DROP COLLATION IF EXISTS dml_utils_fixtures.case_insensitive");
+                } catch (Exception | Error cleanup) {
+                    if (failure != null) {
+                        failure.addSuppressed(cleanup);
+                    } else {
+                        throw cleanup;
+                    }
+                }
             }
         }
     }
@@ -326,7 +342,9 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
     }
 
     /**
-     * Non-1-D and non-1-based arrays are rejected through raw SQL.
+     * Non-1-D and non-1-based arrays are rejected through raw SQL: malformed
+     * column/kind domains raise {@code 23514}, while the plain value arrays keep
+     * their {@code 22023} shape check.
      */
     @Test
     void rejectsNonOneDimensionalArrays() {

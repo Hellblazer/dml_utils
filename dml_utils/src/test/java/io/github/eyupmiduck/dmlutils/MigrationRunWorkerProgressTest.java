@@ -216,8 +216,14 @@ class MigrationRunWorkerProgressTest extends PostgresTestBase {
                 .set(MIGRATION_RUN.TOTAL_ROWS_AFFECTED, 0L)
                 .where(MIGRATION_RUN.RUN_ID.eq(runId))
                 .execute();
+        dsl.update(MIGRATION_RUN_WORKER_PROGRESS)
+                .set(MIGRATION_RUN_WORKER_PROGRESS.ROWS_AFFECTED, 999L)
+                .where(MIGRATION_RUN_WORKER_PROGRESS.RUN_ID.eq(runId))
+                .and(MIGRATION_RUN_WORKER_PROGRESS.WORKER_PID.eq(0))
+                .execute();
         assertEquals(14L, runProgress(runId).getTotalRowsAffected(),
-                "progress ignores a finalized metadata counter that disagrees with shards");
+                "progress falls back to completed boundaries when finalized metadata and"
+                        + " shards disagree");
         assertEquals(3L, runSummary(label).getTotalChunksCompleted());
     }
 

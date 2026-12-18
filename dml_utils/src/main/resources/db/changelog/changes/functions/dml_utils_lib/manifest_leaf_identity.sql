@@ -52,5 +52,5 @@ $$;
 COMMENT ON FUNCTION dml_utils_lib.manifest_leaf_identity IS
     'Returns the stored identity of one partition-wise manifest leaf: chunk '
         'strategy, schema, name, OID, partition bound and blocks filepath. An '
-        'unknown run is undefined_object (P0002); a known run without that leaf is '
+        'unknown run is no_data_found (P0002); a known run without that leaf is '
         'object_not_in_prerequisite_state (55000).';

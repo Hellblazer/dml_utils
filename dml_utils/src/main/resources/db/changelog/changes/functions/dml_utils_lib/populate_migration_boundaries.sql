@@ -42,6 +42,11 @@ BEGIN
             i_chunk_by => i_chunk_by,
             i_boundary_key_index => i_boundary_key_index);
 
+    -- Keep every writer of migration_run.threads consistent: a direct call must
+    -- not persist a thread count the runner can never launch.
+    PERFORM dml_utils_lib.assert_threads_within_max_worker_processes(
+            i_threads => i_threads);
+
     PERFORM dml_utils_lib.assert_schema_exists(i_schema_name => i_schema_name);
     PERFORM dml_utils_lib.assert_table_exists(
             i_schema_name => i_schema_name,

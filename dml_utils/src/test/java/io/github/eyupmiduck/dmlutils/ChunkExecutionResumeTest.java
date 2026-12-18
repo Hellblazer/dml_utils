@@ -171,7 +171,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
 
             first = startRun(template, label);
             long runId = awaitRun(label);
-            awaitAdvisoryWaiters(lockKey, 1);
+            awaitAdvisoryWaiters(lockKey, 4242, 1);
             assertEquals(1L, completedChunkStarts(runId),
                     "chunk 0 completed before chunk 1 blocks");
             assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
@@ -231,7 +231,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             first = startRun(template, label);
             final CompletableFuture<Void> call = first;
             long runId = awaitRun(label);
-            awaitAdvisoryWaiters(lockKey, 1);
+            awaitAdvisoryWaiters(lockKey, 4242, 1);
             assertEquals(1L, completedChunkStarts(runId),
                     "chunk 0 completed before chunk 1 blocks");
 
@@ -293,11 +293,14 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             first = startRun(template, label);
             final CompletableFuture<Void> call = first;
             long runId = awaitRun(label);
-            awaitAdvisoryWaiters(lockKey, 1);
+            awaitAdvisoryWaiters(lockKey, 4242, 1);
             OffsetDateTime terminatedAt = dbClock();
             assertTrue(terminateBackend(coordinatorPid(label)),
                     "the coordinator backend accepted termination");
-            assertThrows(ExecutionException.class, () -> call.get(30, TimeUnit.SECONDS));
+            ExecutionException failure = assertThrows(ExecutionException.class,
+                    () -> call.get(30, TimeUnit.SECONDS));
+            assertEquals("57P01", sqlState(failure.getCause()),
+                    "the terminated coordinator reports admin_shutdown: " + failure.getCause());
             awaitProcessingLockReleased(runId);
 
             blocker.rollback();
@@ -359,7 +362,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             first = startRun(template, label);
             final CompletableFuture<Void> call = first;
             long runId = awaitRun(label);
-            awaitAdvisoryWaiters(lockKey, 1);
+            awaitAdvisoryWaiters(lockKey, 4242, 1);
             assertEquals(1L, completedChunkStarts(runId),
                     "chunk 0 completed before chunk 1 blocks");
             int workerPid = awaitWorkerPid(runId);

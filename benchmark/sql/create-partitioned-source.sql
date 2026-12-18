@@ -11,10 +11,39 @@
 -- with no whitespace.
 --
 -- The first key column defined by :pk_def must be named k1: it is the partition
--- key. :leaves must be between 1 and the number of distinct k1 values, and :rows
--- must be at least 1; setup.sh enforces both so this script cannot create an
--- empty fixture or a leaf with an empty range.
+-- key. :leaves must be between 1 and :k1_max (the number of distinct k1 values
+-- setup.sh computes), and :rows must be at least 1; setup.sh enforces both, and
+-- the guard below keeps the script safe when it is run directly.
 \set ON_ERROR_STOP on
+
+-- One transaction: a failure after the DROP leaves the previous fixture intact
+-- instead of a partially created table (see create-source.sql).
+BEGIN;
+
+-- Reject an empty fixture or an invalid leaf range before any DDL. psql does
+-- not substitute variables inside a dollar-quoted body, so pass the values
+-- through transaction-local settings.
+SELECT pg_catalog.set_config('benchmark.rows', :'rows', true);
+SELECT pg_catalog.set_config('benchmark.leaves', :'leaves', true);
+SELECT pg_catalog.set_config('benchmark.k1_max', :'k1_max', true);
+DO $guard$
+BEGIN
+    IF pg_catalog.current_setting('benchmark.rows')::bigint < 1 THEN
+        RAISE EXCEPTION 'rows must be at least 1: %',
+            pg_catalog.current_setting('benchmark.rows');
+    END IF;
+    IF pg_catalog.current_setting('benchmark.leaves')::bigint < 1 THEN
+        RAISE EXCEPTION 'leaves must be at least 1: %',
+            pg_catalog.current_setting('benchmark.leaves');
+    END IF;
+    IF pg_catalog.current_setting('benchmark.leaves')::bigint
+        > pg_catalog.current_setting('benchmark.k1_max')::bigint THEN
+        RAISE EXCEPTION 'leaves (%) must not exceed k1_max (%)',
+            pg_catalog.current_setting('benchmark.leaves'),
+            pg_catalog.current_setting('benchmark.k1_max');
+    END IF;
+END
+$guard$;
 
 CREATE SCHEMA IF NOT EXISTS :"schema";
 
@@ -83,4 +112,6 @@ FROM pg_catalog.pg_partition_tree(pg_catalog.format('%I.%I', :'schema', :'source
          JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
 WHERE leaf.isleaf
 \gexec
+
+COMMIT;
 

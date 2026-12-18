@@ -12,10 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
@@ -61,6 +58,34 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
     }
 
     /**
+     * Starts a primary-key run on a dedicated executor thread so concurrent
+     * coordinators do not depend on the common ForkJoinPool parallelism.
+     *
+     * @param executor    the executor running the coordinator
+     * @param template    the chunk template
+     * @param tableSchema the driving schema
+     * @param tableName   the driving table
+     * @param label       the run label
+     * @param chunkSize   the chunk size
+     * @param threads     the thread count
+     * @return the asynchronous call
+     */
+    private CompletableFuture<Void> startRun(ExecutorService executor, String template,
+                                             String tableSchema, String tableName,
+                                             String label, int chunkSize, int threads) {
+        return CompletableFuture.runAsync(() -> {
+            try (Connection connection = openTestConnection()) {
+                Routines.runMigrationChunks(
+                        DSL.using(connection, SQLDialect.POSTGRES).configuration(),
+                        template, tableSchema, tableName, label, chunkSize, threads, "t",
+                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
+            } catch (SQLException error) {
+                throw new CompletionException(error);
+            }
+        }, executor);
+    }
+
+    /**
      * Resets the fixture tables, migration metadata and slow probe functions
      * before each test.
      */
@@ -77,15 +102,18 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
     }
 
     /**
-     * Drops the slow probe functions and any calculation-blocking trigger after
-     * each test.
+     * Drops the slow probe functions and the owner-created calculation-blocking
+     * trigger and function after each test.
+     *
+     * @throws SQLException if the owner-side cleanup fails
      */
     @AfterEach
-    void dropProbes() {
+    void dropProbes() throws SQLException {
         dsl.execute("DROP FUNCTION IF EXISTS " + SLOW_FUNCTION);
         dsl.execute("DROP FUNCTION IF EXISTS " + SLOW_TEXT_FUNCTION);
-        dsl.execute("DROP TRIGGER IF EXISTS ce_calc_block ON dml_utils_data.migration_run_leaf");
-        dsl.execute("DROP FUNCTION IF EXISTS public.ce_calc_block()");
+        executeAsOwner("DROP TRIGGER IF EXISTS ce_calc_block"
+                + " ON dml_utils_data.migration_run_leaf");
+        executeAsOwner("DROP FUNCTION IF EXISTS public.ce_calc_block()");
     }
 
     /**
@@ -116,11 +144,13 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                 + " RETURNING id)"
                 + " SELECT public.ce_concurrency_slow(i.id) FROM inserted AS i";
 
-        CompletableFuture<Void> runA = startRun(templateA, schema(TEST_BIGINT),
-                name(TEST_BIGINT), labelA, 1, 2);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CompletableFuture<Void> runA = null;
         CompletableFuture<Void> runB = null;
         try {
-            runB = startRun(templateB, schema(TEST_TEXT),
+            runA = startRun(executor, templateA, schema(TEST_BIGINT),
+                    name(TEST_BIGINT), labelA, 1, 2);
+            runB = startRun(executor, templateB, schema(TEST_TEXT),
                     name(TEST_TEXT), labelB, 1, 2);
 
             long runAId = awaitRun(labelA);
@@ -137,7 +167,9 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                 }
                 Thread.sleep(20);
             }
-            assertTrue(bothRunning, "both runs had workers active at the same time");
+            assertTrue(bothRunning, "both runs had workers active at the same time: "
+                    + "runA workers=" + activeWorkers(runAId) + " done=" + runA.isDone()
+                    + ", runB workers=" + activeWorkers(runBId) + " done=" + runB.isDone());
 
             runA.get(30, TimeUnit.SECONDS);
             runB.get(30, TimeUnit.SECONDS);
@@ -169,6 +201,7 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
         } finally {
             cleanUpRunCall(labelB, runB);
             cleanUpRunCall(labelA, runA);
+            executor.shutdownNow();
         }
     }
 
@@ -273,7 +306,7 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                 }
             });
             awaitAdvisoryLockHeld(calcKey);
-            awaitAdvisoryWaiters(triggerKey, 1);
+            awaitAdvisoryWaiters(triggerKey, 4242, 1);
 
             String processLabel = uniqueLabel("calc-other-run");
             String template = "INSERT INTO dml_utils_fixtures.test_bigint_target (id)"

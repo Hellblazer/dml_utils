@@ -8,6 +8,7 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import liquibase.resource.ClassLoaderResourceAccessor;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +20,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static org.junit.jupiter.api.Assertions.*;
@@ -41,6 +44,24 @@ import static org.junit.jupiter.api.Assertions.*;
  * baseline is edited in place, then re-enabled after the replacement release.
  */
 class BaselineUpgradeTest extends UpgradeContract {
+
+    private static final List<String> CHANGED_ROUTINES = List.of(
+            "dml_utils.run_migration_chunks",
+            "dml_utils.run_function_over_table",
+            "dml_utils.set_migration_run_sleep_ms",
+            "dml_utils.pause_migration_run",
+            "dml_utils.resume_migration_run",
+            "dml_utils.set_migration_run_retries",
+            "dml_utils.migration_run_leaves",
+            "dml_utils.migration_run_progress",
+            "dml_utils.explain_migration_run_chunk",
+            "dml_utils.migration_run_summary",
+            "dml_utils.migration_boundaries",
+            "dml_utils_lib.resolve_migration_run",
+            "dml_utils_lib.populate_migration_boundaries",
+            "dml_utils_lib.complete_migration_boundary",
+            "dml_utils_lib.complete_migration_run",
+            "dml_utils_lib.reconcile_migration_run_progress");
 
     /**
      * The current revision, injected by the surefire configuration.
@@ -101,6 +122,40 @@ class BaselineUpgradeTest extends UpgradeContract {
         return procedures > 0 ? runSql(label, template) : oldRunSql(label, template);
     }
 
+    /**
+     * Runs the previous release's entry point, falling back to the other form
+     * when the preferred form does not accept this call signature (42883).
+     *
+     * @param owner     the connection to the previous-release database
+     * @param statement the caller-side statement
+     * @param label     the run label
+     * @param template  the chunk SQL template
+     * @return the SQLException the execution raised, or null if it succeeded
+     * @throws SQLException if the fallback run itself throws while executing
+     */
+    private static SQLException executePreviousRelease(Connection owner, Statement statement,
+                                                       String label, String template)
+            throws SQLException {
+        String preferred = previousRunSql(owner, label, template);
+        try {
+            statement.execute(preferred);
+            return null;
+        } catch (SQLException failure) {
+            if (!"42883".equals(failure.getSQLState())) {
+                return failure;
+            }
+            String fallback = preferred.equals(runSql(label, template))
+                    ? oldRunSql(label, template) : runSql(label, template);
+            try {
+                statement.execute(fallback);
+                return null;
+            } catch (SQLException fallbackFailure) {
+                fallbackFailure.addSuppressed(failure);
+                return fallbackFailure;
+            }
+        }
+    }
+
     private static String quote(String text) {
         return "'" + text.replace("'", "''") + "'";
     }
@@ -154,7 +209,9 @@ class BaselineUpgradeTest extends UpgradeContract {
     private static long scalar(Connection connection, String sql) throws SQLException {
         try (Statement statement = connection.createStatement();
              ResultSet rows = statement.executeQuery(sql)) {
-            rows.next();
+            if (!rows.next()) {
+                throw new SQLException("query returned no rows: " + sql);
+            }
             return rows.getLong(1);
         }
     }
@@ -185,7 +242,8 @@ class BaselineUpgradeTest extends UpgradeContract {
                 try (Connection caller = openTestConnection(database)) {
                     DSLContext callerDsl = DSL.using(caller, SQLDialect.POSTGRES);
                     Routines.runMigrationChunks(callerDsl.configuration(),
-                            "UPDATE <driving_table> SET payload = 'x' WHERE <chunking_clause>",
+                            "UPDATE <driving_table> SET payload = coalesce(payload, '') || 'x'"
+                                    + " WHERE <chunking_clause>",
                             "public", "upg_four", label, 2, 1, "t",
                             ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
                 }
@@ -233,23 +291,21 @@ class BaselineUpgradeTest extends UpgradeContract {
 
         // One input signature per changed routine: counting all rows together
         // cannot prove that (they could be distributed unevenly).
+        String routineFilter = CHANGED_ROUTINES.stream()
+                .map(routine -> "'" + routine + "'")
+                .collect(Collectors.joining(", "));
         var signatures = upgradeDsl().fetch(
                 "SELECT n.nspname, p.proname, count(*) AS signatures"
                         + " FROM pg_catalog.pg_proc AS p"
                         + " JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace"
-                        + " WHERE (n.nspname = 'dml_utils'"
-                        + "   AND p.proname IN ('run_migration_chunks', 'run_function_over_table',"
-                        + "                        'set_migration_run_sleep_ms', 'pause_migration_run',"
-                        + "                        'resume_migration_run', 'set_migration_run_retries',"
-                        + "                        'migration_run_leaves', 'migration_run_progress',"
-                        + "                        'explain_migration_run_chunk',"
-                        + "                        'migration_run_summary', 'migration_boundaries'))"
-                        + " OR (n.nspname = 'dml_utils_lib'"
-                        + "   AND p.proname IN ('resolve_migration_run', 'populate_migration_boundaries',"
-                        + "                        'complete_migration_boundary', 'complete_migration_run',"
-                        + "                        'reconcile_migration_run_progress'))"
+                        + " WHERE (n.nspname || '.' || p.proname) IN (" + routineFilter + ")"
                         + " GROUP BY n.nspname, p.proname");
-        assertEquals(16, signatures.size(), "every changed routine is present after upgrade");
+        Set<String> actualRoutines = signatures.stream()
+                .map(row -> row.get("nspname", String.class)
+                        + "." + row.get("proname", String.class))
+                .collect(Collectors.toSet());
+        assertEquals(Set.copyOf(CHANGED_ROUTINES), actualRoutines,
+                "every changed routine is present after upgrade");
         assertEquals(1, upgradeDsl().fetchOne(
                         "SELECT count(*) FROM pg_catalog.pg_class AS c"
                                 + " JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace"
@@ -267,25 +323,100 @@ class BaselineUpgradeTest extends UpgradeContract {
         for (String constraint : List.of("migration_run_ordered_key_shape_check",
                 "migration_run_primary_key_shape_check")) {
             var check = upgradeDsl().fetchOne(
-                    "SELECT convalidated, pg_catalog.pg_get_constraintdef(oid) AS definition"
+                    "SELECT convalidated"
                             + " FROM pg_catalog.pg_constraint"
                             + " WHERE conname = '" + constraint + "'"
                             + " AND conrelid = 'dml_utils_data.migration_run'::regclass");
             assertNotNull(check, "the upgraded " + constraint + " should exist");
             assertTrue(check.get("convalidated", Boolean.class),
                     "the upgraded " + constraint + " is validated");
-            assertTrue(check.get("definition", String.class).contains("'bytea'::text"),
-                    "the upgraded " + constraint + " admits bytea");
-            assertTrue(check.get("definition", String.class).contains("<= 4"),
-                    "the upgraded " + constraint + " admits four columns");
         }
-        assertEquals(5, upgradeDsl().fetchOne(
-                                "SELECT count(*) FROM pg_catalog.pg_attribute"
-                                        + " WHERE attrelid = (SELECT typrelid FROM pg_catalog.pg_type"
+        assertKeyShapeConstraintsAreBehavioral();
+        assertEquals(List.of("bigint_values:bigint[]", "text_values:text[]",
+                        "uuid_values:uuid[]", "timestamptz_values:timestamp with time zone[]",
+                        "bytea_values:bytea[]"),
+                upgradeDsl().fetch(
+                                "SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod)"
+                                        + " AS type_name"
+                                        + " FROM pg_catalog.pg_attribute AS a"
+                                        + " WHERE a.attrelid = (SELECT typrelid"
+                                        + " FROM pg_catalog.pg_type"
                                         + " WHERE oid = 'dml_utils_data.migration_key'::regtype)"
-                                        + " AND attnum > 0 AND NOT attisdropped")
-                        .get(0, Integer.class),
-                "the upgraded migration_key has the bytea attribute");
+                                        + " AND a.attnum > 0 AND NOT a.attisdropped"
+                                        + " ORDER BY a.attnum")
+                        .map(row -> row.get("attname", String.class)
+                                + ":" + row.get("type_name", String.class)),
+                "the upgraded migration_key has the expected attributes and types");
+    }
+
+    /**
+     * Proves the upgraded key-shape constraints admit bytea keys and reject
+     * five-column keys behaviorally instead of matching deparsed SQL text.
+     */
+    private void assertKeyShapeConstraintsAreBehavioral() {
+        String orderedLabel = "upgrade-ordered-bytea-" + UUID.randomUUID();
+        String primaryLabel = "upgrade-primary-bytea-" + UUID.randomUUID();
+        try (Connection owner = openOwnerConnection(upgradeDatabaseName())) {
+            DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
+            try {
+                ownerDsl.insertInto(MIGRATION_RUN)
+                        .set(MIGRATION_RUN.LABEL, orderedLabel)
+                        .set(MIGRATION_RUN.SQL_TEXT, "SELECT 1")
+                        .set(MIGRATION_RUN.CHUNK_SIZE, 1)
+                        .set(MIGRATION_RUN.THREADS, 1)
+                        .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "public")
+                        .set(MIGRATION_RUN.DRIVING_TABLE_NAME, "t")
+                        .set(MIGRATION_RUN.CHUNK_BY, ChunkingStrategy.ordered_key)
+                        .set(MIGRATION_RUN.ORDERED_KEY_INDEX, "ordered_idx")
+                        .set(MIGRATION_RUN.ORDERED_KEY_COLUMNS, new String[]{"k"})
+                        .set(MIGRATION_RUN.ORDERED_KEY_KINDS, new String[]{"bytea"})
+                        .execute();
+                ownerDsl.insertInto(MIGRATION_RUN)
+                        .set(MIGRATION_RUN.LABEL, primaryLabel)
+                        .set(MIGRATION_RUN.SQL_TEXT, "SELECT 1")
+                        .set(MIGRATION_RUN.CHUNK_SIZE, 1)
+                        .set(MIGRATION_RUN.THREADS, 1)
+                        .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "public")
+                        .set(MIGRATION_RUN.DRIVING_TABLE_NAME, "t")
+                        .set(MIGRATION_RUN.PRIMARY_KEY_COLUMNS, new String[]{"k"})
+                        .set(MIGRATION_RUN.PRIMARY_KEY_KINDS, new String[]{"bytea"})
+                        .execute();
+                assertThrows(DataAccessException.class, () -> ownerDsl.insertInto(MIGRATION_RUN)
+                                .set(MIGRATION_RUN.LABEL, "upgrade-ordered-five-" + UUID.randomUUID())
+                                .set(MIGRATION_RUN.SQL_TEXT, "SELECT 1")
+                                .set(MIGRATION_RUN.CHUNK_SIZE, 1)
+                                .set(MIGRATION_RUN.THREADS, 1)
+                                .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "public")
+                                .set(MIGRATION_RUN.DRIVING_TABLE_NAME, "t")
+                                .set(MIGRATION_RUN.CHUNK_BY, ChunkingStrategy.ordered_key)
+                                .set(MIGRATION_RUN.ORDERED_KEY_INDEX, "ordered_idx")
+                                .set(MIGRATION_RUN.ORDERED_KEY_COLUMNS,
+                                        new String[]{"k1", "k2", "k3", "k4", "k5"})
+                                .set(MIGRATION_RUN.ORDERED_KEY_KINDS,
+                                        new String[]{"bigint", "bigint", "bigint", "bigint", "bigint"})
+                                .execute(),
+                        "the ordered key shape constraint rejects five columns");
+                assertThrows(DataAccessException.class, () -> ownerDsl.insertInto(MIGRATION_RUN)
+                                .set(MIGRATION_RUN.LABEL, "upgrade-primary-five-" + UUID.randomUUID())
+                                .set(MIGRATION_RUN.SQL_TEXT, "SELECT 1")
+                                .set(MIGRATION_RUN.CHUNK_SIZE, 1)
+                                .set(MIGRATION_RUN.THREADS, 1)
+                                .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "public")
+                                .set(MIGRATION_RUN.DRIVING_TABLE_NAME, "t")
+                                .set(MIGRATION_RUN.PRIMARY_KEY_COLUMNS,
+                                        new String[]{"k1", "k2", "k3", "k4", "k5"})
+                                .set(MIGRATION_RUN.PRIMARY_KEY_KINDS,
+                                        new String[]{"bigint", "bigint", "bigint", "bigint", "bigint"})
+                                .execute(),
+                        "the primary key shape constraint rejects five columns");
+            } finally {
+                ownerDsl.deleteFrom(MIGRATION_RUN)
+                        .where(MIGRATION_RUN.LABEL.in(orderedLabel, primaryLabel))
+                        .execute();
+            }
+        } catch (SQLException failure) {
+            throw new AssertionError("upgrade owner connection failed", failure);
+        }
     }
 
     /**
@@ -317,11 +448,11 @@ class BaselineUpgradeTest extends UpgradeContract {
                 String label = "upgrade-resume-" + UUID.randomUUID();
                 try (Connection caller = openTestConnection(database);
                      Statement statement = caller.createStatement()) {
-                    SQLException failure = assertThrows(
-                            SQLException.class, () -> statement.execute(previousRunSql(owner, label,
-                                    "UPDATE <driving_table> SET payload = CASE WHEN t.id = 3"
-                                            + " THEN (t.id / (t.id - 3))::text ELSE 'x' END"
-                                            + " WHERE <chunking_clause>")));
+                    SQLException failure = executePreviousRelease(owner, statement, label,
+                            "UPDATE <driving_table> SET payload = CASE WHEN t.id = 3"
+                                    + " THEN (t.id / (t.id - 3))::text ELSE 'x' END"
+                                    + " WHERE <chunking_clause>");
+                    assertNotNull(failure, "the first run fails on id 3");
                     assertEquals("22012", failure.getSQLState(), "the first run fails on id 3: " + failure.getMessage());
                 }
                 assertEquals(1, scalar(owner, "SELECT count(*) FROM dml_utils_data.migration_boundary"

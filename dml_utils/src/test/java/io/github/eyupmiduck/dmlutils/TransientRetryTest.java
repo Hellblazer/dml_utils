@@ -4,7 +4,6 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
 import org.jooq.DSLContext;
-import org.jooq.Record;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
@@ -60,15 +59,8 @@ class TransientRetryTest extends PostgresTestBase {
         try {
             run.get(10, TimeUnit.SECONDS);
         } catch (TimeoutException timeout) {
-            run.cancel(true);
-            // Tests run one at a time, so a live run_migration_chunks backend is
-            // this test's coordinator; cancel it best-effort and wait for the
-            // connection to close.
-            for (Record row : dsl.fetch(
-                    "SELECT pid FROM pg_catalog.pg_stat_activity"
-                            + " WHERE query LIKE '%run_migration_chunks%'"
-                            + " AND pid <> pg_catalog.pg_backend_pid()")) {
-                Integer pid = row.get(0, Integer.class);
+            List<Integer> coordinatorPids = coordinatorBackends();
+            for (Integer pid : coordinatorPids) {
                 try {
                     cancelBackend(pid);
                 } catch (RuntimeException ignored) {
@@ -76,15 +68,54 @@ class TransientRetryTest extends PostgresTestBase {
                 }
             }
             try {
-                run.get(5, TimeUnit.SECONDS);
-            } catch (Exception ignored) {
-                // Best effort: the backend was asked to cancel; the failure below
-                // still reports the timeout.
+                run.get(15, TimeUnit.SECONDS);
+            } catch (ExecutionException expected) {
+                // The cancelled coordinator failing its CALL is expected cleanup.
+            } catch (TimeoutException stillRunning) {
+                for (Integer pid : coordinatorPids) {
+                    try {
+                        terminateBackend(pid);
+                    } catch (RuntimeException ignored) {
+                        // The backend may already be gone.
+                    }
+                }
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (!coordinatorBackends().isEmpty()) {
+                    if (System.nanoTime() > deadline) {
+                        timeout.addSuppressed(stillRunning);
+                        fail("the coordinator backend did not stop: " + timeout.getMessage(),
+                                timeout);
+                    }
+                    Thread.sleep(25);
+                }
+                try {
+                    run.get(10, TimeUnit.SECONDS);
+                } catch (ExecutionException expected) {
+                    // The terminated coordinator failing its CALL is expected cleanup.
+                } catch (TimeoutException impossible) {
+                    timeout.addSuppressed(impossible);
+                    fail("the coordinator task did not stop: " + timeout.getMessage(), timeout);
+                }
             }
             fail("the coordinator did not return: " + timeout.getMessage(), timeout);
         } catch (ExecutionException failure) {
             fail("the coordinator failed: " + failure.getCause(), failure);
         }
+    }
+
+    /**
+     * Returns the live {@code run_migration_chunks} coordinator backends in this
+     * test database, excluding the probing backend.
+     *
+     * @return the coordinator backend pids
+     */
+    private List<Integer> coordinatorBackends() {
+        return dsl.fetch(
+                        "SELECT pid FROM pg_catalog.pg_stat_activity"
+                                + " WHERE datname = pg_catalog.current_database()"
+                                + " AND query LIKE '%run_migration_chunks%'"
+                                + " AND pid <> pg_catalog.pg_backend_pid()")
+                .map(row -> row.get(0, Integer.class));
     }
 
     /**
@@ -249,27 +280,31 @@ class TransientRetryTest extends PostgresTestBase {
             }
         });
 
-        long runId = awaitFirstAttempt(label);
-        assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
-        awaitCoordinator(run);
+        try {
+            long runId = awaitFirstAttempt(label);
+            assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
+            awaitCoordinator(run);
 
-        assertNotNull(migrationRun(runId).getPausedAt(), "the run is paused");
-        assertNull(migrationRun(runId).getCompletedAt(), "the paused run is not complete");
-        assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
-                "a pause during backoff does not record an error");
-        assertEquals(1, dsl.fetchCount(MIGRATION_BOUNDARY,
-                        MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
-                                .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNull())
-                                .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
-                "the failed chunk boundary is still pending");
+            assertNotNull(migrationRun(runId).getPausedAt(), "the run is paused");
+            assertNull(migrationRun(runId).getCompletedAt(), "the paused run is not complete");
+            assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
+                    "a pause during backoff does not record an error");
+            assertEquals(1, dsl.fetchCount(MIGRATION_BOUNDARY,
+                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                                    .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
+                                    .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNull())
+                                    .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
+                    "the failed chunk boundary is still pending");
 
-        Routines.setMigrationRunRetries(dsl.configuration(), label, 3, 0);
-        assertEquals(runId, Routines.resumeMigrationRun(dsl.configuration(), label));
-        migrationRun(label, template("retry_once", "40P01"), 3, 0);
+            Routines.setMigrationRunRetries(dsl.configuration(), label, 3, 0);
+            assertEquals(runId, Routines.resumeMigrationRun(dsl.configuration(), label));
+            migrationRun(label, template("retry_once", "40P01"), 3, 0);
 
-        assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");
-        assertEquals(2L, lastProbeValue(), "the retry succeeds after the resume");
+            assertNotNull(migrationRun(runId).getCompletedAt(), "the resumed run completes");
+            assertEquals(2L, lastProbeValue(), "the retry succeeds after the resume");
+        } finally {
+            cleanUpRunCall(label, run);
+        }
     }
 
     /**
@@ -293,27 +328,31 @@ class TransientRetryTest extends PostgresTestBase {
             }
         });
 
-        long runId = awaitFirstAttempt(label);
-        awaitRetryBackoffWithBusyWorker(runId);
-        assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
-        awaitCoordinator(run);
+        try {
+            long runId = awaitFirstAttempt(label);
+            awaitRetryBackoffWithBusyWorker(runId);
+            assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
+            awaitCoordinator(run);
 
-        MigrationRunRecord record = migrationRun(runId);
-        assertNotNull(record.getPausedAt(), "the run is paused");
-        assertNull(record.getCompletedAt(), "the paused run is not complete");
-        assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
-                "the transient failure is not recorded while paused");
-        // Fixture assumption: chunk size 1 over ids 1..2 makes boundary 0 the
-        // failing id 1 and boundary 1 the slow id 2, which the second worker
-        // commits before the coordinator returns.
-        assertEquals(1, completedBoundaries(runId),
-                "the other in-flight chunk commits before the coordinator returns");
-        assertEquals(1, dsl.fetchCount(MIGRATION_BOUNDARY,
-                        MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
-                                .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNull())
-                                .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
-                "the failed chunk remains pending");
+            MigrationRunRecord record = migrationRun(runId);
+            assertNotNull(record.getPausedAt(), "the run is paused");
+            assertNull(record.getCompletedAt(), "the paused run is not complete");
+            assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
+                    "the transient failure is not recorded while paused");
+            // Fixture assumption: chunk size 1 over ids 1..2 makes boundary 0 the
+            // failing id 1 and boundary 1 the slow id 2, which the second worker
+            // commits before the coordinator returns.
+            assertEquals(1, completedBoundaries(runId),
+                    "the other in-flight chunk commits before the coordinator returns");
+            assertEquals(1, dsl.fetchCount(MIGRATION_BOUNDARY,
+                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                                    .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
+                                    .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNull())
+                                    .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNull())),
+                    "the failed chunk remains pending");
+        } finally {
+            cleanUpRunCall(label, run);
+        }
     }
 
     /**
@@ -337,24 +376,28 @@ class TransientRetryTest extends PostgresTestBase {
             }
         });
 
-        long runId = awaitFirstAttempt(label);
-        assertEquals(runId, Routines.cancelMigrationRun(dsl.configuration(), label));
-        awaitCoordinator(run);
+        try {
+            long runId = awaitFirstAttempt(label);
+            assertEquals(runId, Routines.cancelMigrationRun(dsl.configuration(), label));
+            awaitCoordinator(run);
 
-        assertNotNull(migrationRun(runId).getCancelledAt(), "the run is cancelled");
-        assertNull(migrationRun(runId).getCompletedAt(), "the cancelled run is not complete");
-        assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
-                "cancellation during backoff records no chunk error");
-        assertEquals(1L, dsl.fetchCount(MIGRATION_BOUNDARY,
-                        MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
-                                .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNotNull())
-                                .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNull())),
-                "the specific in-flight boundary 0 is marked cancelled, not completed");
-        assertEquals(0L, dsl.fetchCount(MIGRATION_BOUNDARY,
-                        MIGRATION_BOUNDARY.RUN_ID.eq(runId)
-                                .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNotNull())),
-                "no boundary completes after cancellation");
+            assertNotNull(migrationRun(runId).getCancelledAt(), "the run is cancelled");
+            assertNull(migrationRun(runId).getCompletedAt(), "the cancelled run is not complete");
+            assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
+                    "cancellation during backoff records no chunk error");
+            assertEquals(1L, dsl.fetchCount(MIGRATION_BOUNDARY,
+                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                                    .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
+                                    .and(MIGRATION_BOUNDARY.CANCELLED_AT.isNotNull())
+                                    .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNull())),
+                    "the specific in-flight boundary 0 is marked cancelled, not completed");
+            assertEquals(0L, dsl.fetchCount(MIGRATION_BOUNDARY,
+                            MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                                    .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNotNull())),
+                    "no boundary completes after cancellation");
+        } finally {
+            cleanUpRunCall(label, run);
+        }
     }
 
     /**
@@ -421,7 +464,8 @@ class TransientRetryTest extends PostgresTestBase {
      * @throws InterruptedException if the wait is interrupted
      */
     private void awaitRetryBackoffWithBusyWorker(long runId) throws InterruptedException {
-        for (int attempt = 0; attempt < 200; attempt++) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (true) {
             boolean backingOff = dsl.fetchExists(MIGRATION_BOUNDARY,
                     MIGRATION_BOUNDARY.RUN_ID.eq(runId)
                             .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(0L))
@@ -432,9 +476,11 @@ class TransientRetryTest extends PostgresTestBase {
             if (backingOff && otherStarted) {
                 return;
             }
+            if (System.nanoTime() > deadline) {
+                fail("the retry backoff and other in-flight worker did not both start");
+            }
             Thread.sleep(10);
         }
-        fail("the retry backoff and other in-flight worker did not both start");
     }
 
     /**

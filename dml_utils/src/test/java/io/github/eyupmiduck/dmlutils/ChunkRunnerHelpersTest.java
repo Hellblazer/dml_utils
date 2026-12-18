@@ -133,6 +133,8 @@ class ChunkRunnerHelpersTest extends PartitionTestBase {
                 .set(MIGRATION_RUN.CANCELLED_AT, OffsetDateTime.now())
                 .where(MIGRATION_RUN.RUN_ID.eq(runId))
                 .execute();
+        assertNotNull(Routines.sleepBetweenMigrationChunks(dsl.configuration(), runId, 0),
+                "zero delay must still report an already-cancelled run");
         assertNotNull(Routines.sleepBetweenMigrationChunks(dsl.configuration(), runId, 10));
     }
 

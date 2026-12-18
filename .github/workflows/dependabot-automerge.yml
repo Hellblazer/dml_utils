@@ -31,6 +31,8 @@ jobs:
     # The pull request's author is the trustworthy signal; github.actor is the
     # user who triggered this event and is spoofable.
     if: github.event.pull_request.user.login == 'dependabot[bot]'
-    uses: eyupmiduck/workflow_library/.github/workflows/dependabot-automerge.yml@2499e14a4533396c8318abecaa35dd2477be1f41 # main
+    # Pinned to workflow_library main; bump the SHA deliberately and keep it
+    # in step with the scripts/ submodule.
+    uses: eyupmiduck/workflow_library/.github/workflows/dependabot-automerge.yml@4024b26859149a01d211a94e814c69f0f5c73558 # workflow_library main (2026-12-16)
     with:
       grouped-only: true

@@ -12,7 +12,7 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.migration_chunk_render_inputs(
     OUT o_end_values text[],
     OUT o_is_final boolean
 )
-    RETURNS record
+    RETURNS SETOF record
     LANGUAGE plpgsql
     STABLE
     SECURITY INVOKER
@@ -108,6 +108,8 @@ BEGIN
         o_chunk_schema_name := i_default_schema_name;
         o_chunk_table_name := i_default_table_name;
     END IF;
+
+    RETURN NEXT;
 END;
 $$;
 

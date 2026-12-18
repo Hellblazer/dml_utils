@@ -99,7 +99,7 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
     }
 
     /**
-     * Clears the fixtures and drops the helper function between tests.
+     * Clears the three bytea fixtures between tests.
      */
     @BeforeEach
     void reset() {
@@ -203,8 +203,9 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
      * The literal is {@code pg_catalog.decode('<hex>', 'hex')} and the boundary
      * text is plain hex, so neither depends on {@code bytea_output} or
      * {@code standard_conforming_strings}: a session with {@code escape} output
-     * and string escapes enabled populates the same boundaries, renders the same
-     * SQL, and every row still lands in exactly one chunk.
+     * and, where the server still supports it (before PostgreSQL 19), string
+     * escapes enabled populates the same boundaries, renders the same SQL, and
+     * every row still lands in exactly one chunk.
      */
     @Test
     void rendersTheSameSqlUnderAnySessionStringSettings() throws SQLException {
@@ -217,6 +218,9 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
             DSLContext hostile = DSL.using(connection, SQLDialect.POSTGRES);
             if (tryDisableStandardConformingStrings(hostile)) {
                 hostile.execute("SET escape_string_warning = off");
+                assertEquals("off", hostile.fetchOne("SHOW standard_conforming_strings")
+                                .get(0, String.class),
+                        "the session really allows string escapes");
             }
             hostile.execute("SET bytea_output = 'escape'");
             assertEquals("escape", hostile.fetchOne("SHOW bytea_output").get(0, String.class));
@@ -280,8 +284,8 @@ class ByteaKeyTest extends ChunkRenderingTestBase {
 
             assertTrue(plan.contains("test_bytea_composite_pk_pkey"),
                     "the plan reads the primary-key index: " + plan);
-            assertTrue(plan.contains("Index Cond"), "the key predicate is an index condition: " + plan);
-            assertTrue(plan.contains("chash"), "the index condition covers the bytea column: " + plan);
+            assertTrue(plan.matches("(?s).*\"Index Cond\": \"[^\"]*chash[^\"]*\".*"),
+                    "the key predicate is an index condition on the bytea column: " + plan);
         }
     }
 

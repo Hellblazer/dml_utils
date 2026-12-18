@@ -31,19 +31,10 @@ for arg in "$@"; do
     esac
 done
 
-# Only ever remove resources in the benchmark namespace. The names come from
-# config.env/config.local.env, where a typo or copied override must not destroy
-# an unrelated container or data volume. ${VAR:-} keeps set -u from aborting with
-# a cryptic "unbound variable" before the guard can explain the problem.
-for _name in "${BENCH_CONTAINER:-}" "${BENCH_VOLUME:-}" "${BENCH_NETWORK:-}"; do
-    case "$_name" in
-        dml_utils_benchmark*) ;;
-        *)
-            echo "refusing to remove '$_name': not a benchmark resource" >&2
-            exit 1
-            ;;
-    esac
-done
+# Only ever remove resources in the benchmark namespace; the shared guard keeps
+# setup.sh and teardown.sh in lockstep and uses ${VAR:-} so set -u does not abort
+# with a cryptic "unbound variable" before it can explain the problem.
+bench_validate_resource_names || exit 1
 
 command -v docker >/dev/null 2>&1 || {
     echo "docker is required but was not found on PATH" >&2
@@ -58,37 +49,35 @@ docker info >/dev/null 2>&1 || {
 
 status=0
 
-if docker container inspect "$BENCH_CONTAINER" >/dev/null 2>&1; then
-    if docker rm -f "$BENCH_CONTAINER" >/dev/null; then
-        echo "removed container $BENCH_CONTAINER" >&2
+# Remove directly rather than inspect-then-remove: a concurrent teardown or
+# setup --refresh can remove the resource between the two calls. Only Docker's
+# "no such"/"not found" diagnostic means the resource was already absent; any
+# other failure (daemon unreachable, volume in use, permission denied) keeps
+# status non-zero and reports the underlying message.
+remove_resource() {
+    _rr_kind="$1"
+    _rr_name="$2"
+    shift 2
+    if _rr_error="$(docker "$@" 2>&1)"; then
+        echo "removed $_rr_kind $_rr_name" >&2
     else
-        echo "failed to remove container $BENCH_CONTAINER" >&2
-        status=1
+        _rr_lower="$(printf '%s' "$_rr_error" | tr 'A-Z' 'a-z')"
+        case "$_rr_lower" in
+            *"no such"*|*"not found"*)
+                echo "$_rr_kind $_rr_name was not present" >&2
+                ;;
+            *)
+                echo "failed to remove $_rr_kind $_rr_name: $_rr_error" >&2
+                status=1
+                ;;
+        esac
+        unset _rr_lower
     fi
-else
-    echo "container $BENCH_CONTAINER was not present" >&2
-fi
+    unset _rr_kind _rr_name _rr_error
+}
 
-if docker volume inspect "$BENCH_VOLUME" >/dev/null 2>&1; then
-    if docker volume rm "$BENCH_VOLUME" >/dev/null; then
-        echo "removed volume $BENCH_VOLUME" >&2
-    else
-        echo "failed to remove volume $BENCH_VOLUME" >&2
-        status=1
-    fi
-else
-    echo "volume $BENCH_VOLUME was not present" >&2
-fi
-
-if docker network inspect "$BENCH_NETWORK" >/dev/null 2>&1; then
-    if docker network rm "$BENCH_NETWORK" >/dev/null; then
-        echo "removed network $BENCH_NETWORK" >&2
-    else
-        echo "failed to remove network $BENCH_NETWORK" >&2
-        status=1
-    fi
-else
-    echo "network $BENCH_NETWORK was not present" >&2
-fi
+remove_resource container "$BENCH_CONTAINER" rm -f "$BENCH_CONTAINER"
+remove_resource volume "$BENCH_VOLUME" volume rm "$BENCH_VOLUME"
+remove_resource network "$BENCH_NETWORK" network rm "$BENCH_NETWORK"
 
 exit "$status"

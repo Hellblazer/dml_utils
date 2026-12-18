@@ -104,11 +104,16 @@ class TerminalLeafForRunTest extends PartitionTestBase {
         assertEquals(last.getLeafName(), terminal.getOLeafName());
         assertEquals(PARTITIONED_RANGE_MID, terminal.getOLeafName(),
                 "the high rows live in the middle leaf");
+        assertNotNull(last.getTerminalBoundaryId(),
+                "the non-empty leaf should carry a stored terminal boundary");
         assertArrayEquals(last.getTerminalBoundaryId().getBigintValues(),
                 terminal.getOBigintValues());
         assertEquals(150L, terminal.getOBigintValues()[0].longValue(),
                 "the returned value is the leaf's stored high-water key");
         assertNull(terminal.getOTextValues());
+        assertNull(terminal.getOUuidValues());
+        assertNull(terminal.getOTimestamptzValues());
+        assertNull(terminal.getOByteaValues());
     }
 
     /**
@@ -131,5 +136,6 @@ class TerminalLeafForRunTest extends PartitionTestBase {
         assertNull(terminal.getOTextValues());
         assertNull(terminal.getOUuidValues());
         assertNull(terminal.getOTimestamptzValues());
+        assertNull(terminal.getOByteaValues());
     }
 }

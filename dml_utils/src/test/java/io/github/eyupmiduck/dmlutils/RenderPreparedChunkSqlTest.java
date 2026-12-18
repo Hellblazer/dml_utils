@@ -2,10 +2,11 @@ package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.PrepareChunkSqlRender;
+import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies {@code dml_utils_lib.render_prepared_chunk_sql}: it renders one chunk
@@ -25,6 +26,23 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
     private static final char CLAUSE_SENTINEL = 2;
     private static final String TEMPLATE =
             "UPDATE <driving_table> SET processed = true WHERE <chunking_clause>";
+
+    /**
+     * Asserts the SQLSTATE and that the server error message includes the expected
+     * rule description.
+     *
+     * @param state       the expected SQLSTATE
+     * @param messagePart the substring expected in the error message
+     * @param action      the call under test
+     */
+    private static void assertSqlStateAndMessage(String state, String messagePart,
+                                                 Executable action) {
+        DataAccessException failure = assertThrows(DataAccessException.class, action);
+        assertEquals(state, sqlState(failure), failure.getMessage());
+        assertTrue(failure.getMessage() != null && failure.getMessage().contains(messagePart),
+                () -> "expected message containing '" + messagePart + "': "
+                        + failure.getMessage());
+    }
 
     /**
      * Two different chunks rendered from the same prepared context produce the
@@ -72,11 +90,11 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
 
         assertEquals(
                 "UPDATE public.src t SET processed = true"
-                        + " WHERE (t.created_at = '2026-01-01T00:00:00+00'::timestamptz"
+                        + " WHERE (t.created_at = '2026-01-01 00:00:00+00'::timestamptz"
                         + " AND t.id >= '1'::bigint"
-                        + " OR t.created_at > '2026-01-01T00:00:00+00'::timestamptz"
-                        + " AND t.created_at < '2026-01-02T00:00:00+00'::timestamptz"
-                        + " OR t.created_at = '2026-01-02T00:00:00+00'::timestamptz"
+                        + " OR t.created_at > '2026-01-01 00:00:00+00'::timestamptz"
+                        + " AND t.created_at < '2026-01-02 00:00:00+00'::timestamptz"
+                        + " OR t.created_at = '2026-01-02 00:00:00+00'::timestamptz"
                         + " AND t.id < '5'::bigint)",
                 rendered);
     }
@@ -91,8 +109,10 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
                 dsl.configuration(), TEMPLATE, "public", "src", "t",
                 new String[]{"created_at"}, new String[]{"timestamptz"});
 
-        assertSqlState("22023", () -> renderPrepared(prepared, new String[]{"timestamptz"},
-                new String[]{"not-a-date"}, new String[]{"2026-01-02T00:00:00+00"}, false));
+        assertSqlStateAndMessage("22023", "is not a valid timestamptz",
+                () -> renderPrepared(prepared, new String[]{"timestamptz"},
+                        new String[]{"not-a-date"},
+                        new String[]{"2026-01-02T00:00:00+00"}, false));
     }
 
     /**
@@ -102,11 +122,12 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
      */
     @Test
     void rejectsATemplateWithoutTheClausePlaceholder() {
-        assertSqlState("22023", () -> Routines.renderPreparedChunkSql(
-                dsl.configuration(), "UPDATE public.src t SET processed = true",
-                "public", "src", "t",
-                new String[]{"t.a"}, new String[]{"bigint"}, new String[]{null},
-                new String[]{"1"}, new String[]{"2"}, false));
+        assertSqlStateAndMessage("22023", "missing the chunking-clause placeholder",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), "UPDATE public.src t SET processed = true",
+                        "public", "src", "t",
+                        new String[]{"t.a"}, new String[]{"bigint"}, new String[]{null},
+                        new String[]{"1"}, new String[]{"2"}, false));
     }
 
     /**
@@ -116,12 +137,38 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
      */
     @Test
     void rejectsATemplateWithoutTheDrivingTablePlaceholder() {
-        assertSqlState("22023", () -> Routines.renderPreparedChunkSql(
-                dsl.configuration(),
-                "UPDATE public.src t SET processed = true WHERE " + CLAUSE_SENTINEL,
-                "public", "src", "t",
-                new String[]{"t.a"}, new String[]{"bigint"}, new String[]{null},
-                new String[]{"1"}, new String[]{"2"}, false));
+        assertSqlStateAndMessage("22023", "missing the driving-table placeholder",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(),
+                        "UPDATE public.src t SET processed = true WHERE " + CLAUSE_SENTINEL,
+                        "public", "src", "t",
+                        new String[]{"t.a"}, new String[]{"bigint"}, new String[]{null},
+                        new String[]{"1"}, new String[]{"2"}, false));
+    }
+
+    /**
+     * Pins the production sentinel values to the constants used by the tests, so
+     * a sentinel change cannot turn the missing-placeholder test into a pass for
+     * the wrong reason.
+     */
+    @Test
+    void pinsTheProductionPlaceholderSentinels() {
+        PrepareChunkSqlRender prepared = Routines.prepareChunkSqlRender(
+                dsl.configuration(), TEMPLATE, "public", "src", "t",
+                new String[]{"a"}, new String[]{"bigint"});
+        String driving = dsl.fetchOne("SELECT pg_catalog.chr(1)").get(0, String.class);
+        String clause = dsl.fetchOne("SELECT pg_catalog.chr(2)").get(0, String.class);
+        assertEquals("UPDATE " + driving + " SET processed = true WHERE " + clause,
+                prepared.getOTemplate(),
+                "prepare_chunk_sql_render emits the chr(1)/chr(2) sentinels");
+        String rendered = Routines.renderPreparedChunkSql(dsl.configuration(),
+                "UPDATE " + driving + " SET processed = true WHERE " + clause,
+                "public", "src", "t", new String[]{"t.a"}, new String[]{"bigint"},
+                new String[]{null}, new String[]{"1"}, new String[]{"2"}, false);
+        assertEquals("UPDATE public.src t SET processed = true"
+                        + " WHERE (t.a >= '1'::bigint AND t.a < '2'::bigint)",
+                rendered,
+                "a template built from pg_catalog.chr(1)/chr(2) renders");
     }
 
     /**
@@ -135,10 +182,11 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
                 dsl.configuration(), TEMPLATE, "public", "src", "t",
                 new String[]{"a"}, new String[]{"bigint"});
 
-        assertSqlState("22023", () -> Routines.renderPreparedChunkSql(
-                dsl.configuration(), prepared.getOTemplate(), "public", "src", "other",
-                prepared.getOColumnNames(), new String[]{"bigint"},
-                prepared.getOKeyCollations(), new String[]{"1"}, new String[]{"2"}, false));
+        assertSqlStateAndMessage("22023", "is not a single identifier qualified with alias",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), prepared.getOTemplate(), "public", "src", "other",
+                        prepared.getOColumnNames(), new String[]{"bigint"},
+                        prepared.getOKeyCollations(), new String[]{"1"}, new String[]{"2"}, false));
     }
 
     /**
@@ -152,16 +200,18 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
                 dsl.configuration(), TEMPLATE, "public", "src", "t",
                 new String[]{"a"}, new String[]{"bigint"});
 
-        assertSqlState("22023", () -> Routines.renderPreparedChunkSql(
-                dsl.configuration(), prepared.getOTemplate(), "public", "src", "t",
-                new String[]{"t.a OR true --"}, new String[]{"bigint"}, new String[]{null},
-                new String[]{"1"}, new String[]{"2"}, false));
+        assertSqlStateAndMessage("22023", "is not a single identifier qualified with alias",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), prepared.getOTemplate(), "public", "src", "t",
+                        new String[]{"t.a OR true --"}, new String[]{"bigint"},
+                        new String[]{null}, new String[]{"1"}, new String[]{"2"}, false));
         // Under a linguistic collation [a-z] would also match A-Z; the producer
         // always quotes an uppercase name, so the unquoted form is rejected.
-        assertSqlState("22023", () -> Routines.renderPreparedChunkSql(
-                dsl.configuration(), prepared.getOTemplate(), "public", "src", "t",
-                new String[]{"t.Abc"}, new String[]{"bigint"}, new String[]{null},
-                new String[]{"1"}, new String[]{"2"}, false));
+        assertSqlStateAndMessage("22023", "is not a single identifier qualified with alias",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), prepared.getOTemplate(), "public", "src", "t",
+                        new String[]{"t.Abc"}, new String[]{"bigint"}, new String[]{null},
+                        new String[]{"1"}, new String[]{"2"}, false));
     }
 
     /**
@@ -200,20 +250,47 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
     }
 
     /**
-     * A schema, table or alias containing a reserved substitution character is
-     * rejected before the substitution.
+     * A schema, table or alias containing a reserved substitution character, or
+     * a boundary value whose rendered clause contains one, is rejected before the
+     * substitution.
      */
     @Test
-    void rejectsAnIdentifierWithASentinelCharacter() {
+    void rejectsAnIdentifierOrClauseWithASentinelCharacter() {
         PrepareChunkSqlRender prepared = Routines.prepareChunkSqlRender(
                 dsl.configuration(), TEMPLATE, "public", "src", "t",
                 new String[]{"a"}, new String[]{"bigint"});
 
-        assertSqlState("22023", () -> Routines.renderPreparedChunkSql(
-                dsl.configuration(), prepared.getOTemplate(), "public",
-                "src" + DRIVING_TABLE_SENTINEL, "t",
-                prepared.getOColumnNames(), new String[]{"bigint"},
-                prepared.getOKeyCollations(), new String[]{"1"}, new String[]{"2"}, false));
+        assertSqlStateAndMessage("22023", "contains a reserved substitution character",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), prepared.getOTemplate(), "public",
+                        "src" + DRIVING_TABLE_SENTINEL, "t",
+                        prepared.getOColumnNames(), new String[]{"bigint"},
+                        prepared.getOKeyCollations(), new String[]{"1"}, new String[]{"2"},
+                        false));
+        assertSqlStateAndMessage("22023", "contains a reserved substitution character",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), prepared.getOTemplate(),
+                        "public" + DRIVING_TABLE_SENTINEL, "src", "t",
+                        prepared.getOColumnNames(), new String[]{"bigint"},
+                        prepared.getOKeyCollations(), new String[]{"1"}, new String[]{"2"},
+                        false));
+        assertSqlStateAndMessage("22023", "contains a reserved substitution character",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), prepared.getOTemplate(), "public", "src",
+                        "t" + DRIVING_TABLE_SENTINEL,
+                        prepared.getOColumnNames(), new String[]{"bigint"},
+                        prepared.getOKeyCollations(), new String[]{"1"}, new String[]{"2"},
+                        false));
+
+        PrepareChunkSqlRender textPrepared = Routines.prepareChunkSqlRender(
+                dsl.configuration(), TEMPLATE, "public", "src", "t",
+                new String[]{"a"}, new String[]{"text"});
+        assertSqlStateAndMessage("22023", "the chunking clause contains a reserved",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), textPrepared.getOTemplate(), "public", "src", "t",
+                        textPrepared.getOColumnNames(), new String[]{"text"},
+                        textPrepared.getOKeyCollations(),
+                        new String[]{"a" + CLAUSE_SENTINEL}, new String[]{"b"}, false));
     }
 
     /**
@@ -226,8 +303,9 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
                 dsl.configuration(), TEMPLATE, "public", "src", "t",
                 new String[]{"a"}, new String[]{"bigint"});
 
-        assertSqlState("22023", () -> renderPrepared(prepared, new String[]{"bigint"},
-                new String[]{"2"}, new String[]{"1"}, false));
+        assertSqlStateAndMessage("22023", "must be less than the end boundary",
+                () -> renderPrepared(prepared, new String[]{"bigint"},
+                        new String[]{"2"}, new String[]{"1"}, false));
     }
 
     /**
@@ -239,8 +317,10 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
                 dsl.configuration(), TEMPLATE, "public", "src", "t",
                 new String[]{"a", "b"}, new String[]{"bigint", "text"});
 
-        assertSqlState("22023", () -> renderPrepared(prepared, new String[]{"bigint", "text"},
-                new String[]{"1"}, new String[]{"2", "y"}, false));
+        assertSqlStateAndMessage("22023",
+                "one-dimensional, 1-based, same-length and non-empty",
+                () -> renderPrepared(prepared, new String[]{"bigint", "text"},
+                        new String[]{"1"}, new String[]{"2", "y"}, false));
     }
 
     /**
@@ -253,14 +333,21 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
                 dsl.configuration(), TEMPLATE, "public", "src", "t",
                 new String[]{"a", "b"}, new String[]{"text", "text"});
 
-        assertSqlState("22023", () -> Routines.renderPreparedChunkSql(
-                dsl.configuration(), prepared.getOTemplate(), "public", "src", "t",
-                prepared.getOColumnNames(), new String[]{"text", "text"}, null,
-                new String[]{"a", "x"}, new String[]{"b", "y"}, false));
-        assertSqlState("22023", () -> Routines.renderPreparedChunkSql(
-                dsl.configuration(), prepared.getOTemplate(), "public", "src", "t",
-                prepared.getOColumnNames(), new String[]{"text", "text"},
-                new String[]{null}, new String[]{"a", "x"}, new String[]{"b", "y"}, false));
+        assertSqlStateAndMessage("22023",
+                "key collations must be a one-dimensional, 1-based array aligned with the"
+                        + " column names",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), prepared.getOTemplate(), "public", "src", "t",
+                        prepared.getOColumnNames(), new String[]{"text", "text"}, null,
+                        new String[]{"a", "x"}, new String[]{"b", "y"}, false));
+        assertSqlStateAndMessage("22023",
+                "key collations must be a one-dimensional, 1-based array aligned with the"
+                        + " column names",
+                () -> Routines.renderPreparedChunkSql(
+                        dsl.configuration(), prepared.getOTemplate(), "public", "src", "t",
+                        prepared.getOColumnNames(), new String[]{"text", "text"},
+                        new String[]{null}, new String[]{"a", "x"}, new String[]{"b", "y"},
+                        false));
     }
 
     private String renderPrepared(PrepareChunkSqlRender prepared, String[] kinds,

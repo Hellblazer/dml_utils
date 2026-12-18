@@ -12,9 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
@@ -108,9 +106,11 @@ class ArchiveMigrationRunTest extends PostgresTestBase {
         String label = uniqueLabel("archive-race");
         long original = populateSingleRelation(label, "SELECT 1", 1);
 
+        ExecutorService executor = Executors.newSingleThreadExecutor();
         try (Connection holder = openOwnerConnection()) {
             holder.setAutoCommit(false);
             DSLContext holderDsl = DSL.using(holder, SQLDialect.POSTGRES);
+            CompletableFuture<Long> blocked = null;
             try {
                 // Hold the original run's row lock so the concurrent archive
                 // blocks before it can cancel or update anything.
@@ -120,14 +120,14 @@ class ArchiveMigrationRunTest extends PostgresTestBase {
                         .forUpdate()
                         .fetchOne();
 
-                CompletableFuture<Long> blocked = CompletableFuture.supplyAsync(() -> {
+                blocked = CompletableFuture.supplyAsync(() -> {
                     try (Connection archive = openOwnerConnection()) {
                         return Routines.archiveMigrationRun(
                                 DSL.using(archive, SQLDialect.POSTGRES).configuration(), label);
                     } catch (SQLException error) {
                         throw new CompletionException(error);
                     }
-                });
+                }, executor);
                 awaitArchiveLockWait();
 
                 // The holder archives the old run and creates a fresh one with
@@ -149,7 +149,19 @@ class ArchiveMigrationRunTest extends PostgresTestBase {
                         "the recreated run stays uncancelled");
             } finally {
                 holder.rollback();
+                if (blocked != null && !blocked.isDone()) {
+                    try {
+                        // The rollback released the row lock, so the background
+                        // call can finish; wait it out so it cannot keep
+                        // touching the database after this test returns.
+                        blocked.get(30, TimeUnit.SECONDS);
+                    } catch (Exception ignored) {
+                        // The assertion that already failed is the one to report.
+                    }
+                }
             }
+        } finally {
+            executor.shutdownNow();
         }
     }
 

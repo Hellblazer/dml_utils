@@ -9,8 +9,31 @@
 --
 -- Run by benchmark/setup.sh with :schema, :source_table, :rows, :index and
 -- :leaves set. The :index variable must stay on one line: a psql variable is
--- only substituted when the name follows the colon with no whitespace.
+-- only substituted when the name follows the colon with no whitespace. :rows
+-- and :leaves must both be at least 1 (guarded below so direct use is safe too).
 \set ON_ERROR_STOP on
+
+-- One transaction: a failure after the DROP leaves the previous fixture intact
+-- instead of a partially created table (see create-source.sql).
+BEGIN;
+
+-- Reject an empty fixture or empty leaf set before any DDL. psql does not
+-- substitute variables inside a dollar-quoted body, so pass the values through
+-- transaction-local settings.
+SELECT pg_catalog.set_config('benchmark.rows', :'rows', true);
+SELECT pg_catalog.set_config('benchmark.leaves', :'leaves', true);
+DO $guard$
+BEGIN
+    IF pg_catalog.current_setting('benchmark.rows')::bigint < 1 THEN
+        RAISE EXCEPTION 'rows must be at least 1: %',
+            pg_catalog.current_setting('benchmark.rows');
+    END IF;
+    IF pg_catalog.current_setting('benchmark.leaves')::bigint < 1 THEN
+        RAISE EXCEPTION 'leaves must be at least 1: %',
+            pg_catalog.current_setting('benchmark.leaves');
+    END IF;
+END
+$guard$;
 
 CREATE SCHEMA IF NOT EXISTS :"schema";
 
@@ -85,4 +108,6 @@ FROM pg_catalog.pg_partition_tree(pg_catalog.format('%I.%I', :'schema', :'source
          JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
 WHERE leaf.isleaf
 \gexec
+
+COMMIT;
 

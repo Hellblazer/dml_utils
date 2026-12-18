@@ -11,6 +11,10 @@ DECLARE
     l_calculated_at timestamptz;
     l_outcome       public.pg_background_run_result;
 BEGIN
+    -- Pre-checks and the post-worker effect verification run in separate READ
+    -- COMMITTED statements; reject a stricter isolation caller.
+    PERFORM dml_utils_lib.assert_read_committed();
+
     SELECT run.cancelled_at, run.boundaries_calculated_at
     INTO l_cancelled_at, l_calculated_at
     FROM dml_utils_data.migration_run AS run
@@ -53,9 +57,24 @@ BEGIN
                 'END $finalizer$',
             i_run_id, i_run_id));
 
-    IF NOT l_outcome.completed OR l_outcome.has_error THEN
+    -- A worker killed without an outcome (for example by transaction_timeout)
+    -- reports completed = true, has_error = false and finished_at = NULL. Check
+    -- the outcome NULL-safely and also verify the autonomous worker's effect:
+    -- an error-free return without boundaries_calculated_at is still a failure.
+    IF l_outcome.completed IS NOT TRUE
+        OR l_outcome.has_error IS NOT FALSE
+        OR NOT EXISTS (SELECT 1
+                       FROM dml_utils_data.migration_run AS run
+                       WHERE run.run_id = i_run_id
+                         AND run.boundaries_calculated_at IS NOT NULL)
+    THEN
         RAISE EXCEPTION 'finalizing run % failed: %', i_run_id,
-            COALESCE(l_outcome.error_message, 'the finalizer worker did not complete')
+            COALESCE(l_outcome.error_message,
+                     CASE
+                         WHEN l_outcome.has_error IS FALSE AND l_outcome.completed IS TRUE
+                             THEN 'the finalizer worker ended without an outcome'
+                         ELSE 'the finalizer worker did not complete'
+                         END)
             USING ERRCODE = COALESCE(l_outcome.sqlstate, '55000');
     END IF;
 END;
@@ -65,4 +84,7 @@ COMMENT ON FUNCTION dml_utils_lib.finalize_calculated_run IS
     'Finalizes a partition-wise run after every leaf is calculated: re-checks '
         'the live tree against the manifest and writes the terminal boundary and '
         'totals in an autonomous worker transaction. A cancelled or already '
-        'finalized run is left untouched.';
+        'finalized run is left untouched. Requires READ COMMITTED and a caller '
+        'with no uncommitted leaf/run changes or held migration_run row lock '
+        '(which would make the outer pre-check and the worker disagree or block '
+        'the worker).';

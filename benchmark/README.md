@@ -154,14 +154,14 @@ Open `results/lhorner_laptop_oct_2026/3_col_pk/report.md`. It contains:
   regenerated after changing `BENCH_ROWS` or the fixtures divides older rows by
   the current size),
 - the **hardware and PostgreSQL settings** captured on this machine,
-- a **results table per strategy, key and chunk size**, one row per thread value,
-  with the number of chunks, the `rows/chunk` and `blocks/chunk` averages, the mean
-  range-calculation time, the mean chunk-run time, the mean total, and the speedup
-  relative to the lowest thread value,
-- a **chart per strategy, key and chunk size**
-  (`report-<strategy>[-partitioned]-<chunk_size>-<pk_columns>.svg`, generated
-  next to the page) of the mean total time against the thread count, embedded in
-  the page.
+- a **results table per strategy, chunk unit, key and chunk size**, one row per
+  thread value, with the number of chunks, the `rows/chunk` and `blocks/chunk`
+  averages, the mean range-calculation time, the mean chunk-run time, the mean
+  total, and the speedup relative to the lowest thread value,
+- a **chart per strategy, chunk unit, key and chunk size**
+  (`report-<strategy>[-partitioned]-<chunk_unit>-<chunk_size>-<pk_columns>[-workload-<name>].svg`,
+  generated next to the page) of the mean total time against the thread count,
+  embedded in the page.
 
 The raw per-run data is `results/lhorner_laptop_oct_2026/3_col_pk/benchmark.csv` (one row per measured
 run, tagged with the strategy and chunk unit); `results/lhorner_laptop_oct_2026/3_col_pk/hardware.txt`,
@@ -343,6 +343,7 @@ personal overrides in a gitignored `config.local.env` (copy
 | `BENCH_SQL_TEMPLATE`                      | empty                                         | optional template override applied to every strategy instead of the default INSERT         |
 | `BENCH_WORKLOAD`                          | `insert`                                      | workload name recorded in the CSV/report; `noop` selects the near-free preset              |
 | `BENCH_COLLECT_STATS`                     | `0`                                           | `1` collects planning, WAL and horizon statistics into `BENCH_STATS_CSV`                   |
+| `BENCH_CHUNK_QUERY_PATTERN`               | empty                                         | optional SQL `LIKE` pattern selecting the chunk statements in `pg_stat_statements`         |
 | `BENCH_SAMPLER_DB`                        | `postgres`                                    | sampler database; must differ from `BENCH_DB` so sampler queries stay out of plan stats    |
 | `BENCH_STATS_CSV`                         | `benchmark-stats.csv`                         | filename of the optional statistics CSV                                                    |
 | `BENCH_ORDERED_SQL`                       | INSERT into the ordered target                | the ordered-key workload                                                                   |
@@ -392,7 +393,7 @@ so compare those two by `rows/chunk`; each uses its own source/target shape.
 partitioned fixture; see [Partition-wise runs](#partition-wise-runs).
 `run.sh` records the strategy, chunk unit, partition-wise flag and workload in
 each CSV row, and `report.sh` reports them separately (one table and chart per
-strategy, key, chunk size, flag and workload).
+strategy, chunk unit, key, chunk size, flag and workload).
 
 ## The benchmark database
 
@@ -494,7 +495,7 @@ benchmark/
   sql/create-partitioned-ordered-source.sql  hash-partitioned ordered source
   results/                generated: benchmark.csv, benchmark-stats.csv (when
                           stats are collected), report.md,
-                          report-<strategy>[-partitioned]-<chunk_size>-<pk_columns>[-workload-<name>].svg,
+                          report-<strategy>[-partitioned]-<chunk_unit>-<chunk_size>-<pk_columns>[-workload-<name>].svg,
                           dataset.txt, ...
 ```
 

@@ -40,7 +40,7 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
      */
     @BeforeEach
     void reset() {
-        dsl.truncate(TEST_PARTITIONED_RANGE).execute();
+        resetRunsAndRange();
     }
 
     /**
@@ -86,19 +86,18 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
     }
 
     /**
-     * A leaf whose tail was deleted after calculation is processed against its
-     * stored high-water snapshot, so an empty/regressed leaf does not abort the
-     * run.
+     * A leaf emptied after calculation is processed against its stored high-water
+     * snapshot, so an emptied/regressed leaf does not abort the run.
      */
     @Test
-    void terminalSnapshotSurvivesTailDeletion() {
+    void terminalSnapshotSurvivesEmptyingTheLeaf() {
         insertRangeRows(0L, 1L, 2L, 100L, 101L, 200L, 201L, 202L);
-        String label = uniqueLabel("partition-wise-delete-tail");
+        String label = uniqueLabel("partition-wise-empty-leaf");
         long runId = populate(PARTITIONED_RANGE, label, 2, ChunkingStrategy.primary_key, null, true);
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .calculateMigrationRunBoundaries(dsl.configuration(), runId);
 
-        // The low leaf's rows disappear between calculation and processing.
+        // The low leaf is emptied between calculation and processing.
         dsl.deleteFrom(TEST_PARTITIONED_RANGE)
                 .where(TEST_PARTITIONED_RANGE.ID.lt(100L))
                 .execute();
@@ -152,7 +151,10 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
         assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
                         TEST_PARTITIONED_RANGE.PAYLOAD.eq("done")),
                 "no chunk should run after cancellation");
-        for (MigrationBoundaryRecord boundary : boundaries(runId)) {
+        List<MigrationBoundaryRecord> cancelled = boundaries(runId);
+        assertFalse(cancelled.isEmpty(),
+                "the leaf should have committed at least one boundary before cancellation");
+        for (MigrationBoundaryRecord boundary : cancelled) {
             assertNull(boundary.getCompletedAt());
             assertNotNull(boundary.getCancelledAt(),
                     "the leaf's committed starts should be cancelled");
@@ -172,19 +174,19 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
                 ChunkingStrategy.primary_key, null, true);
         int blockKey = java.util.concurrent.ThreadLocalRandom.current()
                 .nextInt(1, Integer.MAX_VALUE);
-        executeAsOwner("CREATE OR REPLACE FUNCTION dml_utils_fixtures.dml_block_leaf_claim()"
-                + " RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
-                + " PERFORM pg_catalog.pg_advisory_xact_lock(" + blockKey + ", 4242);"
-                + " RETURN NEW; END $$");
-        executeAsOwner("DROP TRIGGER IF EXISTS dml_block_leaf_claim"
-                + " ON dml_utils_data.migration_run_leaf");
-        executeAsOwner("CREATE TRIGGER dml_block_leaf_claim BEFORE UPDATE"
-                + " ON dml_utils_data.migration_run_leaf FOR EACH ROW"
-                + " WHEN (NEW.run_id = " + runId + " AND NEW.state = 'calculating')"
-                + " EXECUTE FUNCTION dml_utils_fixtures.dml_block_leaf_claim()");
 
         CompletableFuture<Void> call = null;
         try {
+            executeAsOwner("CREATE OR REPLACE FUNCTION dml_utils_fixtures.dml_block_leaf_claim()"
+                    + " RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+                    + " PERFORM pg_catalog.pg_advisory_xact_lock(" + blockKey + ", 4242);"
+                    + " RETURN NEW; END $$");
+            executeAsOwner("DROP TRIGGER IF EXISTS dml_block_leaf_claim"
+                    + " ON dml_utils_data.migration_run_leaf");
+            executeAsOwner("CREATE TRIGGER dml_block_leaf_claim BEFORE UPDATE"
+                    + " ON dml_utils_data.migration_run_leaf FOR EACH ROW"
+                    + " WHEN (NEW.run_id = " + runId + " AND NEW.state = 'calculating')"
+                    + " EXECUTE FUNCTION dml_utils_fixtures.dml_block_leaf_claim()");
             try (Connection blocker = openTestConnection();
                  Statement blockerStatement = blocker.createStatement()) {
                 blocker.setAutoCommit(false);
@@ -352,9 +354,9 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
                 ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000, true);
         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.calculateMigrationRunBoundaries(dsl.configuration(), runId);
 
-        executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
-                + " DETACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
         try {
+            executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
+                    + " DETACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
             assertSqlState("55000", () -> run(PARTITIONED_RANGE, label, 2, true));
         } finally {
             restoreMidPartition();
@@ -378,9 +380,9 @@ class PartitionWiseRunnerTest extends PartitionTestBase {
                 dsl.configuration(), PARTITION_SCHEMA, PARTITIONED_RANGE, label, TEMPLATE, 2, 1,
                 ChunkingStrategy.primary_key, "t", 0, null, true, 3, 1000, true);
 
-        executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
-                + " DETACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
         try {
+            executeAsOwner("ALTER TABLE " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE
+                    + " DETACH PARTITION " + PARTITION_SCHEMA + "." + PARTITIONED_RANGE_MID);
             assertSqlState("55000", () -> run(PARTITIONED_RANGE, label, 2, true));
         } finally {
             restoreMidPartition();

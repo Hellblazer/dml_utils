@@ -164,11 +164,13 @@ class MigrationMaintenanceTest extends PostgresTestBase {
         assertNotNull(Routines.archiveMigrationRun(dsl.configuration(), label));
 
         // Simulate the boundary a worker had claimed when the run was cancelled:
-        // cancel marks the unclaimed ones, leaving this one pending.
+        // cancel marks the unclaimed ones, leaving the claimed chunk start pending
+        // with its trailing boundary after it.
         dsl.insertInto(MIGRATION_BOUNDARY)
                 .columns(MIGRATION_BOUNDARY.RUN_ID, MIGRATION_BOUNDARY.BOUNDARY_NO,
                         MIGRATION_BOUNDARY.BOUNDARY_ID)
                 .values(runId, 99L, new MigrationKeyRecord(new Long[]{99L}, null, null, null, null))
+                .values(runId, 100L, new MigrationKeyRecord(new Long[]{100L}, null, null, null, null))
                 .execute();
 
         assertEquals(0, Routines.deleteArchivedMigrationRuns(dsl.configuration(), label, 1000),
@@ -206,6 +208,10 @@ class MigrationMaintenanceTest extends PostgresTestBase {
 
         assertEquals(2, deleted, "both archived runs for label-a should be deleted");
         assertEquals(0, runCount("maint-label-a"), "label-a's archived runs should be gone");
+        assertEquals(0, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(firstA)),
+                "label-a's archived errors should be cascaded");
+        assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY, MIGRATION_BOUNDARY.RUN_ID.eq(firstA)),
+                "label-a's archived boundaries should be cascaded");
         assertEquals(2, runCount("maint-label-b"), "label-b's runs should remain");
         assertEquals(1, dsl.fetchCount(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(activeB)),
                 "another label's error should survive");
@@ -259,22 +265,18 @@ class MigrationMaintenanceTest extends PostgresTestBase {
     void migrationRunSummaryReportsCompletedAndArchivedState() {
         String label = "maint-summary-done";
         long runId = populateRun(label, 2, 1, 2, 3, 4);
-        // Complete every boundary, advance the run counter and finish the run:
-        // completed_at requires the completed counter to cover total_chunks.
         OffsetDateTime runStarted = migrationRun(runId).getStartedAt();
         assertNotNull(runStarted, "the populated run records its start");
-        OffsetDateTime started = OffsetDateTime.parse("2020-01-01T00:00:00Z");
-        dsl.update(MIGRATION_BOUNDARY)
-                .set(MIGRATION_BOUNDARY.STARTED_AT, started)
-                .set(MIGRATION_BOUNDARY.COMPLETED_AT, OffsetDateTime.now())
-                .set(MIGRATION_BOUNDARY.ROWS_AFFECTED, 0L)
-                .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
-                .execute();
-        dsl.update(MIGRATION_RUN)
-                .set(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED, MIGRATION_RUN.TOTAL_CHUNKS)
-                .set(MIGRATION_RUN.COMPLETED_AT, OffsetDateTime.now())
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .execute();
+        // Complete the two chunk starts through the real helper, finalize the
+        // run through completeMigrationRun, then archive it.
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .completeMigrationBoundary(dsl.configuration(), runId, 0L,
+                        OffsetDateTime.now(), 0L);
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .completeMigrationBoundary(dsl.configuration(), runId, 1L,
+                        OffsetDateTime.now(), 0L);
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .completeMigrationRun(dsl.configuration(), runId);
         Routines.archiveMigrationRun(dsl.configuration(), label);
 
         List<MigrationRunSummaryRecord> summaries = Routines.migrationRunSummary(
@@ -283,8 +285,13 @@ class MigrationMaintenanceTest extends PostgresTestBase {
         MigrationRunSummaryRecord summary = summaries.get(0);
 
         assertEquals(3L, summary.getBoundaryCount().longValue());
-        assertEquals(3L, summary.getCompletedBoundaryCount().longValue(),
-                "every boundary is completed");
+        assertEquals(2L, summary.getCompletedBoundaryCount().longValue(),
+                "the two chunk starts are completed; the terminal boundary stays pending");
+        assertEquals(0L, dsl.fetchCount(MIGRATION_BOUNDARY,
+                        MIGRATION_BOUNDARY.RUN_ID.eq(runId)
+                                .and(MIGRATION_BOUNDARY.COMPLETED_AT.isNotNull())
+                                .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(2L))),
+                "the terminal high-water boundary remains incomplete");
         assertNotNull(summary.getStartedAt(), "the run start comes through");
         assertEquals(runStarted, summary.getStartedAt(), "the recorded start comes through");
         assertNotNull(summary.getBoundariesCalculatedAt(),

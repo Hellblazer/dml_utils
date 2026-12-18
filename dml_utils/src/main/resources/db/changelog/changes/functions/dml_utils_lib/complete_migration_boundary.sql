@@ -35,6 +35,10 @@ BEGIN
                 AND boundary.boundary_no = i_boundary_no
                 AND boundary.completed_at IS NULL
                 AND boundary.cancelled_at IS NULL
+                AND EXISTS (SELECT 1
+                            FROM dml_utils_data.migration_boundary AS next
+                            WHERE next.run_id = boundary.run_id
+                              AND next.boundary_no = boundary.boundary_no + 1)
             RETURNING boundary.run_id, boundary.boundary_no)
     INSERT
     INTO dml_utils_data.migration_run_worker_progress AS progress
@@ -54,6 +58,12 @@ BEGIN
         SELECT CASE
                    WHEN boundary.completed_at IS NOT NULL THEN 'is already completed'
                    WHEN boundary.cancelled_at IS NOT NULL THEN 'is cancelled'
+                   WHEN boundary.run_id IS NOT NULL
+                       AND NOT EXISTS (SELECT 1
+                                       FROM dml_utils_data.migration_boundary AS next
+                                       WHERE next.run_id = boundary.run_id
+                                         AND next.boundary_no = boundary.boundary_no + 1)
+                       THEN 'is the terminal high-water boundary'
                    ELSE 'could not be completed'
                    END
         INTO l_state
@@ -79,6 +89,7 @@ COMMENT ON FUNCTION dml_utils_lib.complete_migration_boundary IS
         'and atomically increments the current worker''s progress shard in the same single statement '
         '(migration_run_worker_progress keyed by pg_backend_pid()) in the same '
         'transaction; the shared migration_run row is never updated per chunk. '
-        'The pending/cancelled guards make a second call a P0C02 error without '
-        'double-incrementing the shard. SECURITY DEFINER because the caller-owned '
+        'The pending/cancelled and successor guards make a second call or a '
+        'terminal-boundary call a P0C02 error without double-incrementing the '
+        'shard. SECURITY DEFINER because the caller-owned '
         'chunk worker intentionally has no metadata write privileges.';

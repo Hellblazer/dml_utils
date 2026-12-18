@@ -18,9 +18,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
@@ -159,10 +157,13 @@ class ResolveMigrationRunTest extends PostgresTestBase {
     @Test
     void rejectsANullChunkingStrategy() {
         seedBigint(1, 2, 3);
+        String label = uniqueLabel("resolve-chunk-by-null");
 
         assertSqlState("22023", () -> Routines.resolveMigrationRun(
                 dsl.configuration(), TEMPLATE, schema(), name(),
-                uniqueLabel("resolve-chunk-by-null"), 2, 1, "t", null, 0, null, false, 3, 1000, true));
+                label, 2, 1, "t", null, 0, null, false, 3, 1000, true));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected resolve must not create a run row");
     }
 
     /**
@@ -198,8 +199,10 @@ class ResolveMigrationRunTest extends PostgresTestBase {
      */
     @Test
     void rejectsANegativeSleep() {
-        assertDomainViolation(() -> resolve(uniqueLabel("resolve-sleep-negative"),
-                TEMPLATE, "t", 2, 1, -1));
+        String label = uniqueLabel("resolve-sleep-negative");
+        assertDomainViolation(() -> resolve(label, TEMPLATE, "t", 2, 1, -1));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected sleep must not create a run row");
     }
 
     /**
@@ -207,10 +210,13 @@ class ResolveMigrationRunTest extends PostgresTestBase {
      */
     @Test
     void rejectsANullSleep() {
+        String label = uniqueLabel("resolve-sleep-null");
         assertDomainViolation(() -> Routines.resolveMigrationRun(
                 dsl.configuration(), TEMPLATE, schema(), name(),
-                uniqueLabel("resolve-sleep-null"), 2, 1, "t",
+                label, 2, 1, "t",
                 ChunkingStrategy.primary_key, null, null, false, 3, 1000, true));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected resolve must not create a run row");
     }
 
     /**
@@ -314,8 +320,11 @@ class ResolveMigrationRunTest extends PostgresTestBase {
     void rejectsThreadsOverMaxWorkerProcesses() {
         int tooMany = dsl.fetchOne("SELECT current_setting('max_worker_processes')::int")
                 .get(0, Integer.class) + 1;
+        String label = uniqueLabel("resolve-threads");
 
-        assertSqlState("22023", () -> resolve(uniqueLabel("resolve-threads"), TEMPLATE, "t", 2, tooMany));
+        assertSqlState("22023", () -> resolve(label, TEMPLATE, "t", 2, tooMany));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected thread count must not create a run row");
     }
 
     /**
@@ -368,13 +377,18 @@ class ResolveMigrationRunTest extends PostgresTestBase {
         String label = uniqueLabel("resolve-ordered-dropped");
         resolveOrderedKey(label, "test_ordered_key_created_at_id_idx");
 
+        Throwable failure = null;
         try (Connection connection = openOwnerConnection();
              Statement statement = connection.createStatement()) {
             statement.execute("DROP INDEX dml_utils_fixtures.test_ordered_key_created_at_id_idx");
             assertSqlState("55000", () -> resolveOrderedKey(label,
                     "test_ordered_key_created_at_id_idx"));
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
         } finally {
-            recreateOrderedKeyIndex();
+            Throwable primaryFailure = failure;
+            runCleanups(primaryFailure, this::recreateOrderedKeyIndex);
         }
     }
 
@@ -394,24 +408,40 @@ class ResolveMigrationRunTest extends PostgresTestBase {
         String label = uniqueLabel("resolve-ordered-" + caseName);
         resolveOrderedKey(label, "test_ordered_key_created_at_id_idx");
 
+        Throwable failure = null;
         try (Connection connection = openOwnerConnection();
              Statement statement = connection.createStatement()) {
             statement.execute("DROP INDEX dml_utils_fixtures.test_ordered_key_created_at_id_idx");
             statement.execute(indexDdl);
             assertSqlState("55000", () -> resolveOrderedKey(label,
                     "test_ordered_key_created_at_id_idx"));
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
         } finally {
-            recreateOrderedKeyIndex();
+            Throwable primaryFailure = failure;
+            runCleanups(primaryFailure, this::recreateOrderedKeyIndex);
         }
     }
 
     private void recreateOrderedKeyIndex() throws Exception {
         try (Connection connection = openOwnerConnection();
              Statement statement = connection.createStatement()) {
-            statement.execute("DROP INDEX IF EXISTS"
-                    + " dml_utils_fixtures.test_ordered_key_created_at_id_idx");
-            statement.execute("CREATE UNIQUE INDEX test_ordered_key_created_at_id_idx"
-                    + " ON dml_utils_fixtures.test_ordered_key (created_at, id)");
+            connection.setAutoCommit(false);
+            try {
+                statement.execute("DROP INDEX IF EXISTS"
+                        + " dml_utils_fixtures.test_ordered_key_created_at_id_idx");
+                statement.execute("CREATE UNIQUE INDEX test_ordered_key_created_at_id_idx"
+                        + " ON dml_utils_fixtures.test_ordered_key (created_at, id)");
+                connection.commit();
+            } catch (SQLException failure) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                }
+                throw failure;
+            }
         }
     }
 
@@ -420,11 +450,14 @@ class ResolveMigrationRunTest extends PostgresTestBase {
      */
     @Test
     void rejectsOrderedKeyWithoutAnIndex() {
+        String label = uniqueLabel("resolve-ordered-null");
         assertSqlState("22023", () -> Routines.resolveMigrationRun(
                 dsl.configuration(), TEMPLATE,
                 TEST_ORDERED_KEY.getSchema().getName(), TEST_ORDERED_KEY.getName(),
-                uniqueLabel("resolve-ordered-null"), 2, 1, "t",
+                label, 2, 1, "t",
                 ChunkingStrategy.ordered_key, 0, null, false, 3, 1000, true));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected ordered_key resolve must not create a run row");
     }
 
     /**
@@ -432,10 +465,13 @@ class ResolveMigrationRunTest extends PostgresTestBase {
      */
     @Test
     void rejectsAnIndexForANonOrderedStrategy() {
+        String label = uniqueLabel("resolve-primary-index");
         assertSqlState("22023", () -> Routines.resolveMigrationRun(
                 dsl.configuration(), TEMPLATE, schema(), name(),
-                uniqueLabel("resolve-primary-index"), 2, 1, "t",
+                label, 2, 1, "t",
                 ChunkingStrategy.primary_key, 0, "test_bigint_pkey", false, 3, 1000, true));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "a rejected index must not create a run row");
     }
 
     /**
@@ -448,33 +484,61 @@ class ResolveMigrationRunTest extends PostgresTestBase {
         seedBigint(1, 2, 3, 4);
         String label = uniqueLabel("resolve-race");
 
-        try (Connection winner = openTestConnection()) {
-            winner.setAutoCommit(false);
-            Long winnerId = Routines.populateMigrationBoundaries(
-                    DSL.using(winner, SQLDialect.POSTGRES).configuration(),
-                    schema(), name(), label, TEMPLATE, 2, 1, ChunkingStrategy.primary_key,
-                    "t", 0, null, false, 3, 1000, true);
-            assertNotNull(winnerId, "the winner creates the run");
-            long winnerRunId = winnerId;
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        boolean terminated = false;
+        CompletableFuture<Long> loser = null;
+        Throwable failure = null;
+        try {
+            try (Connection winner = openTestConnection()) {
+                winner.setAutoCommit(false);
+                Long winnerId = Routines.populateMigrationBoundaries(
+                        DSL.using(winner, SQLDialect.POSTGRES).configuration(),
+                        schema(), name(), label, TEMPLATE, 2, 1, ChunkingStrategy.primary_key,
+                        "t", 0, null, false, 3, 1000, true);
+                assertNotNull(winnerId, "the winner creates the run");
+                long winnerRunId = winnerId;
 
-            CompletableFuture<Long> loser = CompletableFuture.supplyAsync(() -> {
-                try (Connection connection = openTestConnection()) {
-                    DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
-                    return Routines.resolveMigrationRun(context.configuration(), TEMPLATE,
-                                    schema(), name(), label, 2, 1, "t",
-                                    ChunkingStrategy.primary_key, 0, null, false, 3, 1000, true)
-                            .getORunId();
-                } catch (SQLException error) {
-                    throw new CompletionException(error);
+                // Run the blocking JDBC call off the common ForkJoinPool and
+                // keep the handle so a failed assertion can still drain it.
+                loser = CompletableFuture.supplyAsync(() -> {
+                    try (Connection connection = openTestConnection()) {
+                        DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
+                        return Routines.resolveMigrationRun(context.configuration(), TEMPLATE,
+                                        schema(), name(), label, 2, 1, "t",
+                                        ChunkingStrategy.primary_key, 0, null, false, 3, 1000, true)
+                                .getORunId();
+                    } catch (SQLException error) {
+                        throw new CompletionException(error);
+                    }
+                }, executor);
+
+                awaitLoserBlockedOnTheLabelIndex();
+                winner.commit();
+
+                assertEquals(winnerRunId, loser.get(30, TimeUnit.SECONDS),
+                        "both sessions resolve to the winner's run");
+            }
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
+        } finally {
+            CompletableFuture<Long> pendingLoser = loser;
+            try {
+                runCleanups(failure, () -> {
+                    if (pendingLoser != null && !pendingLoser.isDone()) {
+                        pendingLoser.get(30, TimeUnit.SECONDS);
+                    }
+                });
+            } finally {
+                executor.shutdownNow();
+                try {
+                    terminated = executor.awaitTermination(10, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
                 }
-            });
-
-            awaitLoserBlockedOnTheLabelIndex();
-            winner.commit();
-
-            assertEquals(winnerRunId, loser.get(30, TimeUnit.SECONDS),
-                    "both sessions resolve to the winner's run");
+            }
         }
+        assertTrue(terminated, "the losing resolve finished");
 
         assertEquals(1, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
                 "exactly one run exists for the label");

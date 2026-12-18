@@ -9,8 +9,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies {@code dml_utils_lib.manifest_leaf_identity}: the stored identity of a
- * manifest leaf is returned field by field for a key run and a blocks run, and a
- * missing run or leaf raises {@code 55000}.
+ * manifest leaf is returned field by field for a key run and a blocks run; an
+ * unknown run raises {@code P0002} and a missing leaf raises {@code 55000}.
  */
 class ManifestLeafIdentityTest extends PartitionTestBase {
 
@@ -38,7 +38,11 @@ class ManifestLeafIdentityTest extends PartitionTestBase {
         assertEquals(ChunkingStrategy.primary_key, low.getOChunkBy());
         assertEquals(PARTITION_SCHEMA, low.getOLeafSchemaName());
         assertEquals("test_partitioned_range_low", low.getOLeafName());
-        assertNotNull(low.getOLeafOid());
+        Long expectedOid = dsl.fetchOne(
+                        "SELECT ?::regclass::oid", PARTITION_SCHEMA + ".test_partitioned_range_low")
+                .get(0, Long.class);
+        assertEquals(expectedOid, low.getOLeafOid(),
+                "the leaf OID is the live relation's OID");
         assertEquals("FOR VALUES FROM ('0') TO ('100')", low.getOLeafBound());
         assertNull(low.getORelationFilepath());
     }

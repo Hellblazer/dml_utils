@@ -94,10 +94,11 @@ class CompleteMigrationRunTest extends PartitionTestBase {
         seedBigint(1, 2, 3);
         long runId = populateSingleRelationWithLabelPrefix("complete-run", 1);
         completeEveryChunk(runId);
-        dsl.update(MIGRATION_RUN)
-                .set(MIGRATION_RUN.PAUSED_AT, OffsetDateTime.now())
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .execute();
+        assertEquals(1, dsl.update(MIGRATION_RUN)
+                        .set(MIGRATION_RUN.PAUSED_AT, OffsetDateTime.now())
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .execute(),
+                "the fixture must record a pause before completion");
 
         Routines.completeMigrationRun(dsl.configuration(), runId);
 
@@ -116,22 +117,31 @@ class CompleteMigrationRunTest extends PartitionTestBase {
     }
 
     /**
-     * A fabricated counter covering total_chunks must not complete a run while a
-     * chunk-start boundary is still pending.
+     * A fabricated completed counter covering total_chunks cannot substitute for
+     * completed chunk boundaries: completion is rejected and the run stays open.
      */
     @Test
-    void doesNotCompleteWhileAChunkStartBoundaryIsPending() {
+    void fabricatedCompletedCounterDoesNotSubstituteForChunkBoundaries() {
         seedBigint(1, 2, 3);
         long runId = populateSingleRelationWithLabelPrefix("complete-pending", 1);
-        dsl.update(MIGRATION_RUN)
-                .set(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED, MIGRATION_RUN.TOTAL_CHUNKS)
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .execute();
+        assertEquals(1, dsl.update(MIGRATION_RUN)
+                        .set(MIGRATION_RUN.TOTAL_CHUNKS_COMPLETED, MIGRATION_RUN.TOTAL_CHUNKS)
+                        .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                        .execute(),
+                "the fixture must write the fabricated counter");
 
         Routines.completeMigrationRun(dsl.configuration(), runId);
 
-        assertNull(migrationRun(runId).getCompletedAt(),
-                "pending chunk-start boundaries veto completion even when the counter covers total");
+        MigrationRunRecord run = migrationRun(runId);
+        assertNull(run.getCompletedAt(),
+                "the fabricated counter cannot complete a run with no completed chunk boundaries");
+        assertEquals(0L, dsl.fetchCount(
+                        io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY,
+                        io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY
+                                .RUN_ID.eq(runId)
+                                .and(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY
+                                        .COMPLETED_AT.isNotNull())),
+                "the fixture still has no completed chunk boundaries");
     }
 
 

@@ -46,10 +46,11 @@ class MigrationRunLeafGuardTest extends PostgresTestBase {
      */
     private static void assertRejected(String sqlState, String messagePart, Executable statement) {
         DataAccessException error = assertThrows(DataAccessException.class, statement::execute);
+        String message = error.getMessage() == null ? "" : error.getMessage();
         assertEquals(sqlState, sqlState(error),
-                () -> "unexpected SQLSTATE: " + error.getMessage());
-        assertTrue(error.getMessage().contains(messagePart),
-                () -> "unexpected message: " + error.getMessage());
+                () -> "unexpected SQLSTATE for message: " + message);
+        assertTrue(message.contains(messagePart),
+                () -> "expected message to contain '" + messagePart + "' but was: " + message);
     }
 
     /**
@@ -213,11 +214,12 @@ class MigrationRunLeafGuardTest extends PostgresTestBase {
     }
 
     /**
-     * The high-water snapshot may be written once with the calculated state and
-     * is frozen afterwards.
+     * The high-water terminal boundary key may be written once with the
+     * calculated state and is frozen once set; only this key is frozen, not the
+     * rest of the leaf's calculation state.
      */
     @Test
-    void freezesTheTerminalSnapshotOnceSet() {
+    void freezesTheTerminalBoundaryKeyOnceSet() {
         long runId = insertRun(true, ChunkingStrategy.primary_key);
         insertLeaf(runId, 1, null);
 
@@ -301,6 +303,9 @@ class MigrationRunLeafGuardTest extends PostgresTestBase {
                 holder.rollback();
             }
         }
+        assertNull(dsl.fetchValue(MIGRATION_RUN.CANCELLED_AT,
+                        MIGRATION_RUN.RUN_ID.eq(runId)),
+                "the rolled-back closer left the run open");
     }
 
     /**

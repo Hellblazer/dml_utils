@@ -293,7 +293,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                     blockingTemplate(lockKey), label, 1, 2, 0);
             try {
                 long runId = awaitRun(label);
-                awaitAdvisoryWaiters(lockKey, 2);
+                awaitAdvisoryWaiters(lockKey, 4242, 2);
                 int coordinatorPid = coordinatorPid(label);
                 OffsetDateTime terminatedAt = dbClock();
                 assertTrue(terminateBackend(coordinatorPid),
@@ -402,8 +402,16 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                                             schema(TEST_BIGINT), name(TEST_BIGINT), zeroLabel,
                                             1, 4, "t", ChunkingStrategy.primary_key, 1, 0,
                                             null, false, 3, 1000, true));
-                    assertNotNull(sqlState(failure),
+                    String failureState = sqlState(failure);
+                    assertNotNull(failureState,
                             "the zero-slot CALL fails with the launch error: " + failure);
+                    assertNotEquals("55006", failureState,
+                            "the failure is the launch error, not a lock conflict: " + failure);
+                    Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
+                    assertTrue(cause.getMessage() != null
+                                    && cause.getMessage().contains(
+                                    "could not launch a migration worker"),
+                            "the failure names the launch step: " + failure);
                     assertEquals(0L, dsl.fetchOne(
                                     "SELECT count(*) FROM pg_catalog.pg_locks"
                                             + " WHERE locktype = 'advisory' AND pid = ?",
@@ -606,7 +614,12 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
             long runId = awaitRun(label);
             Set<String> names = new HashSet<>();
             int maxConcurrent = 0;
+            boolean sampled = false;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             while (!run.isDone()) {
+                if (System.nanoTime() > deadline) {
+                    fail("run " + runId + " did not finish while being observed");
+                }
                 List<String> active = dsl.fetch(
                                 "SELECT application_name FROM pg_catalog.pg_stat_activity"
                                         + " WHERE backend_type = 'pg_background'"
@@ -616,9 +629,16 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                         .map(row -> row.get(0, String.class));
                 names.addAll(active);
                 maxConcurrent = Math.max(maxConcurrent, active.size());
+                sampled = true;
                 Thread.sleep(10);
             }
             run.get(30, TimeUnit.SECONDS);
+            if (!sampled) {
+                fail("run " + runId + " finished before any worker could be sampled");
+            }
+            if (names.isEmpty()) {
+                fail("no worker of run " + runId + " was observed");
+            }
             return new PoolObservation(Set.copyOf(names), maxConcurrent);
         } finally {
             cleanUpRunCall(label, run);

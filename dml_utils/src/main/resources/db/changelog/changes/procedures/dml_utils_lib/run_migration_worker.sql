@@ -393,16 +393,22 @@ BEGIN
                         i_boundary_no => l_error_boundary_no::dml_utils_data.non_negative_bigint,
                         i_attempt_started_at => i_attempt_started_at,
                         i_retry_backoff_ms => l_retry_backoff_ms::dml_utils_data.non_negative_integer);
-                COMMIT;
 
                 IF l_retry_attempt = 0 THEN
                     -- Another worker completed or the run cancelled the boundary
                     -- while this worker's failed claim rolled back; do not sleep
                     -- or record an error for a boundary that is no longer pending.
+                    COMMIT;
                     CONTINUE;
                 END IF;
 
                 IF l_retry_attempt <= l_max_retries THEN
+                    -- Persist the retry state and release the boundary claim lock
+                    -- before sleeping. When the retry budget is exhausted, keep
+                    -- the claim lock until record_migration_error commits so a
+                    -- zero-backoff peer cannot re-claim and execute the boundary
+                    -- in the gap before the failure latch becomes visible.
+                    COMMIT;
                     RAISE NOTICE 'retrying boundary % of run % after % (attempt % of %)',
                         l_error_boundary_no, i_run_id, l_error_sqlstate,
                         l_retry_attempt, l_max_retries;

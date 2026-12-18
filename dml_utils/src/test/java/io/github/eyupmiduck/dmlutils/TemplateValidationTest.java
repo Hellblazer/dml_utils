@@ -21,8 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TemplateValidationTest extends PostgresTestBase {
 
-    private static final String TEMPLATE =
-            "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>";
     private static final String FILTER_FUNCTION = "public.template_filter_probe";
 
     /**

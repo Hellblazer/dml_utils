@@ -1,9 +1,11 @@
 name: OpenCodeReview PR Review
 
-# Use pull_request_target instead of pull_request so Secrets are available
-# for PRs from forks. This is safe because OCR only reads the diff and does
-# not execute any code from the PR. GitHub blocks pull_request_target by
-# default for affected public repositories since 2026-12-02; allow it
+# Use pull_request_target instead of pull_request because the review needs
+# secrets and pull-requests: write for trusted authors; the if:/concurrency
+# gates restrict it to MEMBER/OWNER/COLLABORATOR, so PRs from external fork
+# contributors are not reviewed. This is safe because OCR only reads the diff
+# and does not execute any code from the PR. GitHub blocks pull_request_target
+# by default for affected public repositories since 2026-12-02; allow it
 # explicitly in the repository's Actions event policy.
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] OCR reads the diff, never runs PR code
@@ -39,7 +41,9 @@ concurrency:
             || github.event.comment.author_association == 'COLLABORATOR'
           )
           && (github.event.comment.body == '/open-code-review'
-              || startsWith(github.event.comment.body, '/open-code-review '))
+              || startsWith(github.event.comment.body, '/open-code-review ')
+              || startsWith(toJSON(github.event.comment.body), '"/open-code-review\n"')
+              || startsWith(toJSON(github.event.comment.body), '"/open-code-review\r\n"'))
         )
       )
       && format('ocr-{0}', github.event.pull_request.number || github.event.issue.number)
@@ -75,12 +79,14 @@ jobs:
           || github.event.comment.author_association == 'COLLABORATOR'
         )
         && (github.event.comment.body == '/open-code-review'
-              || startsWith(github.event.comment.body, '/open-code-review '))
+              || startsWith(github.event.comment.body, '/open-code-review ')
+              || startsWith(toJSON(github.event.comment.body), '"/open-code-review\n"')
+              || startsWith(toJSON(github.event.comment.body), '"/open-code-review\r\n"'))
       )
-    # Pinned to the workflow_library commit so a change to its default branch
-    # cannot alter what runs here with pull-requests: write and the LLM secret.
-    # Bump the SHA deliberately when upgrading the library.
-    uses: eyupmiduck/workflow_library/.github/workflows/ocr-review.yml@83d3de534b94b63f7876709f2e969621136caaf8
+    # Pinned to workflow_library main so a change to its default branch cannot
+    # alter what runs here with pull-requests: write and the LLM secret. Bump
+    # the SHA deliberately and keep it in step with the scripts/ submodule.
+    uses: eyupmiduck/workflow_library/.github/workflows/ocr-review.yml@4024b26859149a01d211a94e814c69f0f5c73558 # workflow_library main (2026-12-16)
     permissions:
       contents: read
       pull-requests: write

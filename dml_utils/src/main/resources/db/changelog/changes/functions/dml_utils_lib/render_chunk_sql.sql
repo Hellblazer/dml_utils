@@ -13,6 +13,8 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.render_chunk_sql(
     LANGUAGE plpgsql
     STABLE
     SECURITY INVOKER
+    SET search_path = pg_catalog, pg_temp
+    SET standard_conforming_strings = on
 AS
 $$
 DECLARE

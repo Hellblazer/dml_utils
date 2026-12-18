@@ -505,7 +505,9 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         String currentDatabase = currentDatabase();
         try (Connection admin = openAdminConnection(currentDatabase);
              Statement statement = admin.createStatement()) {
-            statement.execute("ALTER ROLE " + TEST_USER + " SET transaction_timeout = '1s'");
+            String quotedDatabase = quotedCurrentDatabase();
+            statement.execute("ALTER ROLE " + TEST_USER + " IN DATABASE " + quotedDatabase
+                    + " SET transaction_timeout = '1s'");
             try {
                 seedBigint(1, 2, 3, 4, 5);
                 String slowTemplate = "SELECT pg_sleep(0.3) FROM <driving_table>"
@@ -533,7 +535,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                 assertEquals(5, completedBoundaries(runId),
                         "the worker ran beyond 1s total while each chunk transaction stayed below 1s");
             } finally {
-                statement.execute("ALTER ROLE " + TEST_USER
+                statement.execute("ALTER ROLE " + TEST_USER + " IN DATABASE " + quotedDatabase
                         + " RESET transaction_timeout");
             }
         }
@@ -551,7 +553,9 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         String currentDatabase = currentDatabase();
         try (Connection admin = openAdminConnection(currentDatabase);
              Statement statement = admin.createStatement()) {
-            statement.execute("ALTER ROLE " + TEST_USER + " SET statement_timeout = '1s'");
+            String quotedDatabase = quotedCurrentDatabase();
+            statement.execute("ALTER ROLE " + TEST_USER + " IN DATABASE " + quotedDatabase
+                    + " SET statement_timeout = '1s'");
             try {
                 seedBigint(1, 2, 3, 4);
                 String slowTemplate = "SELECT pg_sleep(0.3) FROM <driving_table>"
@@ -563,7 +567,8 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                 assertEquals(4, completedBoundaries(runId));
                 assertEquals(4L, completedChunkStarts(runId));
             } finally {
-                statement.execute("ALTER ROLE " + TEST_USER + " RESET statement_timeout");
+                statement.execute("ALTER ROLE " + TEST_USER + " IN DATABASE " + quotedDatabase
+                        + " RESET statement_timeout");
             }
         }
     }
@@ -580,11 +585,14 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         String currentDatabase = currentDatabase();
         try (Connection admin = openAdminConnection(currentDatabase);
              Statement statement = admin.createStatement()) {
-            statement.execute("ALTER ROLE " + TEST_USER + " SET statement_timeout = '1s'");
+            String quotedDatabase = quotedCurrentDatabase();
+            statement.execute("ALTER ROLE " + TEST_USER + " IN DATABASE " + quotedDatabase
+                    + " SET statement_timeout = '1s'");
             try {
                 assertInheritedTimeoutKillsWorker();
             } finally {
-                statement.execute("ALTER ROLE " + TEST_USER + " RESET statement_timeout");
+                statement.execute("ALTER ROLE " + TEST_USER + " IN DATABASE " + quotedDatabase
+                        + " RESET statement_timeout");
             }
         }
     }
@@ -599,9 +607,7 @@ class RunMigrationWorkerTest extends PartitionTestBase {
     @Test
     void workerInheritsDatabaseStatementTimeoutAtLaunch() throws Exception {
         String database = currentDatabase();
-        String quotedDatabase = dsl.fetchOne(
-                        "SELECT pg_catalog.format('%I', pg_catalog.current_database())")
-                .get(0, String.class);
+        String quotedDatabase = quotedCurrentDatabase();
         try (Connection admin = openAdminConnection(database);
              Statement statement = admin.createStatement()) {
             statement.execute("ALTER DATABASE " + quotedDatabase
@@ -627,7 +633,9 @@ class RunMigrationWorkerTest extends PartitionTestBase {
         String currentDatabase = currentDatabase();
         try (Connection admin = openAdminConnection(currentDatabase);
              Statement statement = admin.createStatement()) {
-            statement.execute("ALTER ROLE " + TEST_USER + " SET lock_timeout = '100ms'");
+            String quotedDatabase = quotedCurrentDatabase();
+            statement.execute("ALTER ROLE " + TEST_USER + " IN DATABASE " + quotedDatabase
+                    + " SET lock_timeout = '100ms'");
             try {
                 seedBigint(1, 2);
                 long runId = createRun(TEST_BIGINT, UPDATE_TEMPLATE, 1,
@@ -651,7 +659,8 @@ class RunMigrationWorkerTest extends PartitionTestBase {
                         MIGRATION_ERROR.RUN_ID.eq(runId)
                                 .and(MIGRATION_ERROR.SQLSTATE.eq("55P03"))));
             } finally {
-                statement.execute("ALTER ROLE " + TEST_USER + " RESET lock_timeout");
+                statement.execute("ALTER ROLE " + TEST_USER + " IN DATABASE " + quotedDatabase
+                        + " RESET lock_timeout");
             }
         }
     }
@@ -1372,7 +1381,21 @@ class RunMigrationWorkerTest extends PartitionTestBase {
      * @return the last value
      */
     private long lastProbeValue() {
-        return dsl.fetchOne("SELECT last_value FROM " + PROBE_SEQUENCE).get(0, Long.class);
+        var row = dsl.fetchOne("SELECT last_value, is_called FROM " + PROBE_SEQUENCE);
+        return Boolean.TRUE.equals(row.get("is_called", Boolean.class))
+                ? row.get("last_value", Long.class)
+                : 0L;
+    }
+
+    /**
+     * Returns the current database name quoted as a SQL identifier.
+     *
+     * @return the quoted database name
+     */
+    private String quotedCurrentDatabase() {
+        return dsl.fetchOne(
+                        "SELECT pg_catalog.format('%I', pg_catalog.current_database())")
+                .get(0, String.class);
     }
 
     private record WorkerResult(boolean completed, boolean hasError, String sqlstate,

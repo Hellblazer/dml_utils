@@ -6,7 +6,8 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.Migratio
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.ClaimNextMigrationBoundary;
-import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.MigrationChunkRenderInputs;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.MigrationChunkRenderInputsRecord;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.MigrationRunBoundaryKeyRecord;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
 import org.jooq.Table;
@@ -47,7 +48,7 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
             OffsetDateTime.parse("2026-01-01T00:00:00Z");
 
     private static void assertClaimMatchesRenderInputs(ClaimNextMigrationBoundary claim,
-                                                       MigrationChunkRenderInputs inputs) {
+                                                       MigrationChunkRenderInputsRecord inputs) {
         assertEquals(inputs.getOChunkSchemaName(), claim.getOChunkSchemaName());
         assertEquals(inputs.getOChunkTableName(), claim.getOChunkTableName());
         assertArrayEquals(inputs.getOStartValues(), claim.getOStartValues());
@@ -58,10 +59,12 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
 
     private static MigrationBoundaryRecord boundaryOf(DSLContext context, long runId,
                                                       long boundaryNo) {
-        return context.selectFrom(MIGRATION_BOUNDARY)
+        MigrationBoundaryRecord boundary = context.selectFrom(MIGRATION_BOUNDARY)
                 .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
                 .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(boundaryNo))
                 .fetchOne();
+        assertNotNull(boundary, "boundary " + boundaryNo + " of run " + runId);
+        return boundary;
     }
 
 
@@ -76,6 +79,26 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
         assertNull(claim.getOIsFinal(), context + ": final flag");
         assertNull(claim.getOClaimedAt(), context + ": claimed at");
         assertNull(claim.getOHasMore(), context + ": has more");
+    }
+
+    /**
+     * Returns the single render-input row for a chunk.
+     *
+     * @param context    the jOOQ context
+     * @param run        the run record
+     * @param boundaryNo the boundary number
+     * @param keyKinds   the boundary key kinds
+     * @return the render input row
+     */
+    private static MigrationChunkRenderInputsRecord renderInputs(
+            DSLContext context, MigrationRunRecord run, long boundaryNo, String[] keyKinds) {
+        List<MigrationChunkRenderInputsRecord> inputs = Routines.migrationChunkRenderInputs(
+                context.configuration(), run.getRunId(), boundaryNo, run.getPartitionWise(),
+                keyKinds, run.getDrivingTableSchemaName(), run.getDrivingTableName());
+        assertEquals(1, inputs.size(), "one render input row for boundary " + boundaryNo);
+        MigrationChunkRenderInputsRecord input = inputs.getFirst();
+        assertNotNull(input, "render input record for boundary " + boundaryNo);
+        return input;
     }
 
     /**
@@ -368,20 +391,20 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 assertEquals(boundaryOf(tx, runId, expected).getLeafOrdinal(),
                         claim.getOLeafOrdinal());
                 assertClaimMatchesRenderInputs(claim,
-                        Routines.migrationChunkRenderInputs(tx.configuration(), runId,
-                                expected, run.getPartitionWise(), keyKinds,
-                                run.getDrivingTableSchemaName(), run.getDrivingTableName()));
-                MigrationRunLeafRecord leaf = manifest.get(claim.getOLeafOrdinal() - 1);
+                        renderInputs(tx, run, expected, keyKinds));
+                Integer leafOrdinal = claim.getOLeafOrdinal();
+                assertNotNull(leafOrdinal, "claimed leaf ordinal for boundary " + expected);
+                MigrationRunLeafRecord manifestLeaf = leaf(runId, leafOrdinal);
                 assertEquals(PARTITION_SCHEMA, claim.getOChunkSchemaName());
-                assertEquals(leaf.getLeafName(), claim.getOChunkTableName());
+                assertEquals(manifestLeaf.getLeafName(), claim.getOChunkTableName());
                 if (claimedLeafOrder.isEmpty()
-                        || !claimedLeafOrder.getLast().equals(leaf.getLeafOrdinal())) {
-                    claimedLeafOrder.add(leaf.getLeafOrdinal());
+                        || !claimedLeafOrder.getLast().equals(manifestLeaf.getLeafOrdinal())) {
+                    claimedLeafOrder.add(manifestLeaf.getLeafOrdinal());
                 }
-                finalByLeaf.put(leaf.getLeafOrdinal(), claim.getOIsFinal());
+                finalByLeaf.put(manifestLeaf.getLeafOrdinal(), claim.getOIsFinal());
                 if (claim.getOIsFinal()) {
                     assertArrayEquals(Routines.migrationKeyValues(tx.configuration(),
-                                    leaf.getTerminalBoundaryId(), keyKinds),
+                                    manifestLeaf.getTerminalBoundaryId(), keyKinds),
                             claim.getOEndValues(),
                             "a leaf's final chunk must end at its terminal snapshot");
                 }
@@ -401,11 +424,11 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
     }
 
     /**
-     * Calling the claim for a partition-wise run whose boundary has no manifest
-     * leaf raises 55000.
+     * Calling the claim with {@code partition_wise = true} for a single-relation
+     * run (no leaf manifest) raises 55000 through the missing leaf lookup.
      */
     @Test
-    void missingManifestLeafRaises55000() {
+    void partitionWiseFlagMismatchRaises55000() {
         seedBigint(1, 2);
         long runId = populate(TEST_BIGINT, ChunkingStrategy.primary_key, null, 1);
         String[] keyKinds = keyKinds(runId);
@@ -644,8 +667,12 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
         if (run.getChunkBy() == ChunkingStrategy.blocks) {
             return new String[]{"bigint"};
         }
-        return Routines.migrationRunBoundaryKey(dsl.configuration(), runId)
-                .getFirst().getOKeyKinds();
+        List<MigrationRunBoundaryKeyRecord> keys =
+                Routines.migrationRunBoundaryKey(dsl.configuration(), runId);
+        assertEquals(1, keys.size(), "one boundary key descriptor for run " + runId);
+        MigrationRunBoundaryKeyRecord key = keys.getFirst();
+        assertNotNull(key, "boundary key descriptor for run " + runId);
+        return key.getOKeyKinds();
     }
 
     private ClaimNextMigrationBoundary claimNext(DSLContext context, MigrationRunRecord run,
@@ -681,9 +708,7 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 assertEquals(boundaryOf(tx, runId, expected).getLeafOrdinal(),
                         claim.getOLeafOrdinal());
                 assertClaimMatchesRenderInputs(claim,
-                        Routines.migrationChunkRenderInputs(tx.configuration(), runId,
-                                expected, run.getPartitionWise(), keyKinds,
-                                run.getDrivingTableSchemaName(), run.getDrivingTableName()));
+                        renderInputs(tx, run, expected, keyKinds));
 
                 Routines.completeMigrationBoundary(tx.configuration(), runId, expected,
                         claim.getOClaimedAt(), 0L);

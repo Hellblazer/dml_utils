@@ -126,7 +126,7 @@ class LeafPartitionsTest extends PostgresTestBase {
         List<LeafPartitionsRecord> leaves = leaves("test_partitioned_list",
                 ChunkingStrategy.primary_key);
 
-        assertEquals(List.of("test_partitioned_list_a", "test_partitioned_list_b"),
+        assertEquals(List.of("test_partitioned_list_z", "test_partitioned_list_a"),
                 leaves.stream().map(LeafPartitionsRecord::getLeafName).toList());
         assertEquals(List.of("FOR VALUES IN (1, 2)", "FOR VALUES IN (3)"),
                 leaves.stream().map(LeafPartitionsRecord::getLeafBound).toList());
@@ -219,19 +219,19 @@ class LeafPartitionsTest extends PostgresTestBase {
      */
     @Test
     void rejectsALeafTheCallerCannotRead() throws Exception {
-        executeAsOwner("REVOKE SELECT ON " + SCHEMA + ".test_partitioned_list_a"
+        executeAsOwner("REVOKE SELECT ON " + SCHEMA + ".test_partitioned_list_z"
                 + " FROM " + TEST_USER + ", dml_utils_caller");
         try {
             assertEquals(Boolean.FALSE, dsl.fetchOne(
                                     "SELECT pg_catalog.has_table_privilege(?::regclass, 'SELECT')",
-                                    SCHEMA + ".test_partitioned_list_a")
+                                    SCHEMA + ".test_partitioned_list_z")
                             .get(0, Boolean.class),
                     "the revoke should remove the test role's SELECT privilege");
             assertSqlState("42501", () -> leaves("test_partitioned_list",
                     ChunkingStrategy.primary_key));
         } finally {
             executeAsOwner("GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON "
-                    + SCHEMA + ".test_partitioned_list_a TO " + TEST_USER + ", dml_utils_caller");
+                    + SCHEMA + ".test_partitioned_list_z TO " + TEST_USER + ", dml_utils_caller");
         }
     }
 
@@ -268,13 +268,14 @@ class LeafPartitionsTest extends PostgresTestBase {
     void pinsTheStylesThatDecideTheManifestOrder() {
         for (String function : List.of("leaf_partitions",
                 "assert_live_leaf_matches_manifest")) {
-            String config = dsl.fetchOne("""
-                            SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
-                            FROM pg_catalog.pg_proc AS p
-                            WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
-                              AND p.proname = ?
-                            """, function)
-                    .get(0, String.class)
+            var row = dsl.fetchOne("""
+                    SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
+                    FROM pg_catalog.pg_proc AS p
+                    WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
+                      AND p.proname = ?
+                    """, function);
+            assertNotNull(row, () -> function + " must exist in dml_utils_lib");
+            String config = row.get(0, String.class)
                     .toLowerCase(java.util.Locale.ROOT);
             assertTrue(config.contains("timezone=utc"),
                     () -> function + " must pin TimeZone: " + config);
@@ -284,6 +285,12 @@ class LeafPartitionsTest extends PostgresTestBase {
                     () -> function + " must pin IntervalStyle: " + config);
             assertTrue(config.contains("extra_float_digits=0"),
                     () -> function + " must pin extra_float_digits: " + config);
+            assertTrue(config.contains("standard_conforming_strings=on"),
+                    () -> function + " must pin standard_conforming_strings: " + config);
+            assertTrue(config.contains("bytea_output=hex"),
+                    () -> function + " must pin bytea_output: " + config);
+            assertTrue(config.contains("lc_monetary=c"),
+                    () -> function + " must pin lc_monetary: " + config);
         }
     }
 
@@ -367,15 +374,10 @@ class LeafPartitionsTest extends PostgresTestBase {
      * @return true when the off setting can be applied
      */
     private boolean supportsNonStandardStringLiterals() {
-        return Boolean.TRUE.equals(dsl.transactionResult(config -> {
-            try {
-                org.jooq.impl.DSL.using(config)
-                        .execute("SET LOCAL standard_conforming_strings = off");
-                return true;
-            } catch (org.jooq.exception.DataAccessException e) {
-                return false;
-            }
-        }));
+        int serverVersion = dsl.fetchOne(
+                        "SELECT pg_catalog.current_setting('server_version_num')::integer")
+                .get(0, Integer.class);
+        return serverVersion < 190_000;
     }
 
     private List<LeafPartitionsRecord> leaves(String table, ChunkingStrategy chunkBy) {

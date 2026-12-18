@@ -20,6 +20,10 @@ DECLARE
     l_finalized_at timestamptz;
     l_cancelled_at timestamptz;
 BEGIN
+    -- The re-read after acquiring the leaf lock relies on a fresh READ COMMITTED
+    -- snapshot to see a finalize or cancellation that committed while waiting.
+    PERFORM dml_utils_lib.assert_read_committed();
+
     -- Read the run without locking its row: pause, resume, thread/sleep setters
     -- and cancellation all update this row, and the leaf scan can be long. The
     -- leaf row below is the claim lock; the run row is re-read after that lock
@@ -131,4 +135,6 @@ COMMENT ON FUNCTION dml_utils_lib.claim_next_migration_leaf IS
         'the manifest and its stored key-collation snapshot, checks the effective '
         'caller can SELECT it (assert_caller_can_select_relation) and marks it '
         'calculating. Returns the leaf identity plus the run''s chunk strategy and '
-        'size, or no row when the run is finalized, cancelled or fully calculated.';
+        'size, or no row when the run is finalized, cancelled or fully calculated. '
+        'Requires READ COMMITTED (assert_read_committed raises 0A000) because the '
+        'post-lock state re-read needs a fresh snapshot.';

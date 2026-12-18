@@ -72,8 +72,8 @@ class AssertCallerCanSelectRelationTest extends PostgresTestBase {
      */
     @Test
     void rejectsRowLevelSecurityTheDefinerWouldBypass() throws Exception {
-        createRlsProbe(false);
         try {
+            createRlsProbe(false);
             assertSqlState("55000", () -> dsl.select(DSL.function(
                             DSL.name(SCHEMA, "caller_select_rls_probe"), Object.class))
                     .fetch());
@@ -83,16 +83,17 @@ class AssertCallerCanSelectRelationTest extends PostgresTestBase {
     }
 
     /**
-     * With FORCE ROW LEVEL SECURITY the definer is subject to the policies too, so
-     * the scan cannot see more than the caller and the check passes.
+     * Even with FORCE ROW LEVEL SECURITY, policies can target roles or inspect
+     * current_user, so a definer-backed scan runs a different policy set than a
+     * direct SELECT by the caller; the check fails closed with {@code 55000}.
      *
      * @throws Exception if the probe cannot be created or removed
      */
     @Test
-    void acceptsRowLevelSecurityForcedOnTheDefiner() throws Exception {
-        createRlsProbe(true);
+    void rejectsRowLevelSecurityForcedOnTheDefiner() throws Exception {
         try {
-            assertDoesNotThrow(() -> dsl.select(DSL.function(
+            createRlsProbe(true);
+            assertSqlState("55000", () -> dsl.select(DSL.function(
                             DSL.name(SCHEMA, "caller_select_rls_probe"), Object.class))
                     .fetch());
         } finally {
@@ -101,13 +102,14 @@ class AssertCallerCanSelectRelationTest extends PostgresTestBase {
     }
 
     /**
-     * Creates the RLS fixture table and a superuser-owned definer probe that calls
-     * the assertion on it.
+     * Creates the RLS fixture table and an owner-owned (non-superuser) definer
+     * probe that calls the assertion on it.
      *
      * @param force whether ROW LEVEL SECURITY is forced on the owner
      * @throws Exception if the DDL fails
      */
     private void createRlsProbe(boolean force) throws Exception {
+        dropRlsProbe();
         executeAsOwner("CREATE TABLE " + SCHEMA
                 + ".caller_select_rls (id bigint PRIMARY KEY, payload text)");
         executeAsOwner("ALTER TABLE " + SCHEMA + ".caller_select_rls ENABLE ROW LEVEL SECURITY");
