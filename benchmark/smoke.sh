@@ -34,8 +34,17 @@ BENCH_IGNORE_LOCAL_CONFIG=1
 # Scope the names to this invocation so two concurrent smoke runs (or a run next
 # to a developer's benchmark stack) cannot stop each other's database. Include
 # random bits: a PID can be reused, and a previous --keep run with the same PID
-# would otherwise collide with (and rm -rf) its resources.
-suffix="$$_$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+# would otherwise collide with (and rm -rf) its resources. Fail rather than
+# silently falling back to an empty random component.
+random_bits="$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')" || random_bits=""
+case "$random_bits" in
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+    *)
+        echo "could not generate a random smoke suffix" >&2
+        exit 1
+        ;;
+esac
+suffix="$$_$random_bits"
 BENCH_CONTAINER="dml_utils_benchmark_smoke_pg_$suffix"
 BENCH_VOLUME="dml_utils_benchmark_smoke_pgdata_$suffix"
 BENCH_NETWORK="dml_utils_benchmark_smoke_net_$suffix"
@@ -50,6 +59,20 @@ BENCH_THREADS_TO=2
 BENCH_RUNS=1
 BENCH_WARMUP_RUNS=0
 BENCH_PARTITIONED_LEAVES=3
+BENCH_SCHEMA=benchmark
+BENCH_CHUNK_BY=primary_key
+BENCH_PARTITION_WISE=0
+BENCH_WORKLOAD=insert
+BENCH_COLLECT_STATS=0
+BENCH_SYNCHRONOUS_COMMIT=1
+BENCH_TRUNCATE_TARGET=1
+BENCH_DB=dml_utils
+BENCH_SAMPLER_DB=postgres
+BENCH_SQL_TEMPLATE=
+BENCH_SQL=
+BENCH_PARTITIONED_SQL=
+BENCH_ORDERED_SQL=
+BENCH_PARTITIONED_ORDERED_SQL=
 # Scope the output directory by the same invocation suffix as the Docker
 # resources, so two concurrent smoke runs cannot delete or append to each
 # other's CSVs/report; the assertions derive every path from this variable.
@@ -60,7 +83,11 @@ BENCH_STATS_CSV=benchmark-stats.csv
 export BENCH_IGNORE_LOCAL_CONFIG BENCH_CONTAINER BENCH_VOLUME BENCH_NETWORK \
     BENCH_HOST_PORT BENCH_ROWS BENCH_PK_COLUMNS BENCH_CHUNK_SIZE \
     BENCH_THREADS_FROM BENCH_THREADS_TO BENCH_RUNS BENCH_WARMUP_RUNS \
-    BENCH_PARTITIONED_LEAVES BENCH_RESULTS_DIR BENCH_CSV BENCH_REPORT \
+    BENCH_PARTITIONED_LEAVES BENCH_SCHEMA BENCH_CHUNK_BY BENCH_PARTITION_WISE \
+    BENCH_WORKLOAD BENCH_COLLECT_STATS BENCH_SYNCHRONOUS_COMMIT \
+    BENCH_TRUNCATE_TARGET BENCH_DB BENCH_SAMPLER_DB BENCH_SQL_TEMPLATE \
+    BENCH_SQL BENCH_PARTITIONED_SQL BENCH_ORDERED_SQL \
+    BENCH_PARTITIONED_ORDERED_SQL BENCH_RESULTS_DIR BENCH_CSV BENCH_REPORT \
     BENCH_STATS_CSV
 
 # The published artifact allowlist in results/.gitignore must stay in lockstep
@@ -178,10 +205,17 @@ noop_csv="$results_dir/smoke-noop-primary_key.csv"
 head -n 1 "$noop_csv" | grep -q ',workload$'
 awk -F, 'NR > 1 { if (NF != 12 || $12 != "noop") { print "bad noop CSV row: " $0 > "/dev/stderr"; exit 1 } }' "$noop_csv"
 [ -s "$results_dir/benchmark-stats.csv" ]
-head -n 1 "$results_dir/benchmark-stats.csv" \
-    | grep -q ',max_xmin_age,max_worker_snapshot_ms,max_worker_lock_waiters,migration_run_lock_wait_samples,max_migration_run_lock_waiters$'
+expected_stats_header='strategy,chunk_unit,chunk_size,threads,run,workload,partition_wise,pk_columns,total_plans,total_plan_time,total_calls,chunk_plans,chunk_plan_time,chunk_calls,wal_records,wal_bytes,wal_sync,max_xmin_age,max_worker_snapshot_ms,max_worker_lock_waiters,migration_run_lock_wait_samples,max_migration_run_lock_waiters'
+if [ "$(head -n 1 "$results_dir/benchmark-stats.csv")" != "$expected_stats_header" ]; then
+    echo "unexpected stats CSV header in $results_dir/benchmark-stats.csv" >&2
+    exit 1
+fi
 awk -F, 'NR > 1 {
     if (NF != 22) { print "bad stats CSV row: " $0 > "/dev/stderr"; exit 1 }
+    if ($1 == "" || $2 !~ /^(rows|blocks)$/ || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ \
+        || $5 !~ /^[0-9]+$/ || $6 == "" || $7 !~ /^(yes|no)$/ || $8 == "") {
+        print "bad stats CSV key fields: " $0 > "/dev/stderr"; exit 1
+    }
     for (i = 9; i <= 22; i++)
         if ($i !~ /^[0-9]+(\.[0-9]+)?$/) {
             print "non-numeric stats field " i ": " $0 > "/dev/stderr"; exit 1
@@ -287,9 +321,21 @@ grep -q '^| strategy | chunk unit |' "$results_dir/compare.md"
 grep -q '| primary_key | rows | 500 |' "$results_dir/compare.md"
 awk -F, 'BEGIN { OFS = "," } NR == 1 { print; next } { $9 = sprintf("%.6f", $9 * 2); print }' \
     "$report_dir/combined.csv" > "$results_dir/slower.csv"
+compare_log="$results_dir/compare-regression.log"
 if "$here/compare.sh" --max-regression-pct 10 \
-    "$report_dir/combined.csv" "$results_dir/slower.csv" >/dev/null 2>&1; then
+    "$report_dir/combined.csv" "$results_dir/slower.csv" \
+    >"$compare_log" 2>&1; then
     echo "compare.sh did not flag a regression" >&2
+    exit 1
+fi
+if ! grep -q '\*\*REGRESSION' "$compare_log"; then
+    cat "$compare_log" >&2 || true
+    echo "compare.sh failed without reporting a regression" >&2
+    exit 1
+fi
+if ! grep -q 'regressions: [1-9]' "$compare_log"; then
+    cat "$compare_log" >&2 || true
+    echo "compare.sh did not report a non-zero regression count" >&2
     exit 1
 fi
 rm -rf "$report_dir"
