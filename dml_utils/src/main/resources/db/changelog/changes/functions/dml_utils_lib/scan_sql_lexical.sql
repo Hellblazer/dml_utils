@@ -23,6 +23,9 @@ DECLARE
     l_state         text    := 'code';
     l_block_depth   integer := 0;
     l_dollar_tag    text;
+    l_dollar_tag_chars text[];
+    l_dollar_tag_length integer;
+    l_tag_match     boolean;
     l_tag_position  integer;
     l_tag_character text;
     l_tag_end       integer;
@@ -168,6 +171,9 @@ BEGIN
                                     l_dollar_tag := pg_catalog.substr(
                                             i_sql_text, l_position,
                                             l_tag_end - l_position + 1);
+                                    l_dollar_tag_length := pg_catalog.length(l_dollar_tag);
+                                    l_dollar_tag_chars := pg_catalog.string_to_array(
+                                            l_dollar_tag, NULL);
                                     FOR l_mask_position IN l_position..l_tag_end
                                         LOOP
                                             l_masked[l_mask_position] := ' ';
@@ -205,15 +211,25 @@ BEGIN
                     END IF;
                 END IF;
             ELSIF l_state = 'dollar_quote' THEN
-                IF pg_catalog.substr(i_sql_text, l_position,
-                                     pg_catalog.length(l_dollar_tag)) = l_dollar_tag
-                THEN
+                l_tag_match := (l_position + l_dollar_tag_length - 1 <= l_length);
+                IF l_tag_match THEN
+                    FOR l_tag_offset IN 0..l_dollar_tag_length - 1
+                        LOOP
+                            IF l_characters[l_position + l_tag_offset]
+                                IS DISTINCT FROM l_dollar_tag_chars[l_tag_offset + 1]
+                            THEN
+                                l_tag_match := false;
+                                EXIT;
+                            END IF;
+                        END LOOP;
+                END IF;
+                IF l_tag_match THEN
                     FOR l_mask_position IN l_position..l_position
-                                                           + pg_catalog.length(l_dollar_tag) - 1
+                                                           + l_dollar_tag_length - 1
                         LOOP
                             l_masked[l_mask_position] := ' ';
                         END LOOP;
-                    l_position := l_position + pg_catalog.length(l_dollar_tag) - 1;
+                    l_position := l_position + l_dollar_tag_length - 1;
                     l_state := 'code';
                 ELSE
                     l_masked[l_position] := ' ';
@@ -242,14 +258,13 @@ BEGIN
             l_position := l_position + 1;
         END LOOP;
 
-    -- Build the mask with IMMUTABLE concatenation (array_to_string is only
+    -- Build the mask with immutable string_agg (array_to_string is only
     -- STABLE, which would violate this routine's IMMUTABLE contract).
-    l_result := '';
-    FOR l_result_position IN 1..l_length
-        LOOP
-            l_result := l_result || l_masked[l_result_position];
-        END LOOP;
-    o_mask := l_result;
+    SELECT pg_catalog.string_agg(masked.character, '' ORDER BY masked.position)
+    INTO l_result
+    FROM pg_catalog.unnest(l_masked) WITH ORDINALITY
+             AS masked(character, position);
+    o_mask := COALESCE(l_result, '');
     o_state := l_state;
     o_has_statement := l_has_statement;
 END;
