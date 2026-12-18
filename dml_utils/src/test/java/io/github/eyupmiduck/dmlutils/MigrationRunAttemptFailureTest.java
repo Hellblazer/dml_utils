@@ -96,6 +96,17 @@ class MigrationRunAttemptFailureTest extends PostgresTestBase {
         assertEquals(0L, first.getOBoundaryNo());
         assertEquals("23505", first.getOSqlstate());
         assertEquals("duplicate key", first.getOMessage());
+
+        OffsetDateTime errorCreatedAt = dsl.fetchOne(
+                        "SELECT created_at FROM dml_utils_data.migration_error WHERE run_id = ?",
+                        runId)
+                .get(0, OffsetDateTime.class);
+        assertTrue(Routines.migrationRunAttemptFailed(
+                        dsl.configuration(), runId, errorCreatedAt),
+                "created_at equal to the attempt timestamp is inclusive");
+        assertFalse(Routines.migrationRunAttemptFailed(
+                        dsl.configuration(), runId, errorCreatedAt.plusNanos(1_000)),
+                "one microsecond after the error timestamp is not a failure");
     }
 
     /**

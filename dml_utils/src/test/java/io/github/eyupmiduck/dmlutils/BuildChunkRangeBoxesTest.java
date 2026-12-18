@@ -176,6 +176,25 @@ class BuildChunkRangeBoxesTest extends PostgresTestBase {
                 new String[]{"'5'"}, 1, false));
         assertSqlState("22023", () -> boxes(new String[0], new String[0],
                 new String[0], 0, false));
+        assertSqlState("23514", () -> boxes(new String[]{"t.c1"}, new String[]{"'1'"},
+                new String[]{"'5'"}, -1, false));
+        assertSqlState("22023", () -> boxes(new String[]{"t.c1"}, new String[]{"'1'"},
+                new String[]{null}, 1, false));
+        assertSqlState("22023", () -> boxes(new String[]{"t.c1"},
+                new String[]{"'1'", "'2'"}, new String[]{"'5'"}, 1, false));
+        assertSqlState("23514", () -> boxes(new String[]{null}, new String[]{"'1'"},
+                new String[]{"'5'"}, 1, false));
+    }
+
+    /**
+     * The helper trusts the caller's first-difference position and does not
+     * cross-check it against the bounds: position 0 renders the equality on the
+     * start values only even when the end values differ.
+     */
+    @Test
+    void zeroDifferencePositionRendersStartEqualityOnly() {
+        assertArrayEquals(new String[]{"t.c1 = '1'"},
+                boxes(new String[]{"t.c1"}, new String[]{"'1'"}, new String[]{"'5'"}, 0, false));
     }
 
     /**

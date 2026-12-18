@@ -187,13 +187,9 @@ class MigrationRunLeavesTest extends PartitionTestBase {
         insertRangeRows(0L, 1L, 2L, 100L, 101L, 200L, 201L, 202L);
         String label = uniqueLabel("leaves-failed");
         long runId = populate(label, 2);
-        dsl.update(MIGRATION_RUN_LEAF)
-                .set(MIGRATION_RUN_LEAF.STATE, "failed")
-                .set(MIGRATION_RUN_LEAF.ERROR_SQLSTATE, "40001")
-                .set(MIGRATION_RUN_LEAF.ERROR_MESSAGE, "serialization failure")
-                .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
-                .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(1))
-                .execute();
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                .recordMigrationLeafError(dsl.configuration(), runId, 1, "40001",
+                        "serialization failure");
 
         MigrationRunSummaryRecord summary = runSummary(label);
         assertEquals(3L, summary.getLeafCount());

@@ -56,6 +56,9 @@ class ResolvePartitionedOrderedKeyIndexTest extends PartitionTestBase {
         assertSqlState("42P01", () -> Routines.resolvePartitionedOrderedKeyIndex(
                 dsl.configuration(), SCHEMA, "no_such_table",
                 "test_partitioned_range_ordered_key_idx"));
+        assertSqlState("42809", () -> Routines.resolvePartitionedOrderedKeyIndex(
+                dsl.configuration(), SCHEMA, "test_inheritance_parent",
+                "test_partitioned_range_ordered_key_idx"));
     }
 
     /**

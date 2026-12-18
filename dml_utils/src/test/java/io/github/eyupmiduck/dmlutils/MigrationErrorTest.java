@@ -72,7 +72,7 @@ class MigrationErrorTest extends PostgresTestBase {
     void recordsAWorkerFailureWithBlankValuesAsFallbacks() {
         Long blankBoth = insertRunWithBoundary();
         Routines.recordMigrationWorkerFailure(
-                dsl.configuration(), blankBoth, 0L, " \t", "\n ");
+                dsl.configuration(), blankBoth, 0L, " \t\r\f\013", "\n\r\f\013");
 
         MigrationErrorRecord both = dsl.selectFrom(MIGRATION_ERROR)
                 .where(MIGRATION_ERROR.RUN_ID.eq(blankBoth))
@@ -81,9 +81,19 @@ class MigrationErrorTest extends PostgresTestBase {
         assertEquals("55000", both.getSqlstate());
         assertEquals("chunk failed without an error message", both.getMessage());
 
+        Long emptyBoth = insertRunWithBoundary();
+        Routines.recordMigrationWorkerFailure(
+                dsl.configuration(), emptyBoth, 0L, "", "");
+        MigrationErrorRecord empty = dsl.selectFrom(MIGRATION_ERROR)
+                .where(MIGRATION_ERROR.RUN_ID.eq(emptyBoth))
+                .fetchOne();
+        assertNotNull(empty, "empty-string inputs still record the failure");
+        assertEquals("55000", empty.getSqlstate());
+        assertEquals("chunk failed without an error message", empty.getMessage());
+
         Long blankMessage = insertRunWithBoundary();
         Routines.recordMigrationWorkerFailure(
-                dsl.configuration(), blankMessage, 0L, "22012", "   ");
+                dsl.configuration(), blankMessage, 0L, "22012", "\r\f\013");
 
         MigrationErrorRecord kept = dsl.selectFrom(MIGRATION_ERROR)
                 .where(MIGRATION_ERROR.RUN_ID.eq(blankMessage))
@@ -91,6 +101,16 @@ class MigrationErrorTest extends PostgresTestBase {
         assertNotNull(kept, "a blank message still records the failure");
         assertEquals("22012", kept.getSqlstate(), "the sqlstate is kept");
         assertEquals("chunk failed without an error message", kept.getMessage());
+
+        Long emptyMessage = insertRunWithBoundary();
+        Routines.recordMigrationWorkerFailure(
+                dsl.configuration(), emptyMessage, 0L, "22012", "");
+        MigrationErrorRecord keptEmpty = dsl.selectFrom(MIGRATION_ERROR)
+                .where(MIGRATION_ERROR.RUN_ID.eq(emptyMessage))
+                .fetchOne();
+        assertNotNull(keptEmpty, "an empty message still records the failure");
+        assertEquals("22012", keptEmpty.getSqlstate(), "the sqlstate is kept");
+        assertEquals("chunk failed without an error message", keptEmpty.getMessage());
     }
 
     /**

@@ -50,6 +50,7 @@ class MigrationIndexesTest extends PostgresTestBase {
                                FROM pg_catalog.unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
                                LEFT JOIN pg_catalog.pg_attribute AS a
                                      ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+                               WHERE k.ord <= i.indnkeyatts
                                ORDER BY k.ord
                            ) AS column_names
                     FROM pg_catalog.pg_index AS i
@@ -59,6 +60,10 @@ class MigrationIndexesTest extends PostgresTestBase {
                       AND n.nspname = 'dml_utils_data'
                       AND i.indisvalid
                       AND i.indisready
+                      AND (i.indpred IS NULL
+                           OR (c.relname = 'migration_boundary_leaf_idx'
+                               AND pg_catalog.pg_get_expr(i.indpred, i.indrelid)
+                                   LIKE '%leaf_ordinal IS NOT NULL%'))
                     ORDER BY c.relname
                     """, tableName).getValues("column_names", String[].class);
 

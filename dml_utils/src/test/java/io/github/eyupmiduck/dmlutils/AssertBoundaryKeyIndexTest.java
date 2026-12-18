@@ -50,5 +50,9 @@ class AssertBoundaryKeyIndexTest extends PostgresTestBase {
                 dsl.configuration(), ChunkingStrategy.ordered_key, "   "));
         assertSqlState("22023", () -> Routines.assertBoundaryKeyIndex(
                 dsl.configuration(), ChunkingStrategy.ordered_key, "\t\n"));
+        assertSqlState("22023", () -> Routines.assertBoundaryKeyIndex(
+                dsl.configuration(), ChunkingStrategy.ordered_key, ""));
+        assertSqlState("22023", () -> Routines.assertBoundaryKeyIndex(
+                dsl.configuration(), ChunkingStrategy.ordered_key, "\r\f\u000B"));
     }
 }

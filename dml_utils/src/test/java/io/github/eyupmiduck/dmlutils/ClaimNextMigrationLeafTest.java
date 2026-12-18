@@ -56,6 +56,12 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
 
         markCalculated(runId, 1);
         assertEquals(2, claim(runId).getFirst().getOLeafOrdinal());
+
+        markCalculated(runId, 2);
+        assertEquals(3, claim(runId).getFirst().getOLeafOrdinal());
+
+        markCalculated(runId, 3);
+        assertTrue(claim(runId).isEmpty(), "a fully calculated run has no claimable leaf");
     }
 
     /**

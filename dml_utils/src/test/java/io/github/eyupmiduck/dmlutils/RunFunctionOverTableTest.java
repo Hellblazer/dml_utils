@@ -57,7 +57,12 @@ class RunFunctionOverTableTest extends PostgresTestBase {
     private static java.util.stream.Stream<Arguments> invalidSetFunctionInputs() {
         return java.util.stream.Stream.of(
                 Arguments.of("non-default alias", "setalias", "x", null, "0A000"),
-                Arguments.of("blank filter", "setblank", "t", "   ", "22023"));
+                Arguments.of("blank filter", "setblank", "t", "   ", "22023"),
+                Arguments.of("unbalanced filter", "setbreakout", "t", "true) OR (true", "22023"),
+                Arguments.of("semicolon filter", "setsemi", "t",
+                        "t.a > 0; DELETE FROM x", "22023"),
+                Arguments.of("comment-only filter", "setcomment", "t",
+                        "-- only a comment", "22023"));
     }
 
     /**
@@ -783,10 +788,18 @@ class RunFunctionOverTableTest extends PostgresTestBase {
         assertSqlState("22023", () -> buildTemplate("t.a > 0 AND <driving_table>"));
         assertSqlState("22023", () -> buildTemplate("t.a > 0 AND <chunking_clause>"));
         assertSqlState("22023", () -> buildTemplate("t.a > 0 \u0001"));
+        assertSqlState("22023", () -> buildTemplate("true) OR (true"));
+        assertSqlState("22023", () -> buildTemplate("(t.a > 0"));
+        assertSqlState("22023", () -> buildTemplate("t.a > 0; DELETE FROM x"));
+        assertSqlState("22023", () -> buildTemplate("-- only a comment"));
 
         String template = buildTemplate("t.a > 0 -- trailing comment");
         assertTrue(template.endsWith("\n)"),
                 () -> "a line comment must not swallow the closing paren: " + template);
+
+        // A token, parenthesis or semicolon inside a literal or comment is still allowed.
+        assertTrue(buildTemplate("t.b = 'x -- <driving_table> ; ('").endsWith("\n)"),
+                "non-code text may contain template tokens and semicolons");
     }
 
     /**

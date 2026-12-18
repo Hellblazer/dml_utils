@@ -112,6 +112,12 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
                 dsl.configuration(), prepared, PUBLIC_SCHEMA, "some_table",
                 "t" + (char) 2, 0L, 10L));
         assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
+                dsl.configuration(), prepared, "some" + (char) 1 + "_schema",
+                "some_table", "t", 0L, 10L));
+        assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
+                dsl.configuration(), prepared, "some" + (char) 2 + "_schema",
+                "some_table", "t", 0L, 10L));
+        assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
                 dsl.configuration(), prepared, PUBLIC_SCHEMA, "some_table", "t", 10L, 10L));
         assertSqlState("22023", () -> Routines.renderPreparedBlockChunkSql(
                 dsl.configuration(), prepared, PUBLIC_SCHEMA, "some_table", "t", 0L, 4294967296L));
@@ -234,6 +240,8 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
                     PUBLIC_SCHEMA, "some_table", "t", 0L, 10L));
             assertSqlState("22023", () -> Routines.renderBlockChunkSql(dsl.configuration(),
                     TEMPLATE, PUBLIC_SCHEMA, "some" + sentinel + "_table", "t", 0L, 10L));
+            assertSqlState("22023", () -> Routines.renderBlockChunkSql(dsl.configuration(),
+                    TEMPLATE, "some" + sentinel + "_schema", "some_table", "t", 0L, 10L));
             assertSqlState("22023", () -> Routines.renderBlockChunkSql(dsl.configuration(),
                     TEMPLATE, PUBLIC_SCHEMA, "some_table", "t" + sentinel, 0L, 10L));
         }

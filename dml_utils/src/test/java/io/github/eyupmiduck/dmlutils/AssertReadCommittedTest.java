@@ -146,10 +146,13 @@ class AssertReadCommittedTest extends PostgresTestBase {
      */
     @Test
     void resolveMigrationRunRejectsANonReadCommittedTransaction() {
+        String label = uniqueLabel("resolve-probe");
         assertSqlState("0A000", () -> inIsolation("repeatable read", tx ->
                 Routines.resolveMigrationRun(tx.configuration(), "SELECT 1", "public",
-                        "no_such_table", "probe", 1, 1, "t",
+                        "no_such_table", label, 1, 1, "t",
                         ChunkingStrategy.primary_key, 0, null, false, 3, 1000, true)));
+        assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                "the rejected resolution must not create a run");
     }
 
     /**

@@ -57,13 +57,15 @@ class KeyCollationChangeTest extends PostgresTestBase {
         try {
             String label = uniqueLabel("collation-pk");
             String failing = "UPDATE <driving_table> SET payload = CASE"
-                    + " WHEN id = 'c' THEN (1 / 0)::text ELSE 'done' END"
+                    + " WHEN id = 'c' THEN (length(id) / 0)::text ELSE 'done' END"
                     + " WHERE <chunking_clause>";
             assertSqlState("22012", () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(),
                     failing, SCHEMA, PK_TABLE, label, 2, 1, "t",
                     ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
             long runId = runId(label);
             assertNotNull(runId);
+            assertTrue(completedChunkStarts(runId) > 0,
+                    "chunks before the failing row complete and commit");
             executeAsOwner("ALTER TABLE " + SCHEMA + "." + PK_TABLE
                     + " ALTER COLUMN id TYPE text COLLATE \"C\"");
             io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.setMigrationRunSqlText(dsl.configuration(), label, TEMPLATE);
@@ -95,12 +97,14 @@ class KeyCollationChangeTest extends PostgresTestBase {
         try {
             String label = uniqueLabel("collation-ordered");
             String failing = "UPDATE <driving_table> SET payload = CASE"
-                    + " WHEN id = 'c' THEN (1 / 0)::text ELSE 'done' END"
+                    + " WHEN id = 'c' THEN (length(id) / 0)::text ELSE 'done' END"
                     + " WHERE <chunking_clause>";
             assertSqlState("22012", () -> io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(),
                     failing, SCHEMA, ORDERED_TABLE, label, 2, 1, "t",
                     ChunkingStrategy.ordered_key, 1, 0, ORDERED_INDEX, false, 3, 1000, true));
             long runId = runId(label);
+            assertTrue(completedChunkStarts(runId) > 0,
+                    "chunks before the failing row complete and commit");
             executeAsOwner("ALTER TABLE " + SCHEMA + "." + ORDERED_TABLE
                     + " ALTER COLUMN id TYPE text COLLATE \"C\"");
             io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.setMigrationRunSqlText(dsl.configuration(), label, TEMPLATE);
@@ -161,7 +165,7 @@ class KeyCollationChangeTest extends PostgresTestBase {
      * A legacy row whose key-collation snapshot is NULL remains resumable.
      */
     @Test
-    void legacyRunWithNullCollationSnapshotRemainsResumable() {
+    void legacyRunWithNullCollationSnapshotRemainsResumable() throws Exception {
         dsl.insertInto(TEST_ORDERED_KEY_TEXT, TEST_ORDERED_KEY_TEXT.NATURAL_KEY)
                 .values("k1").execute();
         dsl.insertInto(TEST_ORDERED_KEY_TEXT, TEST_ORDERED_KEY_TEXT.NATURAL_KEY)
@@ -170,10 +174,19 @@ class KeyCollationChangeTest extends PostgresTestBase {
         long runId = Routines.populateMigrationBoundaries(dsl.configuration(),
                 SCHEMA, TEST_ORDERED_KEY_TEXT.getName(), label, TEMPLATE, 1, 1,
                 ChunkingStrategy.primary_key, "t", 0, null, false, 3, 1000, true);
-        dsl.update(MIGRATION_RUN)
-                .setNull(MIGRATION_RUN.PRIMARY_KEY_COLLATIONS)
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .execute();
+        // A legacy row predates the freeze on the collation snapshot; lift the
+        // immutability trigger briefly to simulate it.
+        executeAsOwner("ALTER TABLE dml_utils_data.migration_run"
+                + " DISABLE TRIGGER migration_run_immutable");
+        try {
+            dsl.update(MIGRATION_RUN)
+                    .setNull(MIGRATION_RUN.PRIMARY_KEY_COLLATIONS)
+                    .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                    .execute();
+        } finally {
+            executeAsOwner("ALTER TABLE dml_utils_data.migration_run"
+                    + " ENABLE TRIGGER migration_run_immutable");
+        }
 
         io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.runMigrationChunks(dsl.configuration(), TEMPLATE, SCHEMA,
                 TEST_ORDERED_KEY_TEXT.getName(), label, 1, 1, "t",

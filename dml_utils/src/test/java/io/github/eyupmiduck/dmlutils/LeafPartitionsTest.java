@@ -284,6 +284,12 @@ class LeafPartitionsTest extends PostgresTestBase {
                     () -> function + " must pin IntervalStyle: " + config);
             assertTrue(config.contains("extra_float_digits=0"),
                     () -> function + " must pin extra_float_digits: " + config);
+            assertTrue(config.contains("standard_conforming_strings=on"),
+                    () -> function + " must pin standard_conforming_strings: " + config);
+            assertTrue(config.contains("bytea_output=hex"),
+                    () -> function + " must pin bytea_output: " + config);
+            assertTrue(config.contains("lc_monetary=c"),
+                    () -> function + " must pin lc_monetary: " + config);
         }
     }
 
@@ -367,15 +373,10 @@ class LeafPartitionsTest extends PostgresTestBase {
      * @return true when the off setting can be applied
      */
     private boolean supportsNonStandardStringLiterals() {
-        return Boolean.TRUE.equals(dsl.transactionResult(config -> {
-            try {
-                org.jooq.impl.DSL.using(config)
-                        .execute("SET LOCAL standard_conforming_strings = off");
-                return true;
-            } catch (org.jooq.exception.DataAccessException e) {
-                return false;
-            }
-        }));
+        int serverVersion = dsl.fetchOne(
+                        "SELECT pg_catalog.current_setting('server_version_num')::integer")
+                .get(0, Integer.class);
+        return serverVersion < 190_000;
     }
 
     private List<LeafPartitionsRecord> leaves(String table, ChunkingStrategy chunkBy) {

@@ -189,6 +189,9 @@ class LeafBoundaryPopulationSqlTest extends PartitionTestBase {
                 ChunkingStrategy.primary_key, 2, PARTITION_SCHEMA,
                 "test_partitioned_range_low", runId, 0));
         assertDomainViolation(() -> Routines.leafBoundaryPopulationSql(dsl.configuration(),
+                ChunkingStrategy.primary_key, 2, PARTITION_SCHEMA,
+                "test_partitioned_range_low", runId, -1));
+        assertDomainViolation(() -> Routines.leafBoundaryPopulationSql(dsl.configuration(),
                 ChunkingStrategy.primary_key, 2, null,
                 "test_partitioned_range_low", runId, 1));
         assertDomainViolation(() -> Routines.leafBoundaryPopulationSql(dsl.configuration(),

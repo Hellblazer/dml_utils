@@ -4,6 +4,7 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.LeafPartitionsRecord;
 import org.junit.jupiter.api.AfterEach;
+import org.jooq.Table;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -129,22 +130,73 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
      */
     @Test
     void everyRowLandsInExactlyOneRenderedChunk() {
-        List<String> expected = ChunksFixture.allRows(dsl, PLAIN);
-        assertEquals(ROWS, expected.size());
+        List<String> expectedPrimary = rowsInKeyOrder(TEST_CHUNKS_FOUR, PRIMARY_COLUMNS);
+        List<String> expectedOrdered = rowsInKeyOrder(TEST_CHUNKS_FOUR, ORDERED_COLUMNS);
+        assertEquals(ROWS, expectedPrimary.size());
 
         for (int chunkSize : new int[]{1, 7, 64}) {
             long primary = populate(PLAIN, "four-render-primary", chunkSize,
                     ChunkingStrategy.primary_key, null);
-            assertEquals(expected, sorted(renderedChunkRows(primary, TEST_CHUNKS_FOUR,
-                            PRIMARY_COLUMNS, ROW_EXPRESSION, PRIMARY_KINDS, dsl)),
-                    "primary key, chunk size " + chunkSize + ": each row in exactly one chunk");
+            assertEquals(expectedPrimary,
+                    renderedRowsInKeyOrder(primary, TEST_CHUNKS_FOUR, PRIMARY_COLUMNS,
+                            PRIMARY_KINDS),
+                    "primary key, chunk size " + chunkSize
+                            + ": chunks tile the rows in key order");
 
             long ordered = populate(PLAIN, "four-render-ordered", chunkSize,
                     ChunkingStrategy.ordered_key, PLAIN_ORDERED_INDEX);
-            assertEquals(expected, sorted(renderedChunkRows(ordered, TEST_CHUNKS_FOUR,
-                            ORDERED_COLUMNS, ROW_EXPRESSION, ORDERED_KINDS, dsl)),
-                    "ordered key, chunk size " + chunkSize + ": each row in exactly one chunk");
+            assertEquals(expectedOrdered,
+                    renderedRowsInKeyOrder(ordered, TEST_CHUNKS_FOUR, ORDERED_COLUMNS,
+                            ORDERED_KINDS),
+                    "ordered key, chunk size " + chunkSize
+                            + ": chunks tile the rows in key order");
         }
+    }
+
+    /**
+     * Returns the fixture rows ordered by the given key column order.
+     *
+     * @param table      the fixture table
+     * @param keyColumns the comma-separated key column names
+     * @return the row expression values in key order
+     */
+    private List<String> rowsInKeyOrder(Table<?> table, String keyColumns) {
+        return dsl.fetch("SELECT " + ROW_EXPRESSION + " AS r FROM "
+                        + schema(table) + "." + name(table) + " AS t" + orderBy(keyColumns))
+                .getValues("r", String.class);
+    }
+
+    /**
+     * Renders and executes every chunk in boundary order, ordering each chunk's
+     * rows by the key so the concatenation verifies chunk order as well as
+     * membership.
+     *
+     * @param runId      the run id
+     * @param table      the fixture table
+     * @param keyColumns the comma-separated key column names
+     * @param kinds      the key column kinds
+     * @return the row expression values in chunk and key order
+     */
+    private List<String> renderedRowsInKeyOrder(long runId, Table<?> table,
+                                                String keyColumns, String[] kinds) {
+        String order = orderBy(keyColumns);
+        List<String> rows = new java.util.ArrayList<>();
+        for (String sql : renderedChunkSql(runId, table, keyColumns, ROW_EXPRESSION, kinds, dsl)) {
+            rows.addAll(dsl.fetch(sql + order).getValues(0, String.class));
+        }
+        return rows;
+    }
+
+    /**
+     * Builds the ordered-by clause for the given key columns.
+     *
+     * @param keyColumns the comma-separated key column names
+     * @return the SQL ORDER BY clause
+     */
+    private static String orderBy(String keyColumns) {
+        return " ORDER BY " + java.util.Arrays.stream(keyColumns.split(",\\s*"))
+                .map(column -> "t." + column)
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     /**
