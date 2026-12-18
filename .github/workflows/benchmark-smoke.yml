@@ -81,7 +81,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
-          cache: maven
+          # Deliberately no Maven cache: this workflow shares the repository
+          # cache key with other workflows, and a cache populated by a
+          # cancelled concurrent run can leave partial plugin descriptors that
+          # break the unpack step. A fresh local repository is fast enough.
           # Every Maven call passes -s .github/scripts/settings.xml, which
           # replaces ~/.m2/settings.xml and declares the Packages servers
           # itself; no ~/.m2/settings.xml server entry is generated here.
@@ -97,6 +100,7 @@ jobs:
 
       - name: Unpack the ddl_utils changelog
         env:
+          GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ github.token }}
         run: >-
           ./mvnw -s .github/scripts/settings.xml --batch-mode
@@ -104,6 +108,7 @@ jobs:
 
       - name: Run the benchmark smoke test
         env:
+          GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ github.token }}
           # setup.sh re-runs ./mvnw initialize, and Maven's launcher (3.9+)
           # reads MAVEN_ARGS, so the wrapper's child Maven gets both Packages

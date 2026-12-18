@@ -42,8 +42,8 @@ concurrency:
           )
           && (github.event.comment.body == '/open-code-review'
               || startsWith(github.event.comment.body, '/open-code-review ')
-              || startsWith(github.event.comment.body, format('/open-code-review{0}', fromJSON('"\n"')))
-              || startsWith(github.event.comment.body, format('/open-code-review{0}', fromJSON('"\r\n"'))))
+              || startsWith(toJSON(github.event.comment.body), '"/open-code-review\n"')
+              || startsWith(toJSON(github.event.comment.body), '"/open-code-review\r\n"'))
         )
       )
       && format('ocr-{0}', github.event.pull_request.number || github.event.issue.number)
@@ -80,8 +80,8 @@ jobs:
         )
         && (github.event.comment.body == '/open-code-review'
               || startsWith(github.event.comment.body, '/open-code-review ')
-              || startsWith(github.event.comment.body, format('/open-code-review{0}', fromJSON('"\n"')))
-              || startsWith(github.event.comment.body, format('/open-code-review{0}', fromJSON('"\r\n"'))))
+              || startsWith(toJSON(github.event.comment.body), '"/open-code-review\n"')
+              || startsWith(toJSON(github.event.comment.body), '"/open-code-review\r\n"'))
       )
     # Pinned to workflow_library main so a change to its default branch cannot
     # alter what runs here with pull-requests: write and the LLM secret. Bump
