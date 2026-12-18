@@ -30,7 +30,9 @@ permissions:
 
 concurrency:
   group: actions-security-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel an in-flight main-branch run: these are required checks and a
+  # newer push must not leave the previous commit without a completed result.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   lockfile:
@@ -88,4 +90,8 @@ jobs:
       # config is audited too. zizmor is root-aware since v1.32: it does not
       # descend into the scripts/ submodule's own workflows.
       - name: Audit the workflows
+        env:
+          # Enables zizmor's online audits (known-vulnerable-actions,
+          # impostor-commit) that detect hijacked or retagged actions.
+          GH_TOKEN: ${{ github.token }}
         run: zizmor --format plain .
