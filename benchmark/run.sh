@@ -160,16 +160,35 @@ if [ -n "$BENCH_SQL_TEMPLATE" ]; then
     run_sql="$BENCH_SQL_TEMPLATE"
 fi
 
-# Pattern used to select the chunk statements from pg_stat_statements. The
-# default INSERT templates name the throwaway target table; the noop template
-# has no target and is a SELECT against the driving source table (pg_stat_
-# statements normalizes its literal `false` to a parameter, so match the SELECT
-# and source table instead). The noop pattern also excludes the boundary
-# population INSERT whose query text embeds the source SQL.
-if [ "$BENCH_WORKLOAD" = "noop" ]; then
-    chunk_query_pattern="SELECT %${run_table}%"
+# Pattern used to select the chunk statements from pg_stat_statements. An
+# explicit BENCH_CHUNK_QUERY_PATTERN override wins; otherwise the default
+# INSERT templates name the throwaway target table, and the noop template has
+# no target and is a SELECT against the driving source table (pg_stat_statements
+# normalizes its literal `false` to a parameter, so match the SELECT and source
+# table instead). Escape `_` because identifiers may contain it and `_` is a
+# LIKE wildcard; warn when a custom template does not mention the table the
+# derived pattern searches for, since its chunk stats would silently be zero.
+escape_like_pattern() {
+    printf '%s' "$1" | sed 's/_/\\_/g'
+}
+if [ -n "${BENCH_CHUNK_QUERY_PATTERN:-}" ]; then
+    chunk_query_pattern="$BENCH_CHUNK_QUERY_PATTERN"
 else
-    chunk_query_pattern="%${run_target}%"
+    if [ "$BENCH_WORKLOAD" = "noop" ]; then
+        pattern_table="$run_table"
+        chunk_query_pattern="SELECT %$(escape_like_pattern "$pattern_table")%"
+    else
+        pattern_table="$run_target"
+        chunk_query_pattern="%$(escape_like_pattern "$pattern_table")%"
+    fi
+    if [ "$BENCH_WORKLOAD" != "noop" ]; then
+        case "$run_sql" in
+            *"$pattern_table"*) ;;
+            *)
+                echo "warning: effective workload SQL does not mention $pattern_table; the derived pg_stat_statements chunk pattern may match nothing (set BENCH_CHUNK_QUERY_PATTERN to override it)" >&2
+                ;;
+        esac
+    fi
 fi
 
 # The key column names, joined by '+' so a report group key has no spaces.
@@ -218,10 +237,17 @@ fi
 results_dir="$here/$BENCH_RESULTS_DIR"
 csv="$results_dir/$BENCH_CSV"
 stats_csv="$results_dir/$BENCH_STATS_CSV"
+timing_header='strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise,workload'
 stats_header='strategy,chunk_unit,chunk_size,threads,run,workload,partition_wise,pk_columns,total_plans,total_plan_time,total_calls,chunk_plans,chunk_plan_time,chunk_calls,wal_records,wal_bytes,wal_sync,max_xmin_age,max_worker_snapshot_ms,max_worker_lock_waiters,migration_run_lock_wait_samples,max_migration_run_lock_waiters'
 mkdir -p "$results_dir"
 if [ "$reset" = 1 ] || [ ! -s "$csv" ]; then
-    printf 'strategy,chunk_unit,chunk_size,threads,run,chunks,range_seconds,chunk_seconds,total_seconds,pk_columns,partition_wise,workload\n' > "$csv"
+    printf '%s\n' "$timing_header" > "$csv"
+else
+    existing_csv_header="$(head -n 1 "$csv")"
+    if [ "$existing_csv_header" != "$timing_header" ]; then
+        echo "existing CSV $csv has an incompatible header; use --reset or a new BENCH_CSV" >&2
+        exit 2
+    fi
 fi
 if [ "$BENCH_COLLECT_STATS" = 1 ]; then
     if [ "$reset" = 1 ] || [ ! -s "$stats_csv" ]; then
@@ -253,9 +279,30 @@ psql_sampler() {
     docker exec -i "$BENCH_CONTAINER" psql -U "$BENCH_DB_USER" -d "$BENCH_SAMPLER_DB" "$@"
 }
 
+# A background migration CALL must never be left running when sampling fails or
+# the script is interrupted: stop_active_run_call waits for the in-flight CALL
+# before exiting, and the signal traps route INT/TERM through the same cleanup.
+active_run_pid=""
+stop_active_run_call() {
+    if [ -n "$active_run_pid" ]; then
+        _stop_run_pid="$active_run_pid"
+        active_run_pid=""
+        wait "$_stop_run_pid" 2>/dev/null || true
+        unset _stop_run_pid
+    fi
+}
+handle_signal() {
+    trap - INT TERM EXIT
+    stop_active_run_call
+    exit "$1"
+}
+trap 'stop_active_run_call' EXIT
+trap 'handle_signal 130' INT
+trap 'handle_signal 143' TERM
+
 migration_run_oid=""
 if [ "$BENCH_COLLECT_STATS" = 1 ]; then
-    if ! psql_sampler -At -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null 2>&1; then
+    if ! psql_sampler -At -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null; then
         echo "sampler database $BENCH_SAMPLER_DB is not reachable; set BENCH_SAMPLER_DB to an existing database other than $BENCH_DB" >&2
         exit 2
     fi
@@ -423,8 +470,15 @@ run_once() {
     if [ "$collect_stats" = 1 ]; then
         run_migration_call &
         run_pid=$!
+        active_run_pid="$run_pid"
         while kill -0 "$run_pid" 2>/dev/null; do
-            sample="$(sample_stats 2>/dev/null)" || sample=""
+            sample_status=0
+            sample="$(sample_stats)" || sample_status=$?
+            if [ "$sample_status" -ne 0 ]; then
+                echo "stats sampler failed (exit $sample_status); see the diagnostic above" >&2
+                stop_active_run_call
+                exit 1
+            fi
             old_ifs=$IFS
             IFS='|'
             set -f
@@ -434,6 +488,7 @@ run_once() {
             IFS=$old_ifs
             if [ "$#" -ne 4 ]; then
                 echo "stats sample was not four pipe-separated fields: '$sample'" >&2
+                stop_active_run_call
                 exit 1
             fi
             sample_xmin="$1"
@@ -444,6 +499,7 @@ run_once() {
                 case "$sample_count" in
                     ''|*[!0-9]*)
                         echo "stats sample counts were not non-negative integers: '$sample'" >&2
+                        stop_active_run_call
                         exit 1
                         ;;
                 esac
@@ -451,6 +507,7 @@ run_once() {
             case "$sample_snapshot" in
                 ''|.*|*.|*[!0-9.]*|*.*.*)
                     echo "worker snapshot sample was not a non-negative number: '$sample_snapshot'" >&2
+                    stop_active_run_call
                     exit 1
                     ;;
             esac
@@ -474,11 +531,51 @@ run_once() {
         done
         wait_status=0
         wait "$run_pid" || wait_status=$?
+        active_run_pid=""
         if [ "$wait_status" -ne 0 ]; then
             exit "$wait_status"
         fi
     else
         run_migration_call
+    fi
+
+    # Snapshot pg_stat_statements before the timing measurement query, and
+    # exclude control queries that mention pg_stat_statements themselves, so
+    # the statistics totals describe the migration work rather than this
+    # harness's own reads.
+    if [ "$collect_stats" = 1 ]; then
+        stats_row="$(psql_stdin -At -F, -v ON_ERROR_STOP=1 \
+            -v chunk_pattern="$chunk_query_pattern" -f - <<'SQL'
+WITH pss AS (
+    SELECT coalesce(sum(s.plans), 0)::bigint AS total_plans,
+           coalesce(round(sum(s.total_plan_time)::numeric, 3), 0) AS total_plan_time,
+           coalesce(sum(s.calls), 0)::bigint AS total_calls,
+           coalesce(sum(s.plans) FILTER (WHERE s.query LIKE :'chunk_pattern'), 0)::bigint AS chunk_plans,
+           coalesce(round(sum(s.total_plan_time) FILTER (WHERE s.query LIKE :'chunk_pattern')::numeric, 3), 0) AS chunk_plan_time,
+           coalesce(sum(s.calls) FILTER (WHERE s.query LIKE :'chunk_pattern'), 0)::bigint AS chunk_calls
+    FROM public.pg_stat_statements AS s
+    WHERE s.dbid = (SELECT d.oid
+                    FROM pg_catalog.pg_database AS d
+                    WHERE d.datname = pg_catalog.current_database())
+      AND s.query NOT LIKE '%pg_stat_statements%'
+)
+SELECT p.total_plans,
+       p.total_plan_time,
+       p.total_calls,
+       p.chunk_plans,
+       p.chunk_plan_time,
+       p.chunk_calls,
+       w.wal_records,
+       w.wal_bytes,
+       w.wal_sync
+FROM pss AS p
+CROSS JOIN pg_catalog.pg_stat_wal AS w;
+SQL
+)"
+        if ! validate_numeric_row 9 "$stats_row"; then
+            echo "stats for label $label are not nine numeric fields: $stats_row" >&2
+            exit 1
+        fi
     fi
 
     # chunks, range_seconds, chunk_seconds, total_seconds. The chunk count is the
@@ -499,40 +596,6 @@ SQL
     if ! validate_numeric_row 4 "$row"; then
         echo "measurement for label $label is not four numeric fields: $row" >&2
         exit 1
-    fi
-
-    if [ "$collect_stats" = 1 ]; then
-        stats_row="$(psql_stdin -At -F, -v ON_ERROR_STOP=1 \
-            -v chunk_pattern="$chunk_query_pattern" -f - <<'SQL'
-WITH pss AS (
-    SELECT coalesce(sum(s.plans), 0)::bigint AS total_plans,
-           coalesce(round(sum(s.total_plan_time)::numeric, 3), 0) AS total_plan_time,
-           coalesce(sum(s.calls), 0)::bigint AS total_calls,
-           coalesce(sum(s.plans) FILTER (WHERE s.query LIKE :'chunk_pattern'), 0)::bigint AS chunk_plans,
-           coalesce(round(sum(s.total_plan_time) FILTER (WHERE s.query LIKE :'chunk_pattern')::numeric, 3), 0) AS chunk_plan_time,
-           coalesce(sum(s.calls) FILTER (WHERE s.query LIKE :'chunk_pattern'), 0)::bigint AS chunk_calls
-    FROM public.pg_stat_statements AS s
-    WHERE s.dbid = (SELECT d.oid
-                    FROM pg_catalog.pg_database AS d
-                    WHERE d.datname = pg_catalog.current_database())
-)
-SELECT p.total_plans,
-       p.total_plan_time,
-       p.total_calls,
-       p.chunk_plans,
-       p.chunk_plan_time,
-       p.chunk_calls,
-       w.wal_records,
-       w.wal_bytes,
-       w.wal_sync
-FROM pss AS p
-CROSS JOIN pg_catalog.pg_stat_wal AS w;
-SQL
-)"
-        if ! validate_numeric_row 9 "$stats_row"; then
-            echo "stats for label $label are not nine numeric fields: $stats_row" >&2
-            exit 1
-        fi
     fi
 
     if [ "$record" = 1 ]; then

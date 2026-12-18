@@ -343,6 +343,7 @@ personal overrides in a gitignored `config.local.env` (copy
 | `BENCH_SQL_TEMPLATE`                      | empty                                         | optional template override applied to every strategy instead of the default INSERT         |
 | `BENCH_WORKLOAD`                          | `insert`                                      | workload name recorded in the CSV/report; `noop` selects the near-free preset              |
 | `BENCH_COLLECT_STATS`                     | `0`                                           | `1` collects planning, WAL and horizon statistics into `BENCH_STATS_CSV`                   |
+| `BENCH_CHUNK_QUERY_PATTERN`               | empty                                         | optional SQL `LIKE` pattern selecting the chunk statements in `pg_stat_statements`         |
 | `BENCH_SAMPLER_DB`                        | `postgres`                                    | sampler database; must differ from `BENCH_DB` so sampler queries stay out of plan stats    |
 | `BENCH_STATS_CSV`                         | `benchmark-stats.csv`                         | filename of the optional statistics CSV                                                    |
 | `BENCH_ORDERED_SQL`                       | INSERT into the ordered target                | the ordered-key workload                                                                   |
