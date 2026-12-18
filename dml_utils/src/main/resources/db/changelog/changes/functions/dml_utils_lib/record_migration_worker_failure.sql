@@ -27,6 +27,9 @@ BEGIN
         l_sqlstate := COALESCE(
                 NULLIF(pg_catalog.btrim(i_sqlstate, E' \t\n\r\f\013'), ''),
                 '55000');
+        IF l_sqlstate !~ '^[0-9A-Za-z]{5}$' THEN
+            l_sqlstate := '55000';
+        END IF;
         l_message := COALESCE(
                 NULLIF(pg_catalog.btrim(i_error_message, E' \t\n\r\f\013'), ''),
                 'chunk failed without an error message');

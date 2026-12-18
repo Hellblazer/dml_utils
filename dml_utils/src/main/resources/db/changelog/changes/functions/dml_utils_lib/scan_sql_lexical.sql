@@ -30,6 +30,7 @@ DECLARE
     l_code          integer;
     l_previous_code integer;
     l_escape_quote  boolean := false;
+    l_prefix_length integer := 0;
     l_has_statement boolean := false;
     l_terminated    boolean := false;
     l_result        text;
@@ -84,7 +85,28 @@ BEGIN
                         l_has_statement := true;
 
                         IF l_character = '''' THEN
-                            l_masked[l_position] := ' ';
+                            -- Mask the literal prefix (E/B/X or U&) together with
+                            -- the quote so the mask contains only executable code.
+                            l_prefix_length := 0;
+                            IF l_position > 1 THEN
+                                IF l_characters[l_position - 1] IN ('e', 'E', 'b', 'B', 'x', 'X')
+                                    AND (l_position = 2
+                                        OR l_characters[l_position - 2] !~ '^[A-Za-z0-9_$]$')
+                                THEN
+                                    l_prefix_length := 1;
+                                ELSIF l_position > 2
+                                    AND l_characters[l_position - 1] = '&'
+                                    AND l_characters[l_position - 2] IN ('u', 'U')
+                                    AND (l_position = 3
+                                        OR l_characters[l_position - 3] !~ '^[A-Za-z0-9_$]$')
+                                THEN
+                                    l_prefix_length := 2;
+                                END IF;
+                            END IF;
+                            FOR l_mask_position IN (l_position - l_prefix_length)..l_position
+                                LOOP
+                                    l_masked[l_mask_position] := ' ';
+                                END LOOP;
                             l_state := 'single_quote';
                             l_previous_code := CASE
                                                    WHEN l_position > 2 THEN pg_catalog.ascii(

@@ -22,8 +22,8 @@ DECLARE
     l_rendered                          text;
 BEGIN
     -- Reject a reversed or empty range and an end outside tid's block space;
-    -- these are the same guards and diagnostics as render_block_chunk_sql.
-    IF i_start_block < 0 OR i_end_block <= i_start_block THEN
+    -- negative bounds are rejected earlier by the non_negative_bigint domain.
+    IF i_end_block <= i_start_block THEN
         RAISE EXCEPTION 'block range must satisfy 0 <= start < end'
             USING ERRCODE = '22023';
     END IF;

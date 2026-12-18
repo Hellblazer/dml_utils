@@ -203,6 +203,18 @@
          below reads the new attribute, so a database built from scratch needs it
          before that helper is created. A database upgraded from an earlier
          release runs it on its own first, then re-applies the helper. -->
+    <!-- Replace the array-domain checks with a CASE-based form; the original
+         005 changeset stays frozen for checksum compatibility with existing
+         databases. -->
+    <changeSet id="031-redefine-array-domain-checks" author="lee.horner" dbms="postgresql">
+        <sqlFile path="sql_changes/031-redefine-array-domain-checks.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/031-redefine-array-domain-checks-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <changeSet id="008-add-bytea-key-kind" author="hellblazer" dbms="postgresql">
         <!-- 008 commits on its own, and a database that has the fifth attribute
              but not the routines that build it breaks in every new backend, so

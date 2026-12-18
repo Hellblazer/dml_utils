@@ -76,15 +76,17 @@ BEGIN
             -- [a-z] a byte range, not a locale-dependent character class.
             IF i_key_collations[l_position] IS NOT NULL
                 AND i_key_collations[l_position] COLLATE pg_catalog."C" !~
-                    '^(([a-z_][a-z0-9_$]*|"([^"]|"")*")\.)?("([^"]|"")*"|[a-z_][a-z0-9_$]*)$'
+                    '^(([a-z_][a-z0-9_$]*|"([^"]|"")+")\.)?("([^"]|"")+"|[a-z_][a-z0-9_$]*)$'
             THEN
                 RAISE EXCEPTION 'collation for column % is not a safe identifier: %',
                     i_column_names[l_position], i_key_collations[l_position]
                     USING ERRCODE = '22023';
             END IF;
 
-            -- The argument domain rejects a NULL element.
-            IF l_kind NOT IN ('bigint', 'text', 'uuid', 'timestamptz', 'bytea') THEN
+            -- The argument domain rejects a NULL element, but keep the guard
+            -- NULL-safe for direct/defensive validation.
+            IF l_kind IS NULL
+                OR l_kind NOT IN ('bigint', 'text', 'uuid', 'timestamptz', 'bytea') THEN
                 RAISE EXCEPTION 'unsupported key kind % at position %', l_kind, l_position
                     USING ERRCODE = '22023';
             END IF;

@@ -32,7 +32,10 @@ BEGIN
         ),
         counts AS (
             SELECT block_count,
-                   (block_count + %3$s::bigint - 1) / %3$s::bigint AS n_starts
+                   CASE
+                       WHEN block_count = 0 THEN 0
+                       ELSE (block_count - 1) / %3$s::bigint + 1
+                       END AS n_starts
             FROM params
         ),
         starts AS (
