@@ -42,7 +42,7 @@ assert_status() {
 
 # assert_contains TEXT MESSAGE
 assert_contains() {
-    if printf '%s\n' "$out" | grep -Fq -- "$1"; then
+    if grep -Fq -- "$1" <<<"$out"; then
         pass
     else
         fail "$2 (output does not contain '$1')"
@@ -52,8 +52,9 @@ assert_contains() {
 
 # assert_not_contains TEXT MESSAGE
 assert_not_contains() {
-    if printf '%s\n' "$out" | grep -Fq -- "$1"; then
+    if grep -Fq -- "$1" <<<"$out"; then
         fail "$2 (output contains '$1')"
+        printf '%s\n' "$out" | sed 's/^/    | /' >&2
     else
         pass
     fi
@@ -73,23 +74,30 @@ assert_calls() {
 # assert_argv REPO ATTEMPT MESSAGE -- EXPECTED_LINE...
 # The stub logs PWD= then one ARG= line per argument, in order.
 assert_argv() {
-    local repo="$1" attempt="$2" message="$3"
+    local repo="${1:-}" attempt="${2:-}" message="${3:-assert_argv}"
+    if [ "$#" -lt 4 ] || [ "${4:-}" != "--" ]; then
+        fail "$message (assert_argv requires REPO ATTEMPT MESSAGE -- EXPECTED_LINE...)"
+        return
+    fi
     shift 4
-    local file="$repo/state/call-$attempt.argv" expected actual
-    expected="$work/expected.argv"
-    actual="$work/actual.argv"
+    local file="$repo/state/call-$attempt.argv"
+    local expected actual diff
+    expected="$(mktemp "$work/expected.argv.XXXXXX")"
+    actual="$(mktemp "$work/actual.argv.XXXXXX")"
+    diff="$(mktemp "$work/argv.diff.XXXXXX")"
     printf '%s\n' "$@" > "$expected"
     if [ -f "$file" ]; then
         cat "$file" > "$actual"
     else
         : > "$actual"
     fi
-    if diff -u "$expected" "$actual" > "$work/argv.diff"; then
+    if diff -u "$expected" "$actual" > "$diff"; then
         pass
     else
         fail "$message (argv differs)"
-        sed 's/^/    | /' "$work/argv.diff" >&2
+        sed 's/^/    | /' "$diff" >&2
     fi
+    rm -f -- "$expected" "$actual" "$diff"
 }
 
 # make_repo NAME -> prints the new repository root
@@ -124,13 +132,22 @@ STUB
     printf '%s\n' "$dir"
 }
 
-# run REPO SCRIPT [ARGS...] -> sets out and status
-run() {
+# run_in CWD REPO SCRIPT [ARGS...] -> sets out and status
+run_in() {
+    local cwd="$1"
+    shift
     local dir="$1" script="$2"
     shift 2
     out=""
     status=0
-    out="$(STUB_STATE="$dir/state" "$dir/.github/scripts/$script" "$@" 2>&1)" || status=$?
+    out="$(cd "$cwd" && STUB_STATE="$dir/state" "$dir/.github/scripts/$script" "$@" 2>&1)" || status=$?
+}
+
+# run REPO SCRIPT [ARGS...] -> sets out and status
+run() {
+    local dir="$1" script="$2"
+    shift 2
+    run_in "$PWD" "$dir" "$script" "$@"
 }
 
 # attempt_status REPO ATTEMPT STATUS
@@ -227,12 +244,7 @@ assert_argv "$dir" 1 "verify: arguments with spaces stay one argument" -- \
 # would land the caller inside the repo and make the PWD assertion trivial.
 dir="$(make_repo elsewhere-repo)"
 mkdir -p "$work/elsewhere"
-out=""
-status=0
-out="$(
-    cd "$work/elsewhere"
-    STUB_STATE="$dir/state" "$dir/.github/scripts/maven-verify-retry.sh" 2>&1
-)" || status=$?
+run_in "$work/elsewhere" "$dir" maven-verify-retry.sh
 assert_status 0 "verify: runs from another directory"
 assert_argv "$dir" 1 "verify: runs from another directory builds the repo root" -- \
     "PWD=$dir" \
@@ -242,8 +254,9 @@ assert_argv "$dir" 1 "verify: runs from another directory builds the repo root" 
     "ARG=clean" \
     "ARG=verify"
 
-# 7b. A failing report_failure hook must not replace Maven's status: the entry
-# points run with errexit, so the harness has to swallow the hook's failure.
+# 7b. A failing harness report_failure hook must not replace Maven's status:
+# the entry points run with errexit, so the harness has to swallow the hook's
+# failure. The synthetic script exercises the harness's hook handling directly.
 dir="$(make_repo hook-failure)"
 attempt_status "$dir" 1 7
 attempt_output "$dir" 1 "BUILD FAILURE"
@@ -257,9 +270,9 @@ maven_retry_run build "$@"
 EOS
 chmod +x "$dir/.github/scripts/hook-failure.sh"
 run "$dir" hook-failure.sh
-assert_status 7 "verify: a failing report_failure hook keeps Maven's status"
-assert_calls "$dir" 1 "verify: a failing hook does not retry"
-assert_contains "diagnostics failed" "verify: the failing hook's diagnostics are printed"
+assert_status 7 "harness: a failing report_failure hook keeps Maven's status"
+assert_calls "$dir" 1 "harness: a failing hook does not retry"
+assert_contains "diagnostics failed" "harness: the failing hook's diagnostics are printed"
 
 # 8. The release entry point deploys at the end of the reactor.
 dir="$(make_repo release-goals)"
@@ -274,6 +287,21 @@ assert_argv "$dir" 1 "release: deploys with deployAtEnd" -- \
     "ARG=deploy" \
     "ARG=-DdeployAtEnd=true"
 
+# 8b. Workflow-provided arguments are forwarded verbatim after the goals.
+dir="$(make_repo release-args)"
+run "$dir" maven-release-retry.sh "-Drevision=1.2.3" "-Dpostgres.image=dml-utils-postgres:17-alpine"
+assert_status 0 "release: extra arguments exit 0"
+assert_argv "$dir" 1 "release: extra arguments are forwarded verbatim" -- \
+    "PWD=$dir" \
+    "ARG=--batch-mode" \
+    "ARG=-s" \
+    "ARG=$dir/.github/scripts/settings.xml" \
+    "ARG=clean" \
+    "ARG=deploy" \
+    "ARG=-DdeployAtEnd=true" \
+    "ARG=-Drevision=1.2.3" \
+    "ARG=-Dpostgres.image=dml-utils-postgres:17-alpine"
+
 # 9. A 409 on the final failure explains the immutable package version.
 dir="$(make_repo release-409)"
 attempt_status "$dir" 1 5
@@ -284,6 +312,26 @@ assert_calls "$dir" 1 "release: 409 is not a transient failure"
 assert_contains "A package version already exists" "release: 409 explains the immutable version"
 assert_contains "Delete the partial version or release a new version." \
     "release: 409 suggests the fix"
+
+# 9b. An ordinary release failure must not print the 409 diagnostic.
+dir="$(make_repo release-plain-failure)"
+attempt_status "$dir" 1 7
+attempt_output "$dir" 1 "BUILD FAILURE"
+run "$dir" maven-release-retry.sh
+assert_status 7 "release: plain failure propagates the status"
+assert_calls "$dir" 1 "release: plain failure is not retried"
+assert_not_contains "A package version already exists" \
+    "release: plain failure does not print the 409 diagnostic"
+
+# 9c. A release that fails transiently twice reports the second attempt's status.
+dir="$(make_repo release-transient-twice)"
+attempt_status "$dir" 1 1
+attempt_output "$dir" 1 "$fatal_line"
+attempt_status "$dir" 2 3
+attempt_output "$dir" 2 "$fatal_line"
+run "$dir" maven-release-retry.sh
+assert_status 3 "release: transient twice propagates the second status"
+assert_calls "$dir" 2 "release: transient twice retries only once"
 
 # 10. The release retry notice names the release.
 dir="$(make_repo release-transient)"
