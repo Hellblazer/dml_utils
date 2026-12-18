@@ -36,55 +36,65 @@ BEGIN
     -- Compare the live enumeration with the manifest in one set-based query: a
     -- missing/extra ordinal, or any changed identity/bound/filepath, is the first
     -- mismatching row.
-    SELECT coalesce(live.leaf_ordinal, manifest.leaf_ordinal),
-           CASE
-               WHEN live.leaf_ordinal IS NULL
-                   THEN pg_catalog.format('manifest leaf %s is missing from the live tree',
-                                          manifest.leaf_ordinal)
-               WHEN manifest.leaf_ordinal IS NULL
-                   THEN pg_catalog.format('live leaf %s is missing from the manifest',
-                                          live.leaf_ordinal)
-               WHEN manifest.leaf_schema_name::text IS DISTINCT FROM live.leaf_schema_name
-                   THEN pg_catalog.format('schema changed (stored %s, live %s)',
-                                          manifest.leaf_schema_name, live.leaf_schema_name)
-               WHEN manifest.leaf_name::text IS DISTINCT FROM live.leaf_name
-                   THEN pg_catalog.format('name changed (stored %s, live %s)',
-                                          manifest.leaf_name, live.leaf_name)
-               WHEN manifest.leaf_oid IS DISTINCT FROM live.leaf_oid
-                   THEN pg_catalog.format('oid changed (stored %s, live %s)',
-                                          manifest.leaf_oid, live.leaf_oid)
-               WHEN manifest.leaf_bound IS DISTINCT FROM live.leaf_bound
-                   THEN pg_catalog.format('partition bound changed (stored %s, live %s)',
-                                          manifest.leaf_bound, live.leaf_bound)
-               WHEN l_chunk_by = 'blocks'
-                   THEN pg_catalog.format('blocks filepath changed (stored %s, live %s)',
-                                          manifest.relation_filepath, live.relation_filepath)
-               ELSE 'leaf identity changed'
-               END
-    INTO l_mismatch, l_reason
-    FROM dml_utils_lib.leaf_partitions(
-                 i_schema_name => l_schema_name,
-                 i_table_name => l_table_name,
-                 i_chunk_by => l_chunk_by) AS live
-             FULL OUTER JOIN (SELECT manifest_row.leaf_ordinal,
-                                     manifest_row.leaf_schema_name,
-                                     manifest_row.leaf_name,
-                                     manifest_row.leaf_oid,
-                                     manifest_row.leaf_bound,
-                                     manifest_row.relation_filepath
-                              FROM dml_utils_data.migration_run_leaf AS manifest_row
-                              WHERE manifest_row.run_id = i_run_id) AS manifest
-                             ON manifest.leaf_ordinal = live.leaf_ordinal
-    WHERE live.leaf_ordinal IS NULL
-       OR manifest.leaf_ordinal IS NULL
-       OR manifest.leaf_schema_name::text IS DISTINCT FROM live.leaf_schema_name
-       OR manifest.leaf_name::text IS DISTINCT FROM live.leaf_name
-       OR manifest.leaf_oid IS DISTINCT FROM live.leaf_oid
-       OR manifest.leaf_bound IS DISTINCT FROM live.leaf_bound
-       OR (l_chunk_by = 'blocks'
-        AND manifest.relation_filepath IS DISTINCT FROM live.relation_filepath)
-    ORDER BY 1
-    LIMIT 1;
+    BEGIN
+        SELECT coalesce(live.leaf_ordinal, manifest.leaf_ordinal),
+               CASE
+                   WHEN live.leaf_ordinal IS NULL
+                       THEN pg_catalog.format('manifest leaf %s is missing from the live tree',
+                                              manifest.leaf_ordinal)
+                   WHEN manifest.leaf_ordinal IS NULL
+                       THEN pg_catalog.format('live leaf %s is missing from the manifest',
+                                              live.leaf_ordinal)
+                   WHEN manifest.leaf_schema_name::text IS DISTINCT FROM live.leaf_schema_name
+                       THEN pg_catalog.format('schema changed (stored %s, live %s)',
+                                              manifest.leaf_schema_name, live.leaf_schema_name)
+                   WHEN manifest.leaf_name::text IS DISTINCT FROM live.leaf_name
+                       THEN pg_catalog.format('name changed (stored %s, live %s)',
+                                              manifest.leaf_name, live.leaf_name)
+                   WHEN manifest.leaf_oid IS DISTINCT FROM live.leaf_oid
+                       THEN pg_catalog.format('oid changed (stored %s, live %s)',
+                                              manifest.leaf_oid, live.leaf_oid)
+                   WHEN manifest.leaf_bound IS DISTINCT FROM live.leaf_bound
+                       THEN pg_catalog.format('partition bound changed (stored %s, live %s)',
+                                              manifest.leaf_bound, live.leaf_bound)
+                   WHEN l_chunk_by = 'blocks'
+                       THEN pg_catalog.format('blocks filepath changed (stored %s, live %s)',
+                                              manifest.relation_filepath, live.relation_filepath)
+                   ELSE 'leaf identity changed'
+                   END
+        INTO l_mismatch, l_reason
+        FROM dml_utils_lib.leaf_partitions(
+                     i_schema_name => l_schema_name,
+                     i_table_name => l_table_name,
+                     i_chunk_by => l_chunk_by) AS live
+                 FULL OUTER JOIN (SELECT manifest_row.leaf_ordinal,
+                                         manifest_row.leaf_schema_name,
+                                         manifest_row.leaf_name,
+                                         manifest_row.leaf_oid,
+                                         manifest_row.leaf_bound,
+                                         manifest_row.relation_filepath
+                                  FROM dml_utils_data.migration_run_leaf AS manifest_row
+                                  WHERE manifest_row.run_id = i_run_id) AS manifest
+                                 ON manifest.leaf_ordinal = live.leaf_ordinal
+        WHERE live.leaf_ordinal IS NULL
+           OR manifest.leaf_ordinal IS NULL
+           OR manifest.leaf_schema_name::text IS DISTINCT FROM live.leaf_schema_name
+           OR manifest.leaf_name::text IS DISTINCT FROM live.leaf_name
+           OR manifest.leaf_oid IS DISTINCT FROM live.leaf_oid
+           OR manifest.leaf_bound IS DISTINCT FROM live.leaf_bound
+           OR (l_chunk_by = 'blocks'
+            AND manifest.relation_filepath IS DISTINCT FROM live.relation_filepath)
+        ORDER BY 1
+        LIMIT 1;
+    EXCEPTION
+        WHEN undefined_table
+            OR invalid_schema_name
+            OR wrong_object_type
+            OR feature_not_supported THEN
+            RAISE EXCEPTION 'partition tree changed for run %: parent %.% is no longer a live partitioned table',
+                i_run_id, l_schema_name, l_table_name
+                USING ERRCODE = '55000';
+    END;
 
     IF FOUND THEN
         RAISE EXCEPTION 'partition tree changed for run %: leaf ordinal %: %',

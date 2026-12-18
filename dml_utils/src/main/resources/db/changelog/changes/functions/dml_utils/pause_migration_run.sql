@@ -23,6 +23,7 @@ BEGIN
     INTO l_run_id, l_paused_at
     FROM dml_utils_data.migration_run AS run
     WHERE run.label = i_label
+      AND run.started_at IS NOT NULL
       AND run.archived_at IS NULL
       AND run.completed_at IS NULL
       AND run.cancelled_at IS NULL
@@ -45,7 +46,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION dml_utils.pause_migration_run IS
-    'Pauses the active (not archived, unfinished, not cancelled) migration run for '
+    'Pauses the active (started, not archived, unfinished, not cancelled) migration run for '
         'the label, if any: sets paused_at so the coordinator stops launching new '
         'chunks and leaves the run resumable. The active run is read FOR NO KEY UPDATE, so '
         'a concurrent resume cannot commit between the decision and the result. A '

@@ -6,7 +6,7 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.Migratio
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.ClaimNextMigrationBoundary;
-import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.MigrationChunkRenderInputs;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.MigrationChunkRenderInputsRecord;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
 import org.jooq.Table;
@@ -47,7 +47,7 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
             OffsetDateTime.parse("2026-01-01T00:00:00Z");
 
     private static void assertClaimMatchesRenderInputs(ClaimNextMigrationBoundary claim,
-                                                       MigrationChunkRenderInputs inputs) {
+                                                       MigrationChunkRenderInputsRecord inputs) {
         assertEquals(inputs.getOChunkSchemaName(), claim.getOChunkSchemaName());
         assertEquals(inputs.getOChunkTableName(), claim.getOChunkTableName());
         assertArrayEquals(inputs.getOStartValues(), claim.getOStartValues());
@@ -370,7 +370,7 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 assertClaimMatchesRenderInputs(claim,
                         Routines.migrationChunkRenderInputs(tx.configuration(), runId,
                                 expected, run.getPartitionWise(), keyKinds,
-                                run.getDrivingTableSchemaName(), run.getDrivingTableName()));
+                                run.getDrivingTableSchemaName(), run.getDrivingTableName()).getFirst());
                 MigrationRunLeafRecord leaf = manifest.get(claim.getOLeafOrdinal() - 1);
                 assertEquals(PARTITION_SCHEMA, claim.getOChunkSchemaName());
                 assertEquals(leaf.getLeafName(), claim.getOChunkTableName());
@@ -683,7 +683,7 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
                 assertClaimMatchesRenderInputs(claim,
                         Routines.migrationChunkRenderInputs(tx.configuration(), runId,
                                 expected, run.getPartitionWise(), keyKinds,
-                                run.getDrivingTableSchemaName(), run.getDrivingTableName()));
+                                run.getDrivingTableSchemaName(), run.getDrivingTableName()).getFirst());
 
                 Routines.completeMigrationBoundary(tx.configuration(), runId, expected,
                         claim.getOClaimedAt(), 0L);

@@ -49,6 +49,13 @@ BEGIN
                 USING ERRCODE = '22023';
         END IF;
         IF i_partition_wise::boolean THEN
+            -- Validate the schema/table before resolving the index name so a
+            -- missing relation reports 3F000/42P01 rather than a misleading
+            -- missing-index 42704.
+            PERFORM dml_utils_lib.assert_schema_exists(i_schema_name => i_schema_name);
+            PERFORM dml_utils_lib.assert_table_exists(
+                    i_schema_name => i_schema_name,
+                    i_table_name => i_table_name);
             -- Validate the parent index shape and take its descriptor now. The
             -- leaf child indexes are checked against the manifest after it is
             -- inserted, so the validated set is exactly the stored set.

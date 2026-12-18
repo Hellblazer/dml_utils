@@ -5,7 +5,7 @@ import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.ExplainMigrat
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.tables.records.MigrationBoundariesRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
-import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.MigrationChunkRenderInputs;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.MigrationChunkRenderInputsRecord;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.routines.PrepareChunkSqlRender;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.MigrationRunBoundaryKeyRecord;
 import org.junit.jupiter.api.BeforeEach;
@@ -371,10 +371,11 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
             keyColumns = key.getOKeyColumns();
             keyKinds = key.getOKeyKinds();
         }
-        MigrationChunkRenderInputs chunk = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+        MigrationChunkRenderInputsRecord chunk = io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                 .migrationChunkRenderInputs(dsl.configuration(), runId, boundaryNo,
                         run.getPartitionWise(), keyKinds,
-                        run.getDrivingTableSchemaName(), run.getDrivingTableName());
+                        run.getDrivingTableSchemaName(), run.getDrivingTableName())
+                .getFirst();
 
         if (run.getChunkBy() == ChunkingStrategy.blocks) {
             return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines

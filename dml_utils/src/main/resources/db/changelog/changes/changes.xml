@@ -426,9 +426,33 @@
         </rollback>
     </changeSet>
 
+    <!-- Drop the previous scalar-record migration_chunk_render_inputs before
+         the routine include recreates it with SETOF record. -->
+    <changeSet id="032-drop-old-migration-chunk-render-inputs" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/032-drop-old-migration-chunk-render-inputs.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/032-drop-old-migration-chunk-render-inputs-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <!-- Stored routines: one changeset each, one file per routine. They run
          after the tables so routines may reference them. -->
     <include file="functions.xml" relativeToChangelogFile="true"/>
+
+    <!-- Dropping an old routine signature removes its grants; restore them on the
+         recreated functions so an upgraded catalog matches a fresh install. -->
+    <changeSet id="033-regrant-recreated-functions" author="lee.horner"
+               dbms="postgresql">
+        <sqlFile path="sql_changes/033-regrant-recreated-functions.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/033-regrant-recreated-functions-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
 
     <!-- run_migration_chunks and run_function_over_table are procedures now, so
          they can COMMIT between chunks. PostgreSQL cannot change a routine's

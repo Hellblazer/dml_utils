@@ -223,6 +223,7 @@ SELECT c.run_id,
        CASE
            WHEN c.estimated_remaining_ms IS NULL THEN NULL
            WHEN c.remaining_chunks = 0 THEN COALESCE(c.completed_at, c.cancelled_at, pg_catalog.now())
+           WHEN c.estimated_remaining_ms > 8000000000000000 THEN NULL
            ELSE pg_catalog.now()
                + pg_catalog.make_interval(secs => c.estimated_remaining_ms / 1000.0)
            END         AS estimated_completion_at,

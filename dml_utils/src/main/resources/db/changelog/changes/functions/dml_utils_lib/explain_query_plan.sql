@@ -10,6 +10,7 @@ AS
 $$
 DECLARE
     l_plan json;
+    l_code text;
 BEGIN
     -- i_sql_text is a non_null_text, so the domain rejects NULL and a blank
     -- statement (the same ASCII whitespace set the rest of the package uses)
@@ -38,6 +39,15 @@ BEGIN
     -- needs no provenance check.
     PERFORM dml_utils_lib.assert_single_statement(i_sql_text => i_sql_text);
 
+    -- EXPLAIN EXECUTE evaluates the prepared statement's parameter expressions
+    -- while planning, so it is not side-effect-free. Reject it to preserve the
+    -- documented "only plans, changes nothing" contract.
+    l_code := dml_utils_lib.mask_sql_non_code(i_sql_text => i_sql_text);
+    IF pg_catalog.btrim(l_code, E' \t\n\r\f\013') ~* '^EXECUTE([[:space:]]|$)' THEN
+        RAISE EXCEPTION 'EXPLAIN EXECUTE is not supported: it evaluates parameter expressions'
+            USING ERRCODE = '22023';
+    END IF;
+
     EXECUTE 'EXPLAIN (FORMAT JSON) ' || i_sql_text INTO l_plan;
 
     RETURN l_plan;
@@ -50,6 +60,8 @@ COMMENT ON FUNCTION dml_utils_lib.explain_query_plan IS
         'NULL or empty statement, and rejects a multi-statement string (22023) '
         'so its trailing statements cannot run. Parses with '
         'standard_conforming_strings pinned to on so the guard and the EXPLAIN '
-        'agree, whatever the caller session sets. The statement is caller-supplied '
-        'but the routine is SECURITY INVOKER and only plans, so it is no more '
-        'privileged than running EXPLAIN on the same SQL directly.';
+        'agree, whatever the caller session sets. EXPLAIN EXECUTE is rejected '
+        '(22023) because planning it evaluates parameter expressions. The '
+        'statement is caller-supplied but the routine is SECURITY INVOKER and '
+        'only plans, so it is no more privileged than running EXPLAIN on the same '
+        'SQL directly.';

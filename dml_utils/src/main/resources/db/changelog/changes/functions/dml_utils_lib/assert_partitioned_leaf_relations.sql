@@ -38,7 +38,7 @@ BEGIN
         IF l_leaf_persist = 't' THEN
             RAISE EXCEPTION 'leaf %.% is temporary, not a persistent ordinary table',
                 l_leaf_schema, l_leaf_name
-                USING ERRCODE = '42809';
+                USING ERRCODE = '0A000';
         END IF;
         IF l_leaf_relkind <> 'r' THEN
             RAISE EXCEPTION 'leaf %.% has relkind %, not an ordinary table',
@@ -52,6 +52,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION dml_utils_lib.assert_partitioned_leaf_relations IS
-    'Raises wrong_object_type (42809) when any storage leaf of the partitioned '
-        'parent is not a persistent ordinary table using the heap table access '
-        'method, so foreign-table, temporary and non-heap-AM leaves are rejected.';
+    'Raises feature_not_supported (0A000) for a temporary leaf and '
+        'wrong_object_type (42809) when any other storage leaf of the partitioned '
+        'parent is not an ordinary table using the heap table access method, so '
+        'foreign-table, temporary and non-heap-AM leaves are rejected.';
