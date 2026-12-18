@@ -58,7 +58,7 @@ class ExplainChunkPlansTest extends PostgresTestBase {
 
         assertPlanKinds(plans);
         assertTrue(plans.get(1).getOSqlText()
-                        .contains("'2026-01-01T00:00:00Z'::timestamptz"),
+                        .contains("'2026-01-01 00:00:00+00'::timestamptz"),
                 "the non-final chunk uses the synthetic timestamptz start");
         plans.forEach(plan -> assertEquals("ModifyTable", planNodeType(plan.getOPlan())));
     }
@@ -161,6 +161,7 @@ class ExplainChunkPlansTest extends PostgresTestBase {
                 dsl.configuration(), TEMPLATE, FIXTURE_SCHEMA, "test_ordered_key", "t",
                 columns, kinds, start, end, false);
 
+        assertEquals(1, plans.size(), "one row for the explicit chunk");
         assertEquals(runnerSql, plans.get(0).getOSqlText(),
                 "the explain path must explain the runner's exact SQL");
         assertNotNull(plans.get(0).getOPlan(), "the row carries the JSON plan");

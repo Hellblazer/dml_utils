@@ -268,13 +268,14 @@ class LeafPartitionsTest extends PostgresTestBase {
     void pinsTheStylesThatDecideTheManifestOrder() {
         for (String function : List.of("leaf_partitions",
                 "assert_live_leaf_matches_manifest")) {
-            String config = dsl.fetchOne("""
+            var row = dsl.fetchOne("""
                             SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
                             FROM pg_catalog.pg_proc AS p
                             WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
                               AND p.proname = ?
-                            """, function)
-                    .get(0, String.class)
+                            """, function);
+            assertNotNull(row, () -> function + " must exist in dml_utils_lib");
+            String config = row.get(0, String.class)
                     .toLowerCase(java.util.Locale.ROOT);
             assertTrue(config.contains("timezone=utc"),
                     () -> function + " must pin TimeZone: " + config);

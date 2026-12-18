@@ -293,7 +293,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                     blockingTemplate(lockKey), label, 1, 2, 0);
             try {
                 long runId = awaitRun(label);
-                awaitAdvisoryWaiters(lockKey, 2);
+                awaitAdvisoryWaiters(lockKey, 4242, 2);
                 int coordinatorPid = coordinatorPid(label);
                 OffsetDateTime terminatedAt = dbClock();
                 assertTrue(terminateBackend(coordinatorPid),

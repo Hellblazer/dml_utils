@@ -88,9 +88,7 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
             // blocker still holds the lock; the blocker is released afterwards.
             run.get(30, TimeUnit.SECONDS);
 
-            MigrationRunRecord record = dsl.selectFrom(MIGRATION_RUN)
-                    .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                    .fetchOne();
+            MigrationRunRecord record = migrationRun(runId);
             assertNotNull(record.getCancelledAt(), "the run is cancelled");
             assertNull(record.getCompletedAt(), "the cancelled run did not complete");
             List<MigrationBoundaryRecord> boundaries = boundaries(runId);
@@ -144,9 +142,7 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
 
             run.get(30, TimeUnit.SECONDS);
 
-            MigrationRunRecord record = dsl.selectFrom(MIGRATION_RUN)
-                    .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                    .fetchOne();
+            MigrationRunRecord record = migrationRun(runId);
             assertNotNull(record.getCancelledAt(), "the run is cancelled");
             assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
                             MIGRATION_BOUNDARY.RUN_ID.eq(runId)
@@ -184,9 +180,7 @@ class RunMigrationChunksCancellationTest extends PostgresTestBase {
         // 10s is a wide margin against a broken sleep that waits the full 30s.
         run.get(10, TimeUnit.SECONDS);
 
-        MigrationRunRecord record = dsl.selectFrom(MIGRATION_RUN)
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .fetchOne();
+        MigrationRunRecord record = migrationRun(runId);
         assertNotNull(record.getCancelledAt(), "the sleeping run is cancelled");
         assertNull(record.getCompletedAt(), "the cancelled run did not complete");
     }

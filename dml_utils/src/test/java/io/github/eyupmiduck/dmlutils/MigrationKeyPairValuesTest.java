@@ -38,15 +38,18 @@ class MigrationKeyPairValuesTest extends PostgresTestBase {
      */
     @Test
     void pinsTheSearchPath() {
-        String config = dsl.fetchOne("""
+        var row = dsl.fetchOne("""
                         SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
                         FROM pg_catalog.pg_proc AS p
                         WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
                           AND p.proname = 'migration_key_pair_values'
-                        """)
-                .get(0, String.class);
-        assertTrue(config.contains("search_path=pg_catalog"),
-                () -> "migration_key_pair_values must pin search_path: " + config);
+                        """);
+        assertNotNull(row, "migration_key_pair_values must exist in dml_utils_lib");
+        String config = row.get(0, String.class);
+        assertTrue(config.toLowerCase(java.util.Locale.ROOT)
+                        .contains("search_path=pg_catalog, pg_temp"),
+                () -> "migration_key_pair_values must pin search_path to"
+                        + " pg_catalog, pg_temp: " + config);
     }
 
     /**

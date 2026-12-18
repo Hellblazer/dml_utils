@@ -136,4 +136,38 @@ class SqlStatementsTest {
         assertTrue(error.getMessage().contains("unterminated dollar quote"),
                 () -> "unexpected message: " + error.getMessage());
     }
+
+    /**
+     * A $ inside an unquoted identifier is part of the identifier, not a
+     * dollar-quote opener, so its semicolons still split normally.
+     */
+    @Test
+    void doesNotTreatDollarInsideAnIdentifierAsADollarQuote() {
+        assertEquals(List.of("SELECT foo$tag$bar", " SELECT 2"),
+                SqlStatements.split("SELECT foo$tag$bar; SELECT 2;"));
+        assertEquals(List.of("SELECT foo$tag$bar", " SELECT $tag$x$tag$", " SELECT 3"),
+                SqlStatements.split("SELECT foo$tag$bar; SELECT $tag$x$tag$; SELECT 3;"));
+    }
+
+    /**
+     * Unterminated block comments, string literals and quoted identifiers are
+     * rejected instead of being silently split.
+     */
+    @Test
+    void rejectsUnterminatedCommentsAndQuotedConstructs() {
+        IllegalArgumentException comment = assertThrows(IllegalArgumentException.class,
+                () -> SqlStatements.split("SELECT /* unterminated;"));
+        assertTrue(comment.getMessage().contains("unterminated block comment"),
+                () -> "unexpected message: " + comment.getMessage());
+
+        IllegalArgumentException literal = assertThrows(IllegalArgumentException.class,
+                () -> SqlStatements.split("SELECT 'unterminated;"));
+        assertTrue(literal.getMessage().contains("unterminated string literal"),
+                () -> "unexpected message: " + literal.getMessage());
+
+        IllegalArgumentException identifier = assertThrows(IllegalArgumentException.class,
+                () -> SqlStatements.split("SELECT \"unterminated;"));
+        assertTrue(identifier.getMessage().contains("unterminated quoted identifier"),
+                () -> "unexpected message: " + identifier.getMessage());
+    }
 }

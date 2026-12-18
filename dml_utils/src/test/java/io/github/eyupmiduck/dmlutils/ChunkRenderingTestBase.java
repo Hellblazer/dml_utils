@@ -1,23 +1,33 @@
 package io.github.eyupmiduck.dmlutils;
 
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.records.MigrationRunRecord;
 import org.jooq.DSLContext;
 import org.jooq.Table;
 
 import java.util.ArrayList;
 import java.util.List;
 
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+
 /**
  * Shared support for the tests that check the range predicate against the
- * boundaries: every chunk of a run is rendered from its stored boundaries
- * through {@code dml_utils_lib.render_chunk_sql}, executed, and the rows it
- * selects are compared with the table's rows.
+ * boundaries of a plain (non-partition-wise) run: every chunk of a run is
+ * rendered from its stored boundaries through
+ * {@code dml_utils_lib.render_chunk_sql}, executed, and the rows it selects are
+ * compared with the table's rows.
+ *
+ * <p>Partition-wise runs are not supported here: the engine derives finality
+ * and the inclusive leaf end from each leaf's manifest snapshot, which these
+ * helpers do not read. Use the leaf-aware rendering helpers for those runs.
  */
 abstract class ChunkRenderingTestBase extends PartitionTestBase {
 
     /**
-     * Renders every chunk of a run as {@code SELECT <rowExpr> FROM <driving_table>
-     * WHERE <chunking_clause>} with the run's own boundaries, then executes each
-     * and returns every selected value, in chunk order.
+     * Renders every chunk of a plain run as {@code SELECT <rowExpr> FROM
+     * <driving_table> WHERE <chunking_clause>} with the run's own boundaries,
+     * then executes each and returns every selected value, in chunk order.
      */
     protected List<String> renderedChunkRows(long runId, Table<?> table, String keyColumns,
                                              String rowExpression, String[] kinds,
@@ -30,13 +40,22 @@ abstract class ChunkRenderingTestBase extends PartitionTestBase {
     }
 
     /**
-     * Renders every chunk of a run through {@code dml_utils_lib.render_chunk_sql}
-     * from the stored boundaries, in boundary order.
+     * Renders every chunk of a plain run through
+     * {@code dml_utils_lib.render_chunk_sql} from the stored boundaries, in
+     * boundary order.
+     *
+     * @throws AssertionError if the run is missing or is partition-wise
      */
     protected List<String> renderedChunkSql(long runId, Table<?> table, String keyColumns,
                                             String rowExpression, String[] kinds, DSLContext context) {
+        MigrationRunRecord run = context.selectFrom(MIGRATION_RUN)
+                .where(MIGRATION_RUN.RUN_ID.eq(runId))
+                .fetchOne();
+        assertNotNull(run, "migration run " + runId);
+        assertFalse(Boolean.TRUE.equals(run.getPartitionWise()),
+                "renderedChunkSql supports only plain, non-partition-wise runs");
         String template = "SELECT " + rowExpression + " FROM <driving_table> WHERE <chunking_clause>";
-        String[] columns = keyColumns.split(",\\s*");
+        String[] columns = keyColumns.split("\\s*,\\s*");
         // Set-wise call kept in SQL: migration_key_pair_values has OUT parameters
         // (no generated table class), and jOOQ's UDT binding cannot round-trip an
         // empty bytea key element through Java. Evaluating the stored boundary_id

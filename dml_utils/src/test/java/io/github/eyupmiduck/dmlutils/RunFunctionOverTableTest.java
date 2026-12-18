@@ -167,6 +167,25 @@ class RunFunctionOverTableTest extends PostgresTestBase {
     }
 
     /**
+     * A value appended by the mark function may contain dollar-quote tags and
+     * quotes without terminating the function body early.
+     */
+    @Test
+    void appendsAValueContainingDollarQuoteTags() {
+        createMixed();
+        String value = "a$$b$body$c'quote";
+        createMarkMixed(value);
+        String label = functionTestLabel("dollar-tag");
+
+        Routines.runFunctionOverTable(dsl.configuration(), schema(TEST_COMPOSITE_MIXED),
+                name(TEST_COMPOSITE_MIXED), FN_SCHEMA, "mark_mixed", 2, 1, label, null,
+                ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
+
+        assertEquals(3, payloadCount(TEST_COMPOSITE_MIXED, value),
+                "the value is appended literally without breaking the function body");
+    }
+
+    /**
      * A blank filter is rejected at the API boundary instead of being appended as
      * an empty predicate and failing later with a syntax error.
      */
@@ -201,6 +220,7 @@ class RunFunctionOverTableTest extends PostgresTestBase {
                 .orderBy(MIGRATION_RUN.RUN_ID.desc())
                 .limit(1)
                 .fetchOne(MIGRATION_RUN.LABEL);
+        assertNotNull(label, "a run should have been created for the long filter");
         assertTrue(label.startsWith("function:"), "the derived label keeps its prefix");
         assertTrue(label.length() < 500,
                 "the filter is hashed, so the label stays far below the btree limit");
@@ -738,11 +758,11 @@ class RunFunctionOverTableTest extends PostgresTestBase {
      * @param value        the value to append
      */
     private void createMark(String functionName, Table<?> table, String value) {
-        dsl.execute("CREATE OR REPLACE FUNCTION public." + functionName + "(p_id bigint)"
-                + " RETURNS void LANGUAGE sql AS $$"
-                + " UPDATE " + schema(table) + "." + name(table)
+        String body = "UPDATE " + schema(table) + "." + name(table)
                 + " SET payload = coalesce(payload, '') || " + DSL.inline(value)
-                + " WHERE id = p_id $$");
+                + " WHERE id = p_id";
+        dsl.execute("CREATE OR REPLACE FUNCTION public." + functionName + "(p_id bigint)"
+                + " RETURNS void LANGUAGE sql AS " + dollarQuoted(body));
     }
 
     private void createMixed() {

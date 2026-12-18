@@ -41,7 +41,9 @@ final class SqlStatements {
      *
      * @param script the SQL script
      * @return the statements without their terminating semicolons
-     * @throws IllegalArgumentException if a dollar quote is not terminated
+     * @throws IllegalArgumentException if a dollar quote, block comment, string
+     *                                  literal or quoted identifier is not
+     *                                  terminated
      */
     static List<String> split(String script) {
         List<String> statements = new ArrayList<>();
@@ -74,12 +76,17 @@ final class SqlStatements {
                         end++;
                     }
                 }
+                if (depth > 0) {
+                    throw new IllegalArgumentException("unterminated block comment at position " + i);
+                }
                 current.append(script, i, end);
                 i = end;
             } else if (c == '\'') {
+                int start = i;
                 boolean escapeString = isEscapeString(script, i);
                 current.append(c);
                 i++;
+                boolean closed = false;
                 while (i < script.length()) {
                     char quoted = script.charAt(i);
                     current.append(quoted);
@@ -93,12 +100,19 @@ final class SqlStatements {
                         current.append('\'');
                         i++;
                     } else if (quoted == '\'') {
+                        closed = true;
                         break;
                     }
                 }
+                if (!closed) {
+                    throw new IllegalArgumentException(
+                            "unterminated string literal at position " + start);
+                }
             } else if (c == '"') {
+                int start = i;
                 current.append(c);
                 i++;
+                boolean closed = false;
                 while (i < script.length()) {
                     char quoted = script.charAt(i);
                     current.append(quoted);
@@ -107,8 +121,13 @@ final class SqlStatements {
                         current.append('"');
                         i++;
                     } else if (quoted == '"') {
+                        closed = true;
                         break;
                     }
+                }
+                if (!closed) {
+                    throw new IllegalArgumentException(
+                            "unterminated quoted identifier at position " + start);
                 }
             } else if (c == '$' && isDollarQuoteStart(script, i)) {
                 int tagEnd = script.indexOf('$', i + 1);
@@ -182,6 +201,9 @@ final class SqlStatements {
      * @return true when a dollar quote starts here
      */
     private static boolean isDollarQuoteStart(String script, int start) {
+        if (start > 0 && isIdentifierPart(script.charAt(start - 1))) {
+            return false;
+        }
         int tagEnd = script.indexOf('$', start + 1);
         if (tagEnd < 0) {
             return false;

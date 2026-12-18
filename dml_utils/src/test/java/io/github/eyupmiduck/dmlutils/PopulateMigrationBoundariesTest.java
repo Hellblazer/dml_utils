@@ -586,10 +586,7 @@ class PopulateMigrationBoundariesTest extends PostgresTestBase {
     }
 
     private boolean archived(long runId) {
-        return Boolean.TRUE.equals(dsl.select(MIGRATION_RUN.ARCHIVED_AT.isNotNull())
-                .from(MIGRATION_RUN)
-                .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .fetchOne(MIGRATION_RUN.ARCHIVED_AT.isNotNull()));
+        return migrationRun(runId).getArchivedAt() != null;
     }
 
     private long populate(int chunkSize) {
@@ -627,8 +624,11 @@ class PopulateMigrationBoundariesTest extends PostgresTestBase {
         for (int i = 0; i < expected.length; i++) {
             assertEquals(expected[i][0], actual.get(i).getBoundaryNo().longValue(),
                     "boundary_no " + i);
-            assertEquals(expected[i][1], actual.get(i).getBoundaryId().getBigintValues()[0].longValue(),
-                    "boundary_id " + i);
+            Long[] boundaryIds = actual.get(i).getBoundaryId().getBigintValues();
+            assertNotNull(boundaryIds, "bigint boundary array " + i);
+            assertTrue(boundaryIds.length >= 1, "bigint boundary array is not empty " + i);
+            assertNotNull(boundaryIds[0], "bigint boundary value " + i);
+            assertEquals(expected[i][1], boundaryIds[0].longValue(), "boundary_id " + i);
         }
     }
 

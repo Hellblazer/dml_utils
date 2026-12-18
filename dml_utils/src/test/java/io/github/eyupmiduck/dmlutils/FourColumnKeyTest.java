@@ -117,6 +117,7 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
         assertEveryRowDoneOnce(TEST_CHUNKS_FOUR, "ordered key");
         assertTrue(runCompleted(label), "the ordered-key run completes");
         var run = dsl.selectFrom(MIGRATION_RUN).where(MIGRATION_RUN.LABEL.eq(label)).fetchOne();
+        assertNotNull(run, "migration run for label " + label);
         assertEquals(PLAIN_ORDERED_INDEX, run.getOrderedKeyIndex());
         assertArrayEquals(new String[]{"embedding_model", "tenant_id", "collection", "chash"},
                 run.getOrderedKeyColumns(), "the key columns in index order");
@@ -229,6 +230,7 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
         assertEveryRowDoneOnce(TEST_CHUNKS_FOUR, "ordered key with bytea middle");
         assertTrue(runCompleted(label), "the bytea-middle ordered-key run completes");
         var run = dsl.selectFrom(MIGRATION_RUN).where(MIGRATION_RUN.LABEL.eq(label)).fetchOne();
+        assertNotNull(run, "migration run for label " + label);
         assertArrayEquals(new String[]{"embedding_model", "chash", "tenant_id", "collection"},
                 run.getOrderedKeyColumns(), "the key columns in index order");
         assertArrayEquals(MIDDLE_KINDS, run.getOrderedKeyKinds(), "the key kinds, bytea middle");

@@ -35,6 +35,7 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
 
     private static final String LONG_TEMPLATE =
             "SELECT pg_sleep(30) FROM <driving_table> WHERE <chunking_clause>";
+    private static final int WORKER_NO = 1;
 
     /**
      * Resets the fixture and migration metadata before each test.
@@ -67,8 +68,8 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
                 DSLContext launcherDsl = DSL.using(launcher, SQLDialect.POSTGRES);
                 launcherDsl.execute("SET statement_timeout = '0'");
                 WorkerHandle handle = launchWorker(launcherDsl, runId, coordinatorPid,
-                        attempt, 1);
-                awaitWorkerSleeping(runId, handle.pid());
+                        attempt, WORKER_NO);
+                awaitWorkerSleeping(runId, handle.pid(), WORKER_NO);
 
                 OffsetDateTime before = dbClock();
                 List<String> warnings = stopWorkers(launcher, handle, true, 2000);
@@ -126,8 +127,8 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
                 launcher.setAutoCommit(true);
                 DSLContext launcherDsl = DSL.using(launcher, SQLDialect.POSTGRES);
                 launcherDsl.execute("SET statement_timeout = '0'");
-                handle = launchWorker(launcherDsl, runId, coordinatorPid, attempt, 1);
-                awaitWorkerSleeping(runId, handle.pid());
+                handle = launchWorker(launcherDsl, runId, coordinatorPid, attempt, WORKER_NO);
+                awaitWorkerSleeping(runId, handle.pid(), WORKER_NO);
 
                 List<String> warnings = stopWorkers(launcher, handle, false, 100);
 
@@ -244,9 +245,11 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
      *
      * @param runId     the run id
      * @param workerPid the expected worker pid
+     * @param workerNo  the worker number encoded in its application name
      * @throws InterruptedException if the wait is interrupted
      */
-    private void awaitWorkerSleeping(long runId, int workerPid) throws InterruptedException {
+    private void awaitWorkerSleeping(long runId, int workerPid, int workerNo)
+            throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (System.nanoTime() < deadline) {
             Boolean sleeping = dsl.fetchOne(
@@ -255,7 +258,7 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
                                     + " AND backend_type = 'pg_background'"
                                     + " AND application_name = ?"
                                     + " AND wait_event = 'PgSleep')",
-                            workerPid, "dml_utils run " + runId + " worker 1")
+                            workerPid, "dml_utils run " + runId + " worker " + workerNo)
                     .get(0, Boolean.class);
             if (Boolean.TRUE.equals(sleeping)) {
                 return;

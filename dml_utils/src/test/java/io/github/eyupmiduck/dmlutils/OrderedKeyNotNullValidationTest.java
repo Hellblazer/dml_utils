@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -97,6 +98,7 @@ class OrderedKeyNotNullValidationTest extends PostgresTestBase {
                   AND ci.indisunique
                   AND NOT ci.indisprimary
                 """, SCHEMA + "." + LEAF);
+        assertNotNull(child, "leaf child index missing");
         long childOid = child.get("oid", Long.class);
         String childName = child.get("index_name", String.class);
         Integer attnotnull = dsl.fetchOne(

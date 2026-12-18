@@ -717,13 +717,30 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         // Append rather than overwrite: a row processed twice would then hold the
         // value twice, so an exact match proves each row was processed once
         // (which a plain assignment could not show). The literal is quoted by
-        // DSL.inline, so a value containing a quote cannot break the body.
-        dsl.execute("CREATE OR REPLACE FUNCTION public." + quoteIdentifier(functionName)
-                + "(p_a bigint, p_b text) RETURNS void LANGUAGE sql AS $$"
-                + " UPDATE " + schema(TEST_COMPOSITE_MIXED) + "."
+        // DSL.inline, and the body is wrapped in a dollar-quote tag that cannot
+        // occur in it, so neither quotes nor dollar-quote tags can break the body.
+        String body = "UPDATE " + schema(TEST_COMPOSITE_MIXED) + "."
                 + name(TEST_COMPOSITE_MIXED)
                 + " SET payload = coalesce(payload, '') || " + DSL.inline(value)
-                + " WHERE a = p_a AND b = p_b $$");
+                + " WHERE a = p_a AND b = p_b";
+        dsl.execute("CREATE OR REPLACE FUNCTION public." + quoteIdentifier(functionName)
+                + "(p_a bigint, p_b text) RETURNS void LANGUAGE sql AS "
+                + dollarQuoted(body));
+    }
+
+    /**
+     * Wraps a SQL body in a dollar-quote tag that does not occur in the body.
+     *
+     * @param body the SQL body
+     * @return the dollar-quoted body
+     */
+    protected static String dollarQuoted(String body) {
+        String tag = "$body$";
+        int suffix = 0;
+        while (body.contains(tag)) {
+            tag = "$body" + suffix++ + "$";
+        }
+        return tag + body + tag;
     }
 
     /**
@@ -1225,7 +1242,7 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      */
     protected boolean processingLockHeld(long runId) {
         Long key = Routines.migrationRunProcessingLockKey(dsl.configuration(), runId);
-        return advisoryLockHeld(key);
+        return key != null && advisoryLockHeld(key);
     }
 
     /**
@@ -1280,37 +1297,43 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
-     * Counts sessions waiting on a two-int advisory lock key.
+     * Counts sessions in this database waiting on a two-int advisory lock key.
      *
-     * @param lockKey the advisory lock class id
+     * @param lockKey    the advisory lock class id
+     * @param secondKey  the advisory lock object id
      * @return the waiter count
      */
-    protected int countAdvisoryLockWaiters(int lockKey) {
+    protected int countAdvisoryLockWaiters(int lockKey, int secondKey) {
         return dsl.fetchOne(
                 "SELECT count(*) FROM pg_catalog.pg_locks"
                         + " WHERE locktype = 'advisory' AND NOT granted"
-                        + " AND classid = ? AND objid = 4242",
-                lockKey).get(0, Integer.class);
+                        + " AND objsubid = 2"
+                        + " AND database = (SELECT oid FROM pg_catalog.pg_database"
+                        + "                 WHERE datname = pg_catalog.current_database())"
+                        + " AND classid = ? AND objid = ?",
+                lockKey, secondKey).get(0, Integer.class);
     }
 
     /**
-     * Waits until at least the expected number of sessions wait on a two-int
-     * advisory lock key.
+     * Waits until at least the expected number of sessions in this database wait
+     * on a two-int advisory lock key.
      *
-     * @param lockKey  the advisory lock class id
-     * @param expected the expected waiter count
+     * @param lockKey   the advisory lock class id
+     * @param secondKey the advisory lock object id
+     * @param expected  the expected waiter count
      * @throws InterruptedException if the wait is interrupted
      */
-    protected void awaitAdvisoryWaiters(int lockKey, int expected)
+    protected void awaitAdvisoryWaiters(int lockKey, int secondKey, int expected)
             throws InterruptedException {
         for (int attempt = 0; attempt < 400; attempt++) {
-            if (countAdvisoryLockWaiters(lockKey) >= expected) {
+            if (countAdvisoryLockWaiters(lockKey, secondKey) >= expected) {
                 return;
             }
             Thread.sleep(25);
         }
         org.junit.jupiter.api.Assertions.fail(
-                "expected " + expected + " waiters on advisory lock " + lockKey);
+                "expected " + expected + " waiters on advisory lock "
+                        + lockKey + ", " + secondKey);
     }
 
     /**

@@ -155,7 +155,9 @@ class BaselineUpgradeTest extends UpgradeContract {
     private static long scalar(Connection connection, String sql) throws SQLException {
         try (Statement statement = connection.createStatement();
              ResultSet rows = statement.executeQuery(sql)) {
-            rows.next();
+            if (!rows.next()) {
+                throw new SQLException("query returned no rows: " + sql);
+            }
             return rows.getLong(1);
         }
     }

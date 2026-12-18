@@ -225,8 +225,8 @@ class OrderedKeyIntegrationTest extends PostgresTestBase {
 
     private void assertRunCounts(String label, long expectedChunks) {
         MigrationRunRecord run = migrationRun(label);
-        assertEquals(expectedChunks, run.getTotalChunks().longValue(), "chunk count");
-        assertEquals(expectedChunks, run.getTotalChunksCompleted().longValue(),
+        assertEquals(Long.valueOf(expectedChunks), run.getTotalChunks(), "chunk count");
+        assertEquals(Long.valueOf(expectedChunks), run.getTotalChunksCompleted(),
                 "completed chunk count");
         assertTrue(runCompleted(run.getRunId()), "the run should complete");
     }

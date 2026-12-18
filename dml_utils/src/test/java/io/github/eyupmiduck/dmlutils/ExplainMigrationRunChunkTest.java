@@ -226,11 +226,13 @@ class ExplainMigrationRunChunkTest extends PartitionTestBase {
                 ChunkingStrategy.primary_key, null, true, 2);
         calculateRun(runId);
 
-        int firstLeaf = Routines.migrationBoundaries(dsl.configuration(), runId).getFirst()
-                .getLeafOrdinal();
-        long lastChunkOfFirstLeaf = Routines.migrationBoundaries(dsl.configuration(), runId)
-                .stream()
-                .filter(boundary -> boundary.getLeafOrdinal() == firstLeaf)
+        List<MigrationBoundariesRecord> boundaries =
+                Routines.migrationBoundaries(dsl.configuration(), runId);
+        assertFalse(boundaries.isEmpty(), "the run should have boundaries");
+        Integer firstLeaf = boundaries.getFirst().getLeafOrdinal();
+        assertNotNull(firstLeaf, "the first leaf boundary should name its leaf ordinal");
+        long lastChunkOfFirstLeaf = boundaries.stream()
+                .filter(boundary -> firstLeaf.equals(boundary.getLeafOrdinal()))
                 .mapToLong(MigrationBoundariesRecord::getBoundaryNo)
                 .max()
                 .orElseThrow();

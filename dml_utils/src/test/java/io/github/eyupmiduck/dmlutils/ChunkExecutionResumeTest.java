@@ -171,7 +171,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
 
             first = startRun(template, label);
             long runId = awaitRun(label);
-            awaitAdvisoryWaiters(lockKey, 1);
+            awaitAdvisoryWaiters(lockKey, 4242, 1);
             assertEquals(1L, completedChunkStarts(runId),
                     "chunk 0 completed before chunk 1 blocks");
             assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
@@ -231,7 +231,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             first = startRun(template, label);
             final CompletableFuture<Void> call = first;
             long runId = awaitRun(label);
-            awaitAdvisoryWaiters(lockKey, 1);
+            awaitAdvisoryWaiters(lockKey, 4242, 1);
             assertEquals(1L, completedChunkStarts(runId),
                     "chunk 0 completed before chunk 1 blocks");
 
@@ -293,7 +293,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             first = startRun(template, label);
             final CompletableFuture<Void> call = first;
             long runId = awaitRun(label);
-            awaitAdvisoryWaiters(lockKey, 1);
+            awaitAdvisoryWaiters(lockKey, 4242, 1);
             OffsetDateTime terminatedAt = dbClock();
             assertTrue(terminateBackend(coordinatorPid(label)),
                     "the coordinator backend accepted termination");
@@ -362,7 +362,7 @@ class ChunkExecutionResumeTest extends PostgresTestBase {
             first = startRun(template, label);
             final CompletableFuture<Void> call = first;
             long runId = awaitRun(label);
-            awaitAdvisoryWaiters(lockKey, 1);
+            awaitAdvisoryWaiters(lockKey, 4242, 1);
             assertEquals(1L, completedChunkStarts(runId),
                     "chunk 0 completed before chunk 1 blocks");
             int workerPid = awaitWorkerPid(runId);

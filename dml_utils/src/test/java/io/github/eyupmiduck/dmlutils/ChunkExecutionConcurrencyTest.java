@@ -311,7 +311,7 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                 }
             });
             awaitAdvisoryLockHeld(calcKey);
-            awaitAdvisoryWaiters(triggerKey, 1);
+            awaitAdvisoryWaiters(triggerKey, 4242, 1);
 
             String processLabel = uniqueLabel("calc-other-run");
             String template = "INSERT INTO dml_utils_fixtures.test_bigint_target (id)"

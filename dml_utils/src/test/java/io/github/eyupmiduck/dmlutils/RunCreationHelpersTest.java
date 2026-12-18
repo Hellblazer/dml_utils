@@ -218,10 +218,12 @@ class RunCreationHelpersTest extends PartitionTestBase {
 
         assertEquals(4, dsl.fetchCount(MIGRATION_BOUNDARY,
                 MIGRATION_BOUNDARY.RUN_ID.eq(runId)), "three starts plus the terminal");
-        assertEquals(3L, dsl.select(MIGRATION_RUN.TOTAL_CHUNKS)
+        Long totalChunks = dsl.select(MIGRATION_RUN.TOTAL_CHUNKS)
                 .from(MIGRATION_RUN)
                 .where(MIGRATION_RUN.RUN_ID.eq(runId))
-                .fetchOne(MIGRATION_RUN.TOTAL_CHUNKS));
+                .fetchOne(MIGRATION_RUN.TOTAL_CHUNKS);
+        assertNotNull(totalChunks, () -> "run " + runId + " has no total_chunks");
+        assertEquals(3L, totalChunks.longValue());
         assertNotNull(dsl.select(MIGRATION_RUN.BOUNDARIES_CALCULATED_AT)
                 .from(MIGRATION_RUN)
                 .where(MIGRATION_RUN.RUN_ID.eq(runId))

@@ -344,10 +344,12 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
      * @return the boundary record
      */
     private MigrationBoundaryRecord boundary(long runId, long boundaryNo) {
-        return dsl.selectFrom(MIGRATION_BOUNDARY)
+        MigrationBoundaryRecord boundary = dsl.selectFrom(MIGRATION_BOUNDARY)
                 .where(MIGRATION_BOUNDARY.RUN_ID.eq(runId))
                 .and(MIGRATION_BOUNDARY.BOUNDARY_NO.eq(boundaryNo))
                 .fetchOne();
+        assertNotNull(boundary, "boundary " + boundaryNo + " of run " + runId);
+        return boundary;
     }
 
     /**

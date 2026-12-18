@@ -46,7 +46,7 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
     void claimsLeavesInManifestOrder() {
         long runId = populatePartitionWise("claim-leaf-blocks", PARTITIONED_RANGE, TEMPLATE, ChunkingStrategy.blocks, 4, null);
 
-        ClaimNextMigrationLeafRecord first = claim(runId).getFirst();
+        ClaimNextMigrationLeafRecord first = claimOne(runId);
         assertEquals(1, first.getOLeafOrdinal());
         assertEquals(PARTITION_SCHEMA, first.getOLeafSchemaName());
         assertEquals("test_partitioned_range_low", first.getOLeafName());
@@ -55,10 +55,10 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
         assertEquals("calculating", leafState(runId, 1));
 
         markCalculated(runId, 1);
-        assertEquals(2, claim(runId).getFirst().getOLeafOrdinal());
+        assertEquals(2, claimOne(runId).getOLeafOrdinal());
 
         markCalculated(runId, 2);
-        assertEquals(3, claim(runId).getFirst().getOLeafOrdinal());
+        assertEquals(3, claimOne(runId).getOLeafOrdinal());
 
         markCalculated(runId, 3);
         assertTrue(claim(runId).isEmpty(), "a fully calculated run has no claimable leaf");
@@ -107,14 +107,14 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
                 ChunkingStrategy.primary_key, 2, null);
 
         markLeaf(runId, 1, "failed", "22012", "division by zero");
-        assertEquals(1, claim(runId).getFirst().getOLeafOrdinal());
+        assertEquals(1, claimOne(runId).getOLeafOrdinal());
         assertLeafReset(runId, 1);
 
         markCalculated(runId, 1);
         // A crashed claim leaves state = calculating with no committed
         // boundaries (the table check forbids a non-zero count here).
         markLeaf(runId, 2, "calculating", null, null);
-        assertEquals(2, claim(runId).getFirst().getOLeafOrdinal());
+        assertEquals(2, claimOne(runId).getOLeafOrdinal());
         assertLeafReset(runId, 2);
     }
 
@@ -137,7 +137,7 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
             DSLContext holderDsl = DSL.using(holder, SQLDialect.POSTGRES);
             DSLContext waiterDsl = DSL.using(waiter, SQLDialect.POSTGRES);
 
-            assertEquals(1, claim(holderDsl, runId).getFirst().getOLeafOrdinal(),
+            assertEquals(1, claimOne(holderDsl, runId).getOLeafOrdinal(),
                     "the holder claims the first leaf and holds the run row");
 
             // A short timeout makes the serialization visible without hanging.
@@ -147,12 +147,12 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
 
             holder.commit();
             setStatementTimeout(waiter, "5s");
-            assertEquals(1, claim(waiterDsl, runId).getFirst().getOLeafOrdinal(),
+            assertEquals(1, claimOne(waiterDsl, runId).getOLeafOrdinal(),
                     "a calculating leaf is retryable, so the second session reclaims it");
             waiter.commit();
 
             markCalculated(runId, 1);
-            assertEquals(2, claim(runId).getFirst().getOLeafOrdinal(),
+            assertEquals(2, claimOne(runId).getOLeafOrdinal(),
                     "once the reclaimed leaf is calculated, the next leaf is claimed");
         }
     }
@@ -182,6 +182,43 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
 
     private List<ClaimNextMigrationLeafRecord> claim(DSLContext context, long runId) {
         return Routines.claimNextMigrationLeaf(context.configuration(), runId);
+    }
+
+    /**
+     * Claims the single expected leaf for a run, failing clearly if none is
+     * claimable.
+     *
+     * @param runId the run id
+     * @return the claimed leaf
+     */
+    private ClaimNextMigrationLeafRecord claimOne(Long runId) {
+        return onlyClaim(claim(runId));
+    }
+
+    /**
+     * Claims the single expected leaf for a run on the given context, failing
+     * clearly if none is claimable.
+     *
+     * @param context the jOOQ context
+     * @param runId   the run id
+     * @return the claimed leaf
+     */
+    private ClaimNextMigrationLeafRecord claimOne(DSLContext context, long runId) {
+        return onlyClaim(claim(context, runId));
+    }
+
+    /**
+     * Asserts that a claim returned exactly one leaf and returns it.
+     *
+     * @param claims the claimed leaves
+     * @return the single claimed leaf
+     */
+    private static ClaimNextMigrationLeafRecord onlyClaim(
+            List<ClaimNextMigrationLeafRecord> claims) {
+        assertEquals(1, claims.size(), "claim should return exactly one leaf");
+        ClaimNextMigrationLeafRecord claim = claims.getFirst();
+        assertNotNull(claim, "claimable leaf record");
+        return claim;
     }
 
     /**
@@ -218,6 +255,7 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
                 .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
                 .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(ordinal))
                 .fetchOne();
+        assertNotNull(leaf, "leaf " + ordinal + " of run " + runId);
         assertEquals("calculating", leaf.getState());
         // migration_run_leaf_unstarted_check requires boundary_count = 0 for a
         // non-calculated leaf, so the stale count is not independently observable.
