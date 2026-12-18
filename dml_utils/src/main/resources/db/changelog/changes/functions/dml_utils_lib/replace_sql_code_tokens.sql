@@ -22,7 +22,7 @@ DECLARE
     l_match_position                 integer;
     l_table_length                   integer;
     l_clause_length                  integer;
-    l_rendered                       text := '';
+    l_rendered                       text    := '';
     l_output                         text[];
     l_parts                          text[];
     l_quoted                         text[];
@@ -116,13 +116,13 @@ BEGIN
             THEN
                 l_match_position := l_from + l_table_position - 1;
                 l_rendered := l_rendered
-                    || pg_catalog.substr(i_sql_text, l_from, l_match_position - l_from)
+                                  || pg_catalog.substr(i_sql_text, l_from, l_match_position - l_from)
                     || i_driving_table_replacement;
                 l_from := l_match_position + l_table_length;
             ELSE
                 l_match_position := l_from + l_clause_position - 1;
                 l_rendered := l_rendered
-                    || pg_catalog.substr(i_sql_text, l_from, l_match_position - l_from)
+                                  || pg_catalog.substr(i_sql_text, l_from, l_match_position - l_from)
                     || i_chunking_clause_replacement;
                 l_from := l_match_position + l_clause_length;
             END IF;

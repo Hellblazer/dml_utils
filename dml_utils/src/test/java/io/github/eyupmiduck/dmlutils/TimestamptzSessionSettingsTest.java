@@ -11,9 +11,7 @@ import java.util.List;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestPartitionedTime.TEST_PARTITIONED_TIME;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestTimestamptzPk.TEST_TIMESTAMPTZ_PK;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies that the timestamptz boundary helpers and the render path are
@@ -52,11 +50,11 @@ class TimestamptzSessionSettingsTest extends PostgresTestBase {
         for (String function : List.of("migration_key_pair_values", "migration_key_values",
                 "build_chunk_boundary_literals")) {
             var row = dsl.fetchOne("""
-                            SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
-                            FROM pg_catalog.pg_proc AS p
-                            WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
-                              AND p.proname = ?
-                            """, function);
+                    SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
+                    FROM pg_catalog.pg_proc AS p
+                    WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
+                      AND p.proname = ?
+                    """, function);
             assertNotNull(row, () -> function + " must exist in dml_utils_lib");
             String config = row.get(0, String.class)
                     .toLowerCase(java.util.Locale.ROOT);

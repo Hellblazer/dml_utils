@@ -7,14 +7,14 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.calculate_next_leaf_in_worker(
 AS
 $$
 DECLARE
-    l_handle         public.pg_background_handle;
-    l_ordinal        integer;
-    l_leaf_ordinal   integer;
-    l_info           public.pg_background_result_info;
-    l_error_sqlstate text;
-    l_error_message  text;
+    l_handle          public.pg_background_handle;
+    l_ordinal         integer;
+    l_leaf_ordinal    integer;
+    l_info            public.pg_background_result_info;
+    l_error_sqlstate  text;
+    l_error_message   text;
     l_unknown_outcome boolean := false;
-    l_record_outcome record;
+    l_record_outcome  record;
 BEGIN
     -- One leaf per worker transaction: calculate_migration_leaf claims the first
     -- pending/failed leaf, appends its starts and marks it calculated. A NULL
@@ -62,7 +62,7 @@ BEGIN
             SELECT error.sqlstate, error.message
             INTO l_error_sqlstate, l_error_message
             FROM public.pg_background_error_info(
-                    l_handle.pid, l_handle.cookie) AS error;
+                         l_handle.pid, l_handle.cookie) AS error;
         EXCEPTION
             -- A cancel here must not replace the worker's own error, which is
             -- re-raised below; the fallbacks in the recording call still work.

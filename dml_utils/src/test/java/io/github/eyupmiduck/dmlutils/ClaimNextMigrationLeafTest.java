@@ -30,6 +30,20 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
             "UPDATE <driving_table> SET payload = 'x' WHERE <chunking_clause>";
 
     /**
+     * Asserts that a claim returned exactly one leaf and returns it.
+     *
+     * @param claims the claimed leaves
+     * @return the single claimed leaf
+     */
+    private static ClaimNextMigrationLeafRecord onlyClaim(
+            List<ClaimNextMigrationLeafRecord> claims) {
+        assertEquals(1, claims.size(), "claim should return exactly one leaf");
+        ClaimNextMigrationLeafRecord claim = claims.getFirst();
+        assertNotNull(claim, "claimable leaf record");
+        return claim;
+    }
+
+    /**
      * Empties the fixture and migration metadata between tests.
      */
     @BeforeEach
@@ -205,20 +219,6 @@ class ClaimNextMigrationLeafTest extends PartitionTestBase {
      */
     private ClaimNextMigrationLeafRecord claimOne(DSLContext context, long runId) {
         return onlyClaim(claim(context, runId));
-    }
-
-    /**
-     * Asserts that a claim returned exactly one leaf and returns it.
-     *
-     * @param claims the claimed leaves
-     * @return the single claimed leaf
-     */
-    private static ClaimNextMigrationLeafRecord onlyClaim(
-            List<ClaimNextMigrationLeafRecord> claims) {
-        assertEquals(1, claims.size(), "claim should return exactly one leaf");
-        ClaimNextMigrationLeafRecord claim = claims.getFirst();
-        assertNotNull(claim, "claimable leaf record");
-        return claim;
     }
 
     /**

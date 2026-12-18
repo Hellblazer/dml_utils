@@ -71,14 +71,14 @@ BEGIN
                     WHEN pg_catalog.array_ndims(l_ordered_key_columns) = 1
                         THEN pg_catalog.array_position(l_ordered_key_columns, NULL::name) IS NOT NULL
                     ELSE TRUE
-                    END)
+                END)
             OR (CASE
                     WHEN pg_catalog.array_ndims(l_ordered_key_kinds) = 1
                         THEN pg_catalog.array_position(l_ordered_key_kinds, NULL::text) IS NOT NULL
                     ELSE TRUE
-                    END)
+                END)
             OR NOT (l_ordered_key_kinds
-                    <@ ARRAY ['bigint', 'text', 'uuid', 'timestamptz', 'bytea']::text[])
+                <@ ARRAY ['bigint', 'text', 'uuid', 'timestamptz', 'bytea']::text[])
         THEN
             RAISE EXCEPTION 'ordered-key run % has no valid stored key descriptor', i_run_id
                 USING ERRCODE = '55000';

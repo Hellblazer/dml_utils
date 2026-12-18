@@ -109,9 +109,8 @@ BEGIN
         -- The block boundaries are derived from the live heap, so the immutable
         -- filepath recorded at run creation must still identify that same heap.
         IF dml_utils_lib.relation_filepath(
-                   i_schema_name => i_schema_name,
-                   i_table_name => i_table_name)
-               IS DISTINCT FROM l_run.driving_table_relation_filepath
+                i_schema_name => i_schema_name,
+                i_table_name => i_table_name) IS DISTINCT FROM l_run.driving_table_relation_filepath
         THEN
             RAISE EXCEPTION 'driving table %.% was rewritten after run % was created',
                 i_schema_name, i_table_name, i_run_id

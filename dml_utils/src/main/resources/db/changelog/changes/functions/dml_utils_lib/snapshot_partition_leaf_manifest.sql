@@ -157,7 +157,7 @@ BEGIN
     WHERE leaf.run_id = i_run_id
       AND NOT (pg_catalog.has_schema_privilege(
                        l_caller, leaf.leaf_schema_name, 'USAGE')
-               AND pg_catalog.has_table_privilege(l_caller, c.oid, 'SELECT'))
+        AND pg_catalog.has_table_privilege(l_caller, c.oid, 'SELECT'))
     ORDER BY leaf.leaf_schema_name, leaf.leaf_name, leaf.leaf_oid
     LIMIT 1;
 

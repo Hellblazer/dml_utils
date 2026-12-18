@@ -612,7 +612,7 @@ BEGIN
                                    FROM dml_utils_data.migration_run AS run
                                    WHERE run.run_id = l_run_id
                                      AND (run.cancelled_at IS NOT NULL
-                                          OR run.completed_at IS NOT NULL))
+                                       OR run.completed_at IS NOT NULL))
                     THEN
                         RAISE EXCEPTION 'migration run % was not marked cancelled',
                             l_run_id

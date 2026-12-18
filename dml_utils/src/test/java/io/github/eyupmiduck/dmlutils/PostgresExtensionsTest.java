@@ -57,8 +57,8 @@ class PostgresExtensionsTest extends ExtensionContract {
             Routines.cleanupBackgroundWorker(dsl.configuration(), pid, cookie, true);
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
             while (Boolean.TRUE.equals(dsl.fetchOne(
-                            "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity"
-                                    + " WHERE pid = ?)", pid).get(0, Boolean.class))) {
+                    "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity"
+                            + " WHERE pid = ?)", pid).get(0, Boolean.class))) {
                 if (System.nanoTime() > deadline) {
                     fail("the cancelled background worker " + pid + " stayed alive");
                 }

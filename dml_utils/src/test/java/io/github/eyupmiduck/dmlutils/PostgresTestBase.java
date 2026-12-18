@@ -402,6 +402,54 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
+     * Wraps a SQL body in a dollar-quote tag that does not occur in the body.
+     *
+     * @param body the SQL body
+     * @return the dollar-quoted body
+     */
+    protected static String dollarQuoted(String body) {
+        String tag = "$body$";
+        int suffix = 0;
+        while (body.contains(tag)) {
+            tag = "$body" + suffix++ + "$";
+        }
+        return tag + body + tag;
+    }
+
+    /**
+     * Runs every cleanup action even when one fails. A cleanup failure is
+     * suppressed on the primary test failure when there is one; otherwise the
+     * first cleanup failure is thrown with later failures suppressed.
+     *
+     * @param primaryFailure the failure already being unwound, or null
+     * @param cleanups       the cleanup actions
+     * @throws Exception if a cleanup fails and there is no primary failure
+     */
+    protected static void runCleanups(Throwable primaryFailure, CleanupAction... cleanups)
+            throws Exception {
+        Throwable firstCleanupFailure = null;
+        for (CleanupAction cleanup : cleanups) {
+            try {
+                cleanup.run();
+            } catch (Exception | Error cleanupFailure) {
+                if (primaryFailure != null) {
+                    primaryFailure.addSuppressed(cleanupFailure);
+                } else if (firstCleanupFailure == null) {
+                    firstCleanupFailure = cleanupFailure;
+                } else {
+                    firstCleanupFailure.addSuppressed(cleanupFailure);
+                }
+            }
+        }
+        if (primaryFailure == null && firstCleanupFailure != null) {
+            if (firstCleanupFailure instanceof Exception exception) {
+                throw exception;
+            }
+            throw (Error) firstCleanupFailure;
+        }
+    }
+
+    /**
      * Grants the test harness its extra setup privileges after the template
      * database is migrated.
      *
@@ -727,21 +775,6 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         dsl.execute("CREATE OR REPLACE FUNCTION public." + quoteIdentifier(functionName)
                 + "(p_a bigint, p_b text) RETURNS void LANGUAGE sql AS "
                 + dollarQuoted(body));
-    }
-
-    /**
-     * Wraps a SQL body in a dollar-quote tag that does not occur in the body.
-     *
-     * @param body the SQL body
-     * @return the dollar-quoted body
-     */
-    protected static String dollarQuoted(String body) {
-        String tag = "$body$";
-        int suffix = 0;
-        while (body.contains(tag)) {
-            tag = "$body" + suffix++ + "$";
-        }
-        return tag + body + tag;
     }
 
     /**
@@ -1300,8 +1333,8 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     /**
      * Counts sessions in this database waiting on a two-int advisory lock key.
      *
-     * @param lockKey    the advisory lock class id
-     * @param secondKey  the advisory lock object id
+     * @param lockKey   the advisory lock class id
+     * @param secondKey the advisory lock object id
      * @return the waiter count
      */
     protected int countAdvisoryLockWaiters(int lockKey, int secondKey) {
@@ -1410,39 +1443,6 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
             call.cancel(true);
         } catch (Exception ignored) {
             call.cancel(true);
-        }
-    }
-
-    /**
-     * Runs every cleanup action even when one fails. A cleanup failure is
-     * suppressed on the primary test failure when there is one; otherwise the
-     * first cleanup failure is thrown with later failures suppressed.
-     *
-     * @param primaryFailure the failure already being unwound, or null
-     * @param cleanups       the cleanup actions
-     * @throws Exception if a cleanup fails and there is no primary failure
-     */
-    protected static void runCleanups(Throwable primaryFailure, CleanupAction... cleanups)
-            throws Exception {
-        Throwable firstCleanupFailure = null;
-        for (CleanupAction cleanup : cleanups) {
-            try {
-                cleanup.run();
-            } catch (Exception | Error cleanupFailure) {
-                if (primaryFailure != null) {
-                    primaryFailure.addSuppressed(cleanupFailure);
-                } else if (firstCleanupFailure == null) {
-                    firstCleanupFailure = cleanupFailure;
-                } else {
-                    firstCleanupFailure.addSuppressed(cleanupFailure);
-                }
-            }
-        }
-        if (primaryFailure == null && firstCleanupFailure != null) {
-            if (firstCleanupFailure instanceof Exception exception) {
-                throw exception;
-            }
-            throw (Error) firstCleanupFailure;
         }
     }
 

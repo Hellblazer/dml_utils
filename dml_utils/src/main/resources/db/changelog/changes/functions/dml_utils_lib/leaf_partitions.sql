@@ -83,15 +83,15 @@ BEGIN
             ORDER BY pg_catalog.pg_get_expr(c.relpartbound, c.oid) COLLATE pg_catalog."C",
                 n.nspname::text COLLATE pg_catalog."C",
                 c.relname::text COLLATE pg_catalog."C",
-                c.oid))::integer AS leaf_ordinal,
-               n.nspname::text AS leaf_schema_name,
-               c.relname::text AS leaf_name,
-               c.oid AS leaf_oid,
+                c.oid))::integer                             AS leaf_ordinal,
+               n.nspname::text                               AS leaf_schema_name,
+               c.relname::text                               AS leaf_name,
+               c.oid                                         AS leaf_oid,
                pg_catalog.pg_get_expr(c.relpartbound, c.oid) AS leaf_bound,
                CASE
                    WHEN i_chunk_by = 'blocks'
                        THEN pg_catalog.pg_relation_filepath(c.oid)
-                   END AS relation_filepath
+                   END                                       AS relation_filepath
         FROM pg_catalog.pg_partition_tree(l_parent) AS tree
                  JOIN pg_catalog.pg_class AS c ON c.oid = tree.relid
                  JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace

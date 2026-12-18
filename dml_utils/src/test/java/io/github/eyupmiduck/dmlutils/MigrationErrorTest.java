@@ -208,13 +208,13 @@ class MigrationErrorTest extends PostgresTestBase {
         // Insert the first error with the larger explicit error_id so physical
         // insertion order differs from error_id order.
         dsl.execute("INSERT INTO dml_utils_data.migration_error"
-                        + " (error_id, run_id, boundary_no, sqlstate, message)"
-                        + " OVERRIDING SYSTEM VALUE"
-                        + " VALUES (1000, ?, 0, '22012', 'first')", runId);
+                + " (error_id, run_id, boundary_no, sqlstate, message)"
+                + " OVERRIDING SYSTEM VALUE"
+                + " VALUES (1000, ?, 0, '22012', 'first')", runId);
         dsl.execute("INSERT INTO dml_utils_data.migration_error"
-                        + " (error_id, run_id, boundary_no, sqlstate, message)"
-                        + " OVERRIDING SYSTEM VALUE"
-                        + " VALUES (500, ?, 0, '23505', 'second')", runId);
+                + " (error_id, run_id, boundary_no, sqlstate, message)"
+                + " OVERRIDING SYSTEM VALUE"
+                + " VALUES (500, ?, 0, '23505', 'second')", runId);
         Routines.recordMigrationError(dsl.configuration(), otherRunId, 0L, "42P01", "elsewhere");
 
         List<MigrationErrorsRecord> errors =

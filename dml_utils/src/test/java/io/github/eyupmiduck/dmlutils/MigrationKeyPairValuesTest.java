@@ -43,11 +43,11 @@ class MigrationKeyPairValuesTest extends PostgresTestBase {
     @Test
     void pinsTheSearchPath() {
         var row = dsl.fetchOne("""
-                        SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
-                        FROM pg_catalog.pg_proc AS p
-                        WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
-                          AND p.proname = 'migration_key_pair_values'
-                        """);
+                SELECT coalesce(pg_catalog.array_to_string(p.proconfig, ','), '')
+                FROM pg_catalog.pg_proc AS p
+                WHERE p.pronamespace = 'dml_utils_lib'::pg_catalog.regnamespace
+                  AND p.proname = 'migration_key_pair_values'
+                """);
         assertNotNull(row, "migration_key_pair_values must exist in dml_utils_lib");
         String config = row.get(0, String.class);
         assertTrue(config.toLowerCase(java.util.Locale.ROOT)
@@ -164,8 +164,8 @@ class MigrationKeyPairValuesTest extends PostgresTestBase {
             DSLContext escape = DSL.using(connection, SQLDialect.POSTGRES);
             escape.execute("SET bytea_output = 'escape'");
             assertEquals("\\000\\377", escape.fetchOne(
-                            "SELECT pg_catalog.decode('00ff', 'hex')::text")
-                    .get(0, String.class),
+                                    "SELECT pg_catalog.decode('00ff', 'hex')::text")
+                            .get(0, String.class),
                     "the session really prints bytea in escape form");
 
             MigrationKeyPairValues escaped = Routines.migrationKeyPairValues(

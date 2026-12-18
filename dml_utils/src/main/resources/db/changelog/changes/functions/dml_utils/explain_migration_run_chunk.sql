@@ -74,11 +74,11 @@ BEGIN
     -- Read the start boundary, its successor and the run's current last
     -- boundary in one statement so the READ COMMITTED snapshot cannot change
     -- between them while a partition-wise run is still calculating boundaries.
-    SELECT b.boundary_id AS start_key,
-           b.leaf_ordinal AS boundary_leaf_ordinal,
-           next.boundary_no AS next_boundary_no,
-           next.boundary_id AS end_key,
-           next.leaf_ordinal AS next_leaf_ordinal,
+    SELECT b.boundary_id                   AS start_key,
+           b.leaf_ordinal                  AS boundary_leaf_ordinal,
+           next.boundary_no                AS next_boundary_no,
+           next.boundary_id                AS end_key,
+           next.leaf_ordinal               AS next_leaf_ordinal,
            (SELECT pg_catalog.max(later.boundary_no)
             FROM dml_utils_data.migration_boundary AS later
             WHERE later.run_id = b.run_id) AS last_boundary_no

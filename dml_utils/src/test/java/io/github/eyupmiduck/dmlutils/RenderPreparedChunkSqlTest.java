@@ -6,9 +6,7 @@ import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies {@code dml_utils_lib.render_prepared_chunk_sql}: it renders one chunk
@@ -28,6 +26,23 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
     private static final char CLAUSE_SENTINEL = 2;
     private static final String TEMPLATE =
             "UPDATE <driving_table> SET processed = true WHERE <chunking_clause>";
+
+    /**
+     * Asserts the SQLSTATE and that the server error message includes the expected
+     * rule description.
+     *
+     * @param state       the expected SQLSTATE
+     * @param messagePart the substring expected in the error message
+     * @param action      the call under test
+     */
+    private static void assertSqlStateAndMessage(String state, String messagePart,
+                                                 Executable action) {
+        DataAccessException failure = assertThrows(DataAccessException.class, action);
+        assertEquals(state, sqlState(failure), failure.getMessage());
+        assertTrue(failure.getMessage() != null && failure.getMessage().contains(messagePart),
+                () -> "expected message containing '" + messagePart + "': "
+                        + failure.getMessage());
+    }
 
     /**
      * Two different chunks rendered from the same prepared context produce the
@@ -333,23 +348,6 @@ class RenderPreparedChunkSqlTest extends PostgresTestBase {
                         prepared.getOColumnNames(), new String[]{"text", "text"},
                         new String[]{null}, new String[]{"a", "x"}, new String[]{"b", "y"},
                         false));
-    }
-
-    /**
-     * Asserts the SQLSTATE and that the server error message includes the expected
-     * rule description.
-     *
-     * @param state       the expected SQLSTATE
-     * @param messagePart the substring expected in the error message
-     * @param action      the call under test
-     */
-    private static void assertSqlStateAndMessage(String state, String messagePart,
-                                                 Executable action) {
-        DataAccessException failure = assertThrows(DataAccessException.class, action);
-        assertEquals(state, sqlState(failure), failure.getMessage());
-        assertTrue(failure.getMessage() != null && failure.getMessage().contains(messagePart),
-                () -> "expected message containing '" + messagePart + "': "
-                        + failure.getMessage());
     }
 
     private String renderPrepared(PrepareChunkSqlRender prepared, String[] kinds,

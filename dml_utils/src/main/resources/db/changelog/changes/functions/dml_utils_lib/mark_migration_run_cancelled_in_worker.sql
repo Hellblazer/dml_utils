@@ -39,7 +39,7 @@ BEGIN
                            FROM dml_utils_data.migration_run AS run
                            WHERE run.run_id = i_run_id
                              AND (run.cancelled_at IS NOT NULL
-                                  OR run.completed_at IS NOT NULL))
+                               OR run.completed_at IS NOT NULL))
         THEN
             RAISE WARNING
                 'could not mark the boundaries of cancelled run % cancelled: % (%)',

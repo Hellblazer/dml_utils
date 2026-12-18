@@ -82,6 +82,26 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
     }
 
     /**
+     * Returns the single render-input row for a chunk.
+     *
+     * @param context    the jOOQ context
+     * @param run        the run record
+     * @param boundaryNo the boundary number
+     * @param keyKinds   the boundary key kinds
+     * @return the render input row
+     */
+    private static MigrationChunkRenderInputsRecord renderInputs(
+            DSLContext context, MigrationRunRecord run, long boundaryNo, String[] keyKinds) {
+        List<MigrationChunkRenderInputsRecord> inputs = Routines.migrationChunkRenderInputs(
+                context.configuration(), run.getRunId(), boundaryNo, run.getPartitionWise(),
+                keyKinds, run.getDrivingTableSchemaName(), run.getDrivingTableName());
+        assertEquals(1, inputs.size(), "one render input row for boundary " + boundaryNo);
+        MigrationChunkRenderInputsRecord input = inputs.getFirst();
+        assertNotNull(input, "render input record for boundary " + boundaryNo);
+        return input;
+    }
+
+    /**
      * Clears the fixtures and migration metadata used by these tests.
      */
     @BeforeEach
@@ -653,26 +673,6 @@ class ClaimNextMigrationBoundaryTest extends PartitionTestBase {
         MigrationRunBoundaryKeyRecord key = keys.getFirst();
         assertNotNull(key, "boundary key descriptor for run " + runId);
         return key.getOKeyKinds();
-    }
-
-    /**
-     * Returns the single render-input row for a chunk.
-     *
-     * @param context    the jOOQ context
-     * @param run        the run record
-     * @param boundaryNo the boundary number
-     * @param keyKinds   the boundary key kinds
-     * @return the render input row
-     */
-    private static MigrationChunkRenderInputsRecord renderInputs(
-            DSLContext context, MigrationRunRecord run, long boundaryNo, String[] keyKinds) {
-        List<MigrationChunkRenderInputsRecord> inputs = Routines.migrationChunkRenderInputs(
-                context.configuration(), run.getRunId(), boundaryNo, run.getPartitionWise(),
-                keyKinds, run.getDrivingTableSchemaName(), run.getDrivingTableName());
-        assertEquals(1, inputs.size(), "one render input row for boundary " + boundaryNo);
-        MigrationChunkRenderInputsRecord input = inputs.getFirst();
-        assertNotNull(input, "render input record for boundary " + boundaryNo);
-        return input;
     }
 
     private ClaimNextMigrationBoundary claimNext(DSLContext context, MigrationRunRecord run,

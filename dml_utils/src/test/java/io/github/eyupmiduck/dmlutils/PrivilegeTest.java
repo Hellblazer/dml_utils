@@ -42,6 +42,22 @@ class PrivilegeTest extends PrivilegeContract {
     }
 
     /**
+     * Returns whether the throwable's full cause chain contains the target.
+     *
+     * @param error  the thrown error
+     * @param target the sentinel
+     * @return true when the chain contains the sentinel
+     */
+    private static boolean hasCause(Throwable error, Throwable target) {
+        for (Throwable current = error; current != null; current = current.getCause()) {
+            if (current == target) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Every domain, enum, composite type and implicit table row type the caller
      * may use.
      *
@@ -134,22 +150,6 @@ class PrivilegeTest extends PrivilegeContract {
                 }
             }
         }
-    }
-
-    /**
-     * Returns whether the throwable's full cause chain contains the target.
-     *
-     * @param error  the thrown error
-     * @param target the sentinel
-     * @return true when the chain contains the sentinel
-     */
-    private static boolean hasCause(Throwable error, Throwable target) {
-        for (Throwable current = error; current != null; current = current.getCause()) {
-            if (current == target) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private int publicDefaultAclGrants(DSLContext context) {

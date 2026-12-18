@@ -126,10 +126,10 @@ class BaselineUpgradeTest extends UpgradeContract {
      * Runs the previous release's entry point, falling back to the other form
      * when the preferred form does not accept this call signature (42883).
      *
-     * @param owner    the connection to the previous-release database
+     * @param owner     the connection to the previous-release database
      * @param statement the caller-side statement
-     * @param label    the run label
-     * @param template the chunk SQL template
+     * @param label     the run label
+     * @param template  the chunk SQL template
      * @return the SQLException the execution raised, or null if it succeeded
      * @throws SQLException if the fallback run itself throws while executing
      */
@@ -382,32 +382,32 @@ class BaselineUpgradeTest extends UpgradeContract {
                         .set(MIGRATION_RUN.PRIMARY_KEY_KINDS, new String[]{"bytea"})
                         .execute();
                 assertThrows(DataAccessException.class, () -> ownerDsl.insertInto(MIGRATION_RUN)
-                        .set(MIGRATION_RUN.LABEL, "upgrade-ordered-five-" + UUID.randomUUID())
-                        .set(MIGRATION_RUN.SQL_TEXT, "SELECT 1")
-                        .set(MIGRATION_RUN.CHUNK_SIZE, 1)
-                        .set(MIGRATION_RUN.THREADS, 1)
-                        .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "public")
-                        .set(MIGRATION_RUN.DRIVING_TABLE_NAME, "t")
-                        .set(MIGRATION_RUN.CHUNK_BY, ChunkingStrategy.ordered_key)
-                        .set(MIGRATION_RUN.ORDERED_KEY_INDEX, "ordered_idx")
-                        .set(MIGRATION_RUN.ORDERED_KEY_COLUMNS,
-                                new String[]{"k1", "k2", "k3", "k4", "k5"})
-                        .set(MIGRATION_RUN.ORDERED_KEY_KINDS,
-                                new String[]{"bigint", "bigint", "bigint", "bigint", "bigint"})
-                        .execute(),
+                                .set(MIGRATION_RUN.LABEL, "upgrade-ordered-five-" + UUID.randomUUID())
+                                .set(MIGRATION_RUN.SQL_TEXT, "SELECT 1")
+                                .set(MIGRATION_RUN.CHUNK_SIZE, 1)
+                                .set(MIGRATION_RUN.THREADS, 1)
+                                .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "public")
+                                .set(MIGRATION_RUN.DRIVING_TABLE_NAME, "t")
+                                .set(MIGRATION_RUN.CHUNK_BY, ChunkingStrategy.ordered_key)
+                                .set(MIGRATION_RUN.ORDERED_KEY_INDEX, "ordered_idx")
+                                .set(MIGRATION_RUN.ORDERED_KEY_COLUMNS,
+                                        new String[]{"k1", "k2", "k3", "k4", "k5"})
+                                .set(MIGRATION_RUN.ORDERED_KEY_KINDS,
+                                        new String[]{"bigint", "bigint", "bigint", "bigint", "bigint"})
+                                .execute(),
                         "the ordered key shape constraint rejects five columns");
                 assertThrows(DataAccessException.class, () -> ownerDsl.insertInto(MIGRATION_RUN)
-                        .set(MIGRATION_RUN.LABEL, "upgrade-primary-five-" + UUID.randomUUID())
-                        .set(MIGRATION_RUN.SQL_TEXT, "SELECT 1")
-                        .set(MIGRATION_RUN.CHUNK_SIZE, 1)
-                        .set(MIGRATION_RUN.THREADS, 1)
-                        .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "public")
-                        .set(MIGRATION_RUN.DRIVING_TABLE_NAME, "t")
-                        .set(MIGRATION_RUN.PRIMARY_KEY_COLUMNS,
-                                new String[]{"k1", "k2", "k3", "k4", "k5"})
-                        .set(MIGRATION_RUN.PRIMARY_KEY_KINDS,
-                                new String[]{"bigint", "bigint", "bigint", "bigint", "bigint"})
-                        .execute(),
+                                .set(MIGRATION_RUN.LABEL, "upgrade-primary-five-" + UUID.randomUUID())
+                                .set(MIGRATION_RUN.SQL_TEXT, "SELECT 1")
+                                .set(MIGRATION_RUN.CHUNK_SIZE, 1)
+                                .set(MIGRATION_RUN.THREADS, 1)
+                                .set(MIGRATION_RUN.DRIVING_TABLE_SCHEMA_NAME, "public")
+                                .set(MIGRATION_RUN.DRIVING_TABLE_NAME, "t")
+                                .set(MIGRATION_RUN.PRIMARY_KEY_COLUMNS,
+                                        new String[]{"k1", "k2", "k3", "k4", "k5"})
+                                .set(MIGRATION_RUN.PRIMARY_KEY_KINDS,
+                                        new String[]{"bigint", "bigint", "bigint", "bigint", "bigint"})
+                                .execute(),
                         "the primary key shape constraint rejects five columns");
             } finally {
                 ownerDsl.deleteFrom(MIGRATION_RUN)

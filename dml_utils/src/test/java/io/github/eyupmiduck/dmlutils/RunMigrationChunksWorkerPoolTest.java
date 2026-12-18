@@ -410,7 +410,7 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                     Throwable cause = failure.getCause() != null ? failure.getCause() : failure;
                     assertTrue(cause.getMessage() != null
                                     && cause.getMessage().contains(
-                                            "could not launch a migration worker"),
+                                    "could not launch a migration worker"),
                             "the failure names the launch step: " + failure);
                     assertEquals(0L, dsl.fetchOne(
                                     "SELECT count(*) FROM pg_catalog.pg_locks"

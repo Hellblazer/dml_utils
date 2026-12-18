@@ -3,8 +3,8 @@ package io.github.eyupmiduck.dmlutils;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.tables.records.LeafPartitionsRecord;
-import org.junit.jupiter.api.AfterEach;
 import org.jooq.Table;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -48,6 +48,18 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
     private static final String ORDERED_COLUMNS = "embedding_model, tenant_id, collection, chash";
     private static final String[] MIDDLE_KINDS = {"text", "bytea", "text", "text"};
     private static final String MIDDLE_COLUMNS = "embedding_model, chash, tenant_id, collection";
+
+    /**
+     * Builds the ordered-by clause for the given key columns.
+     *
+     * @param keyColumns the comma-separated key column names
+     * @return the SQL ORDER BY clause
+     */
+    private static String orderBy(String keyColumns) {
+        return " ORDER BY " + java.util.Arrays.stream(keyColumns.split(",\\s*"))
+                .map(column -> "t." + column)
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
 
     /**
      * Seeds both fixtures, so a test works on a table with a known population.
@@ -186,18 +198,6 @@ class FourColumnKeyTest extends ChunkRenderingTestBase {
             rows.addAll(dsl.fetch(sql + order).getValues(0, String.class));
         }
         return rows;
-    }
-
-    /**
-     * Builds the ordered-by clause for the given key columns.
-     *
-     * @param keyColumns the comma-separated key column names
-     * @return the SQL ORDER BY clause
-     */
-    private static String orderBy(String keyColumns) {
-        return " ORDER BY " + java.util.Arrays.stream(keyColumns.split(",\\s*"))
-                .map(column -> "t." + column)
-                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     /**

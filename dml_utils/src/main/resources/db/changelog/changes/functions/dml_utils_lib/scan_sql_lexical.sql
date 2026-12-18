@@ -14,29 +14,29 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.scan_sql_lexical(
 AS
 $$
 DECLARE
-    l_characters    text[];
-    l_masked        text[];
-    l_length        integer;
-    l_position      integer := 1;
-    l_character     text;
-    l_next          text;
-    l_state         text    := 'code';
-    l_block_depth   integer := 0;
-    l_dollar_tag    text;
-    l_dollar_tag_chars text[];
+    l_characters        text[];
+    l_masked            text[];
+    l_length            integer;
+    l_position          integer := 1;
+    l_character         text;
+    l_next              text;
+    l_state             text    := 'code';
+    l_block_depth       integer := 0;
+    l_dollar_tag        text;
+    l_dollar_tag_chars  text[];
     l_dollar_tag_length integer;
-    l_tag_match     boolean;
-    l_tag_position  integer;
-    l_tag_character text;
-    l_tag_end       integer;
-    l_tag_valid     boolean;
-    l_code          integer;
-    l_previous_code integer;
-    l_escape_quote  boolean := false;
-    l_prefix_length integer := 0;
-    l_has_statement boolean := false;
-    l_terminated    boolean := false;
-    l_result        text;
+    l_tag_match         boolean;
+    l_tag_position      integer;
+    l_tag_character     text;
+    l_tag_end           integer;
+    l_tag_valid         boolean;
+    l_code              integer;
+    l_previous_code     integer;
+    l_escape_quote      boolean := false;
+    l_prefix_length     integer := 0;
+    l_has_statement     boolean := false;
+    l_terminated        boolean := false;
+    l_result            text;
 BEGIN
     -- One lexical state machine shared by assert_single_statement and
     -- mask_sql_non_code. Comments, single-quoted literals (including E'...'),
@@ -215,8 +215,7 @@ BEGIN
                 IF l_tag_match THEN
                     FOR l_tag_offset IN 0..l_dollar_tag_length - 1
                         LOOP
-                            IF l_characters[l_position + l_tag_offset]
-                                IS DISTINCT FROM l_dollar_tag_chars[l_tag_offset + 1]
+                            IF l_characters[l_position + l_tag_offset] IS DISTINCT FROM l_dollar_tag_chars[l_tag_offset + 1]
                             THEN
                                 l_tag_match := false;
                                 EXIT;

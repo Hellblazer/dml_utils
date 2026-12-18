@@ -36,7 +36,7 @@ class PartitionLeafAssertionsTest extends PartitionTestBase {
     void rejectsAForeignLeafRelation() throws Exception {
         try {
             assertDoesNotThrow(() -> Routines.assertPartitionedLeafRelations(
-                    dsl.configuration(), relationOid(SCHEMA + ".test_partitioned_foreign")),
+                            dsl.configuration(), relationOid(SCHEMA + ".test_partitioned_foreign")),
                     "the parent passes before the foreign leaf is attached");
             executeAsOwner("CREATE SERVER IF NOT EXISTS leaf_relation_foreign_server"
                     + " FOREIGN DATA WRAPPER postgres_fdw");

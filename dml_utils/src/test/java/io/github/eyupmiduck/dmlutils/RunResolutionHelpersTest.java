@@ -34,6 +34,41 @@ class RunResolutionHelpersTest extends PostgresTestBase {
     private static final String ORDERED_INDEX = "test_ordered_key_created_at_id_idx";
 
     /**
+     * Waits for a future to finish while preserving any interrupt seen while
+     * waiting.
+     *
+     * @param call           the future
+     * @param timeoutSeconds the timeout in seconds
+     * @throws TimeoutException if the future does not finish in time
+     */
+    private static void joinUninterruptibly(Future<?> call, long timeoutSeconds)
+            throws TimeoutException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        boolean interrupted = false;
+        try {
+            while (true) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    throw new TimeoutException("the caller task did not finish");
+                }
+                try {
+                    call.get(remaining, TimeUnit.NANOSECONDS);
+                    return;
+                } catch (InterruptedException interruptedWhileWaiting) {
+                    interrupted = true;
+                } catch (ExecutionException expected) {
+                    // The task records its own error.
+                    return;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
      * Clears fixtures and metadata between tests.
      */
     @BeforeEach
@@ -199,7 +234,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
      * Waits for the caller task to finish, unblocking and terminating its backend
      * if necessary so the caller connection cannot close while the task uses it.
      *
-     * @param call     the submitted caller task
+     * @param call      the submitted caller task
      * @param callerPid the caller backend pid
      * @throws Exception if the task does not finish after termination
      */
@@ -224,41 +259,6 @@ class RunResolutionHelpersTest extends PostgresTestBase {
             } catch (TimeoutException impossible) {
                 stillRunning.addSuppressed(impossible);
                 throw stillRunning;
-            }
-        }
-    }
-
-    /**
-     * Waits for a future to finish while preserving any interrupt seen while
-     * waiting.
-     *
-     * @param call           the future
-     * @param timeoutSeconds the timeout in seconds
-     * @throws TimeoutException if the future does not finish in time
-     */
-    private static void joinUninterruptibly(Future<?> call, long timeoutSeconds)
-            throws TimeoutException {
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
-        boolean interrupted = false;
-        try {
-            while (true) {
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) {
-                    throw new TimeoutException("the caller task did not finish");
-                }
-                try {
-                    call.get(remaining, TimeUnit.NANOSECONDS);
-                    return;
-                } catch (InterruptedException interruptedWhileWaiting) {
-                    interrupted = true;
-                } catch (ExecutionException expected) {
-                    // The task records its own error.
-                    return;
-                }
-            }
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
             }
         }
     }

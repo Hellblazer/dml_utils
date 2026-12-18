@@ -23,6 +23,35 @@ class AssertPartitionedOrderedKeyLeavesTest extends PartitionTestBase {
     private static final String ON_ONLY_INDEX = "test_partitioned_range_parent_on_only_idx";
 
     /**
+     * Runs a test body with cleanup that cannot mask the body's failure: a
+     * cleanup error is attached as suppressed to the primary failure, or thrown
+     * when the body succeeded.
+     *
+     * @param body    the test body
+     * @param cleanup the restore action
+     * @throws Exception if the body or cleanup fails
+     */
+    private static void withCleanup(TestBody body, TestCleanup cleanup) throws Exception {
+        Throwable failure = null;
+        try {
+            body.run();
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
+        } finally {
+            try {
+                cleanup.run();
+            } catch (Exception | Error cleanupError) {
+                if (failure != null) {
+                    failure.addSuppressed(cleanupError);
+                } else {
+                    throw cleanupError;
+                }
+            }
+        }
+    }
+
+    /**
      * Empties the fixture and the migration metadata between tests.
      */
     @BeforeEach
@@ -167,51 +196,6 @@ class AssertPartitionedOrderedKeyLeavesTest extends PartitionTestBase {
     }
 
     /**
-     * Runs a test body with cleanup that cannot mask the body's failure: a
-     * cleanup error is attached as suppressed to the primary failure, or thrown
-     * when the body succeeded.
-     *
-     * @param body    the test body
-     * @param cleanup the restore action
-     * @throws Exception if the body or cleanup fails
-     */
-    private static void withCleanup(TestBody body, TestCleanup cleanup) throws Exception {
-        Throwable failure = null;
-        try {
-            body.run();
-        } catch (Exception | Error error) {
-            failure = error;
-            throw error;
-        } finally {
-            try {
-                cleanup.run();
-            } catch (Exception | Error cleanupError) {
-                if (failure != null) {
-                    failure.addSuppressed(cleanupError);
-                } else {
-                    throw cleanupError;
-                }
-            }
-        }
-    }
-
-    /**
-     * A test body that may throw a checked exception.
-     */
-    @FunctionalInterface
-    private interface TestBody {
-        void run() throws Exception;
-    }
-
-    /**
-     * A cleanup action that may throw a checked exception.
-     */
-    @FunctionalInterface
-    private interface TestCleanup {
-        void run() throws Exception;
-    }
-
-    /**
      * Returns the child index of one leaf under the fixture parent index.
      *
      * @param leaf the storage leaf name
@@ -255,5 +239,21 @@ class AssertPartitionedOrderedKeyLeavesTest extends PartitionTestBase {
                 .fetchOne(MIGRATION_RUN.RUN_ID);
         assertNotNull(runId, "the ordered run insert returned no id");
         return runId;
+    }
+
+    /**
+     * A test body that may throw a checked exception.
+     */
+    @FunctionalInterface
+    private interface TestBody {
+        void run() throws Exception;
+    }
+
+    /**
+     * A cleanup action that may throw a checked exception.
+     */
+    @FunctionalInterface
+    private interface TestCleanup {
+        void run() throws Exception;
     }
 }

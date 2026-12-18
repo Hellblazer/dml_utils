@@ -10,10 +10,10 @@ CREATE OR REPLACE FUNCTION dml_utils_lib.relation_filepath(
 AS
 $$
 DECLARE
-    l_relation regclass;
-    l_relkind  text;
+    l_relation   regclass;
+    l_relkind    text;
     l_relpersist "char";
-    l_filepath text;
+    l_filepath   text;
 BEGIN
     -- Resolve the relation with the schema qualified explicitly, so the result
     -- does not depend on the caller's search_path.

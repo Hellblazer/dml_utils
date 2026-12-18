@@ -102,10 +102,10 @@ class OrderedKeyNotNullValidationTest extends PostgresTestBase {
         long childOid = child.get("oid", Long.class);
         String childName = child.get("index_name", String.class);
         Integer attnotnull = dsl.fetchOne(
-                        "SELECT count(*)::int FROM pg_catalog.pg_attribute"
-                                + " WHERE attrelid = ?::regclass AND attname = 'b'"
-                                + " AND attnotnull",
-                        SCHEMA + "." + LEAF).get(0, Integer.class);
+                "SELECT count(*)::int FROM pg_catalog.pg_attribute"
+                        + " WHERE attrelid = ?::regclass AND attname = 'b'"
+                        + " AND attnotnull",
+                SCHEMA + "." + LEAF).get(0, Integer.class);
         assertEquals(1, attnotnull,
                 "the leaf column must carry attnotnull for this case to be meaningful");
 

@@ -14,10 +14,7 @@ import java.time.OffsetDateTime;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunLeaf.MIGRATION_RUN_LEAF;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies the terminal-boundary helpers: the last non-empty leaf and its
@@ -105,11 +102,11 @@ class TerminalBoundaryHelpersTest extends PartitionTestBase {
                 + " DROP CONSTRAINT migration_run_leaf_terminal_check");
         try {
             assertEquals(1, dsl.update(MIGRATION_RUN_LEAF)
-                            .set(MIGRATION_RUN_LEAF.TERMINAL_BOUNDARY_ID,
-                                    (io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord) null)
-                            .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
-                            .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(terminal.getOLeafOrdinal()))
-                            .execute());
+                    .set(MIGRATION_RUN_LEAF.TERMINAL_BOUNDARY_ID,
+                            (io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.udt.records.MigrationKeyRecord) null)
+                    .where(MIGRATION_RUN_LEAF.RUN_ID.eq(runId))
+                    .and(MIGRATION_RUN_LEAF.LEAF_ORDINAL.eq(terminal.getOLeafOrdinal()))
+                    .execute());
             DataAccessException failure = assertThrows(DataAccessException.class,
                     () -> Routines.appendTerminalBoundary(dsl.configuration(), runId,
                             terminal.getOLeafOrdinal()));
