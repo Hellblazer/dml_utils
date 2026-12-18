@@ -25,15 +25,18 @@ usage() {
 }
 
 max_regression_pct=""
+max_regression_pct_set=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --max-regression-pct)
             [ "$#" -ge 2 ] || { usage; exit 2; }
             max_regression_pct="$2"
+            max_regression_pct_set=1
             shift 2
             ;;
         --max-regression-pct=*)
             max_regression_pct="${1#--max-regression-pct=}"
+            max_regression_pct_set=1
             shift
             ;;
         -h|--help)
@@ -55,10 +58,10 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-if [ -n "$max_regression_pct" ]; then
+if [ "$max_regression_pct_set" = 1 ]; then
     case "$max_regression_pct" in
         ''|*[!0-9.]*|*.*.*|.*|*.)
-            echo "max regression percentage must be a non-negative decimal: $max_regression_pct" >&2
+            echo "max regression percentage must be a non-negative decimal: '$max_regression_pct'" >&2
             exit 2
             ;;
     esac
@@ -114,8 +117,25 @@ awk -F, -v max_pct="$max_regression_pct" '
             chunk_candidate[key] = chunk_candidate[key] " " (chunk + 0)
         }
     }
-    FNR == 1 { next }
+    FNR == 1 {
+        expected_fields[FILENAME] = NF
+        next
+    }
     {
+        # Blank lines and repeated header lines (for example from concatenated
+        # CSVs) are not samples. Reject ragged or non-numeric rows rather than
+        # coercing missing timings to 0 and corrupting the cell median.
+        if ($0 ~ /^[[:space:]]*$/ || $1 == "" || $1 == "strategy") next
+        if (NF != expected_fields[FILENAME] || NF < 10) {
+            printf "skipping malformed row %d in %s: expected %d fields, got %d\n", \
+                FNR, FILENAME, expected_fields[FILENAME], NF > "/dev/stderr"
+            next
+        }
+        if ($8 !~ /^[0-9]+(\.[0-9]+)?$/ || $9 !~ /^[0-9]+(\.[0-9]+)?$/) {
+            printf "skipping malformed row %d in %s: non-numeric timing\n", \
+                FNR, FILENAME > "/dev/stderr"
+            next
+        }
         # Older CSVs omit workload and/or partition_wise. Normalize the missing
         # fields the same way report.sh does so all three layouts compare.
         pwise = ($11 == "yes") ? "yes" : "no"
@@ -151,17 +171,34 @@ awk -F, -v max_pct="$max_regression_pct" '
             cm = median(total_candidate[key])
             bc = median(chunk_baseline[key])
             cc = median(chunk_candidate[key])
-            ratio = (bm > 0) ? cm / bm : 0
-            chunk_ratio = (bc > 0) ? cc / bc : 0
-            delta = (bm > 0 && ratio > 0) ? (ratio - 1) * 100 : 0
-            flag = ""
-            if (max_pct != "" && bm > 0 && ratio > 1 + (max_pct + 0) / 100) {
-                flag = " **REGRESSION**"
-                regressions++
+            ratio = 0
+            ratio_txt = "n/a"
+            delta_txt = "n/a"
+            if (bm > 0) {
+                ratio = cm / bm
+                ratio_txt = sprintf("%.3fx", ratio)
+                delta_txt = sprintf("%+.1f%%", (ratio - 1) * 100)
             }
-            printf "| %s | %s | %s | %s | %s | %s | %s | %d | %d | %.6f | %.6f | %.3fx | %+.1f%%%s | %.6f | %.6f | %.3fx |\n",
+            chunk_ratio_txt = "n/a"
+            if (bc > 0) {
+                chunk_ratio = cc / bc
+                chunk_ratio_txt = sprintf("%.3fx", chunk_ratio)
+            }
+            flag = ""
+            if (max_pct != "") {
+                if (bm > 0 && ratio > 1 + (max_pct + 0) / 100) {
+                    flag = " **REGRESSION**"
+                    regressions++
+                } else if (bm == 0 && cm > 0) {
+                    # A zero baseline cannot produce a ratio, but a positive
+                    # candidate is slower than the baseline and must not pass.
+                    flag = " **REGRESSION (zero baseline)**"
+                    regressions++
+                }
+            }
+            printf "| %s | %s | %s | %s | %s | %s | %s | %d | %d | %.6f | %.6f | %s | %s%s | %.6f | %.6f | %s |\n",
                 parts[1], parts[2], parts[3], parts[4], parts[5], parts[6], parts[7],
-                b, c, bm, cm, ratio, delta, flag, bc, cc, chunk_ratio
+                b, c, bm, cm, ratio_txt, delta_txt, flag, bc, cc, chunk_ratio_txt
         }
         if (missing != "") {
             printf "\nMissing from one CSV: %s\n", missing
