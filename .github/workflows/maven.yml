@@ -32,9 +32,9 @@ jobs:
         run: bash .github/scripts/maven-retry-test.sh
 
   build:
-    # Pinned to the workflow_library commit; bump the SHA deliberately when
-    # upgrading the library. Keep it in step with the scripts/ submodule.
-    uses: eyupmiduck/workflow_library/.github/workflows/maven.yml@4024b26859149a01d211a94e814c69f0f5c73558
+    # Pinned to workflow_library main; bump the SHA deliberately and keep it
+    # in step with the scripts/ submodule.
+    uses: eyupmiduck/workflow_library/.github/workflows/maven.yml@4024b26859149a01d211a94e814c69f0f5c73558 # workflow_library main (2026-12-16)
     with:
       java-version: "25"
       postgres-versions: '["postgres:17-alpine","postgres:18-alpine","postgres:19-alpine"]'

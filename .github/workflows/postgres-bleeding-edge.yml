@@ -17,7 +17,9 @@ concurrency:
 
 jobs:
   sweep:
-    uses: eyupmiduck/workflow_library/.github/workflows/postgres-bleeding-edge.yml@4024b26859149a01d211a94e814c69f0f5c73558
+    # Pinned to workflow_library main; bump the SHA deliberately and keep it
+    # in step with the scripts/ submodule.
+    uses: eyupmiduck/workflow_library/.github/workflows/postgres-bleeding-edge.yml@4024b26859149a01d211a94e814c69f0f5c73558 # workflow_library main (2026-12-16)
     with:
       project: dml_utils
       maven-command: ./.github/scripts/maven-verify-retry.sh
