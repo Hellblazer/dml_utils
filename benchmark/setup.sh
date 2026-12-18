@@ -48,289 +48,16 @@ for arg in "$@"; do
     esac
 done
 
-# Only ever remove resources in the benchmark namespace: the names come from
-# config.env/config.local.env, and a typo must not destroy an unrelated volume.
-for _name in "$BENCH_CONTAINER" "$BENCH_VOLUME" "$BENCH_NETWORK"; do
-    case "$_name" in
-        dml_utils_benchmark*) ;;
-        *)
-            echo "refusing to manage '$_name': not a benchmark resource" >&2
-            exit 1
-            ;;
-    esac
-done
+# Keep the container, volume and network inside the dedicated benchmark namespace.
+bench_validate_resource_names || exit 1
 
-command -v docker >/dev/null 2>&1 || {
-    echo "docker is required but was not found on PATH" >&2
-    exit 1
-}
-
-# The custom image carries the roles, plpgsql_check and pg_background; build it
-# if it is missing.
-if ! docker image inspect "$BENCH_IMAGE" >/dev/null 2>&1; then
-    echo "image $BENCH_IMAGE not found; building it ..." >&2
-    "$repo_root/scripts/build-postgres-image.sh" "postgres:${BENCH_IMAGE##*:}"
-fi
-
-docker network inspect "$BENCH_NETWORK" >/dev/null 2>&1 \
-    || docker network create "$BENCH_NETWORK" >/dev/null
-
-if [ "$refresh" = 1 ]; then
-    echo "removing container $BENCH_CONTAINER and volume $BENCH_VOLUME" >&2
-    # Only "not present" is acceptable here: a volume still in use by another
-    # container would otherwise be kept silently and the "refreshed" database
-    # would mount the old data.
-    if docker container inspect "$BENCH_CONTAINER" >/dev/null 2>&1; then
-        docker rm -f "$BENCH_CONTAINER" >/dev/null
-    fi
-    if docker volume inspect "$BENCH_VOLUME" >/dev/null 2>&1; then
-        docker volume rm "$BENCH_VOLUME" >/dev/null
-    fi
-fi
-
-if ! docker inspect "$BENCH_CONTAINER" >/dev/null 2>&1; then
-    echo "starting $BENCH_CONTAINER ($BENCH_IMAGE) ..." >&2
-    # The trailing `postgres -c ...` overrides the image CMD, so the server runs
-    # with the settings a reproducible sweep needs.
-    # Publish a host port only when one was configured for inspection. The
-    # scripts talk through docker exec, and a published port makes concurrent
-    # benchmark/smoke stacks collide on the fixed port.
-    port_arg=""
-    if [ -n "${BENCH_HOST_PORT:-}" ]; then
-        port_arg="-p 127.0.0.1:${BENCH_HOST_PORT}:5432"
-    fi
-    docker run -d --name "$BENCH_CONTAINER" --network "$BENCH_NETWORK" \
-        -e POSTGRES_DB="$BENCH_DB" \
-        -e POSTGRES_USER="$BENCH_DB_USER" \
-        -e POSTGRES_PASSWORD="$BENCH_DB_USER" \
-        $port_arg \
-        -v "${BENCH_VOLUME}:/var/lib/postgresql/data" \
-        "$BENCH_IMAGE" \
-        postgres -c max_worker_processes="$BENCH_MAX_WORKER_PROCESSES" \
-        -c shared_buffers="$BENCH_SHARED_BUFFERS" \
-        -c max_connections="$BENCH_MAX_CONNECTIONS" \
-        -c shared_preload_libraries=pg_stat_statements \
-        -c pg_stat_statements.track=all \
-        -c pg_stat_statements.track_planning=on >/dev/null
-else
-    # The container is reused only when it matches the effective config. Image,
-    # server settings, volume, network and published port are applied only in the
-    # docker run branch; comparing them here stops a changed config from
-    # benchmarking the old server (and silently attributing results to it).
-    config_mismatch=""
-    actual_image="$(docker inspect -f '{{.Config.Image}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
-    [ "$actual_image" = "$BENCH_IMAGE" ] || config_mismatch="image"
-    # The tag can be reused by a rebuild: the running container keeps the old
-    # image id, so comparing the tag alone would silently benchmark stale code.
-    image_id="$(docker image inspect -f '{{.Id}}' "$BENCH_IMAGE" 2>/dev/null || true)"
-    container_image_id="$(docker inspect -f '{{.Image}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
-    [ "$container_image_id" = "$image_id" ] \
-        || config_mismatch="${config_mismatch:+$config_mismatch, }image was rebuilt"
-    expected_cmd="postgres -c max_worker_processes=$BENCH_MAX_WORKER_PROCESSES -c shared_buffers=$BENCH_SHARED_BUFFERS -c max_connections=$BENCH_MAX_CONNECTIONS -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c pg_stat_statements.track_planning=on"
-    actual_cmd="$(docker inspect -f '{{join .Config.Cmd " "}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
-    [ "$actual_cmd" = "$expected_cmd" ] \
-        || config_mismatch="${config_mismatch:+$config_mismatch, }server settings"
-    actual_mounts="$(docker inspect -f '{{range .Mounts}}{{.Name}}:{{.Destination}} {{end}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
-    case "$actual_mounts" in
-        *"$BENCH_VOLUME:/var/lib/postgresql/data "*) ;;
-        *) config_mismatch="${config_mismatch:+$config_mismatch, }volume" ;;
-    esac
-    actual_network="$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
-    [ "$actual_network" = "$BENCH_NETWORK" ] \
-        || config_mismatch="${config_mismatch:+$config_mismatch, }network"
-    actual_port="$(docker port "$BENCH_CONTAINER" 5432 2>/dev/null || true)"
-    if [ -n "$BENCH_HOST_PORT" ]; then
-        [ "$actual_port" = "127.0.0.1:$BENCH_HOST_PORT" ] \
-            || config_mismatch="${config_mismatch:+$config_mismatch, }published port"
-    else
-        [ -z "$actual_port" ] \
-            || config_mismatch="${config_mismatch:+$config_mismatch, }published port"
-    fi
-    if [ -n "$config_mismatch" ]; then
-        echo "container $BENCH_CONTAINER does not match the current config ($config_mismatch); run setup.sh --refresh" >&2
-        exit 2
-    fi
-    if ! docker start "$BENCH_CONTAINER" >/dev/null 2>&1 \
-        || [ "$(docker inspect -f '{{.State.Running}}' "$BENCH_CONTAINER" 2>/dev/null)" != "true" ]; then
-        echo "could not start the existing container $BENCH_CONTAINER" >&2
-        docker logs "$BENCH_CONTAINER" >&2 || true
-        exit 1
-    fi
-fi
-
-# Talk to the container through docker exec, so no host client is needed.
-psql_run() {
-    docker exec "$BENCH_CONTAINER" psql -U "$BENCH_DB_USER" -d "$BENCH_DB" "$@"
-}
-psql_stdin() {
-    docker exec -i "$BENCH_CONTAINER" psql -U "$BENCH_DB_USER" -d "$BENCH_DB" "$@"
-}
-
-# The image's entrypoint starts a temporary server for its init scripts, stops
-# it, then starts the real server. A psql check can succeed against the
-# temporary server and then hit "the database system is shutting down" (seen on
-# CI), so wait for the entrypoint to report that init is complete before polling
-# psql. A reused container has that line in its logs already, so the wait passes
-# immediately.
-echo "waiting for postgres ..." >&2
-init_deadline=$(( $(date +%s) + 120 ))
-while ! docker logs "$BENCH_CONTAINER" 2>&1 | grep -q "PostgreSQL init process complete"; do
-    if [ "$(docker inspect -f '{{.State.Running}}' "$BENCH_CONTAINER" 2>/dev/null)" != "true" ]; then
-        echo "postgres container exited during init" >&2
-        docker logs "$BENCH_CONTAINER" >&2 || true
-        exit 1
-    fi
-    if [ "$(date +%s)" -ge "$init_deadline" ]; then
-        echo "postgres did not finish its init scripts" >&2
-        docker logs "$BENCH_CONTAINER" >&2 || true
-        exit 1
-    fi
-    sleep 1
-done
-ready=0
-for _ in $(seq 1 90); do
-    if psql_run -At -c 'SELECT 1' >/dev/null 2>&1; then
-        ready=1
-        break
-    fi
-    sleep 1
-done
-[ "$ready" = 1 ] || { echo "postgres did not become ready" >&2; exit 1; }
-
-# The benchmark container preloads pg_stat_statements; create the extension so
-# run.sh can collect planning/call statistics when BENCH_COLLECT_STATS=1. It is
-# idempotent, so re-running setup.sh refreshes the extension as well.
-psql_run -q -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"
-
-# Install ddl_utils first: dml_utils assumes it is present in the same database,
-# and dml_utils_data migrations call its DDL helpers. The versioned ddl_utils
-# Maven artifact is unpacked into the build output at initialize.
-module_dir="$repo_root/dml_utils"
-ddl_utils_changelog_dir="$module_dir/target/classes/db/changelog-install/ddl-utils/db/changelog"
-if [ ! -f "$ddl_utils_changelog_dir/db.changelog-master.xml" ]; then
-    echo "unpacking the ddl_utils changelog ..." >&2
-    (cd "$repo_root" && ./mvnw -q -pl dml_utils -am initialize)
-fi
-[ -f "$ddl_utils_changelog_dir/db.changelog-master.xml" ] || {
-    echo "ddl_utils changelog is missing; run ./mvnw -pl dml_utils -am initialize" >&2
-    exit 1
-}
-# The caller role and its membership are prerequisites for every ddl_utils
-# helper, and both statements are idempotent, so run them on every invocation. A
-# marker check used to skip them, which silently accepted a database whose
-# membership had been lost (for example after BENCH_OWNER_USER changed).
-psql_run -q -v ON_ERROR_STOP=1 -c \
-    "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ddl_utils_caller') THEN CREATE ROLE ddl_utils_caller; END IF; END \$\$;"
-psql_run -q -v ON_ERROR_STOP=1 -c "GRANT ddl_utils_caller TO $BENCH_OWNER_USER"
-
-# Run a Liquibase container command with bounded retries. The image downloads
-# the PostgreSQL JDBC driver via `lpm add postgresql --global` on every
-# invocation, and a transient download/checksum failure would otherwise abort
-# setup. Each attempt uses a fresh --rm container and the changelog update is
-# idempotent, so a retry is safe; real changelog errors still fail after the
-# bounded attempts with their diagnostics.
-run_liquibase_with_retry() {
-    _liquibase_attempt=1
-    while :; do
-        if docker run --rm "$@"; then
-            unset _liquibase_attempt
-            return 0
-        fi
-        if [ "$_liquibase_attempt" -ge 3 ]; then
-            echo "liquibase failed after $_liquibase_attempt attempts" >&2
-            unset _liquibase_attempt
-            return 1
-        fi
-        echo "liquibase attempt $_liquibase_attempt/3 failed (the JDBC driver download can fail transiently); retrying in 2 seconds ..." >&2
-        sleep 2
-        _liquibase_attempt=$((_liquibase_attempt + 1))
-    done
-}
-
-# Install ddl_utils first: dml_utils assumes it is present in the same database,
-# and dml_utils_data migrations call its DDL helpers. Liquibase skips changesets
-# it has already applied, so run update unconditionally: a single routine's
-# presence does not prove the changelog finished, and a stale schema would
-# otherwise be benchmarked silently.
-echo "installing ddl_utils ..." >&2
-run_liquibase_with_retry --network "$BENCH_NETWORK" \
-    -e LIQUIBASE_COMMAND_PASSWORD="$BENCH_OWNER_PASSWORD" \
-    -v "$ddl_utils_changelog_dir:/liquibase/ddl-utils-changelog" \
-    "$BENCH_LIQUIBASE_IMAGE" sh -c \
-    "lpm add postgresql --global && liquibase \
-        --url=jdbc:postgresql://${BENCH_CONTAINER}:5432/${BENCH_DB} \
-        --username=${BENCH_OWNER_USER} \
-        --changelog-file=ddl-utils-changelog/db.changelog-master.xml \
-        --liquibase-schema-name=liquibase \
-        --database-changelog-table-name=ddl_utils_databasechangelog \
-        --database-changelog-lock-table-name=ddl_utils_databasechangeloglock \
-        update"
-
-# Apply the dml_utils changelog (the routines are what we benchmark), also
-# unconditionally: Liquibase skips applied changesets and picks up new ones.
-echo "applying the changelog ..." >&2
-changelog_dir="$repo_root/dml_utils/src/main/resources/db/changelog"
-run_liquibase_with_retry --network "$BENCH_NETWORK" \
-    -e LIQUIBASE_COMMAND_PASSWORD="$BENCH_OWNER_PASSWORD" \
-    -v "$changelog_dir:/liquibase/changelog" \
-    "$BENCH_LIQUIBASE_IMAGE" sh -c \
-    "lpm add postgresql --global && liquibase \
-        --url=jdbc:postgresql://${BENCH_CONTAINER}:5432/${BENCH_DB} \
-        --username=${BENCH_OWNER_USER} \
-        --changelog-file=changelog/db.changelog-master.xml \
-        --liquibase-schema-name=liquibase \
-        --database-changelog-table-name=${BENCH_DB}_databasechangelog \
-        --database-changelog-lock-table-name=${BENCH_DB}_databasechangeloglock \
-        update"
-
+# Validate the fixture setup and compute its key fragments before any Docker or
+# Liquibase side effects, so an invalid fixture configuration fails early.
 # Build the primary-key SQL fragments from BENCH_PK_COLUMNS, the number of key
 # columns (1 to 4; all bigint, named k1..kN). The row number g maps to a unique
 # key tuple by base-mod digits: with p columns and modulus m = ceil(rows^(1/p)),
 # the i-th column is ((g - 1) / m^(p-i)) % m + 1, so m^p >= rows makes the tuples
 # unique.
-case "$BENCH_PK_COLUMNS" in
-    1|2|3|4) ;;
-    *)
-        echo "BENCH_PK_COLUMNS must be 1, 2, 3 or 4: $BENCH_PK_COLUMNS" >&2
-        exit 2
-        ;;
-esac
-case "$BENCH_ROWS" in
-    ''|*[!0-9]*)
-        echo "BENCH_ROWS must be a positive integer: $BENCH_ROWS" >&2
-        exit 2
-        ;;
-esac
-[ "$BENCH_ROWS" -gt 0 ] || {
-    echo "BENCH_ROWS must be positive: $BENCH_ROWS" >&2
-    exit 2
-}
-case "$BENCH_PARTITIONED_LEAVES" in
-    ''|*[!0-9]*)
-        echo "BENCH_PARTITIONED_LEAVES must be a positive integer: $BENCH_PARTITIONED_LEAVES" >&2
-        exit 2
-        ;;
-esac
-[ "$BENCH_PARTITIONED_LEAVES" -gt 0 ] || {
-    echo "BENCH_PARTITIONED_LEAVES must be positive: $BENCH_PARTITIONED_LEAVES" >&2
-    exit 2
-}
-case "$BENCH_THREADS_TO" in
-    ''|*[!0-9]*)
-        echo "BENCH_THREADS_TO must be a non-negative integer: $BENCH_THREADS_TO" >&2
-        exit 2
-        ;;
-esac
-case "$BENCH_MAX_WORKER_PROCESSES" in
-    ''|*[!0-9]*)
-        echo "BENCH_MAX_WORKER_PROCESSES must be a non-negative integer: $BENCH_MAX_WORKER_PROCESSES" >&2
-        exit 2
-        ;;
-esac
-[ "$BENCH_MAX_WORKER_PROCESSES" -ge "$BENCH_THREADS_TO" ] || {
-    echo "BENCH_MAX_WORKER_PROCESSES ($BENCH_MAX_WORKER_PROCESSES) must be at least BENCH_THREADS_TO ($BENCH_THREADS_TO)" >&2
-    exit 2
-}
 # PostgreSQL folds an unquoted schema name to lower case; the SQL below quotes
 # the exact configured name, so compare the folded value.
 _bench_schema_lower="$(printf '%s' "$BENCH_SCHEMA" | tr 'A-Z' 'a-z')"
@@ -345,7 +72,7 @@ unset _bench_schema_lower
 # would make create-target.sql drop the freshly populated source and turn the
 # benchmark into a self-insert, and two sources or two targets with one name
 # would silently replace each other as the scripts run.
-_fixture_names="$BENCH_SOURCE_TABLE $BENCH_ORDERED_SOURCE_TABLE $BENCH_PARTITIONED_SOURCE_TABLE $BENCH_PARTITIONED_ORDERED_SOURCE_TABLE $BENCH_TARGET_TABLE $BENCH_ORDERED_TARGET_TABLE $BENCH_PARTITIONED_TARGET_TABLE $BENCH_PARTITIONED_ORDERED_TARGET_TABLE"
+_fixture_names="$BENCH_SOURCE_TABLE $BENCH_ORDERED_SOURCE_TABLE $BENCH_PARTITIONED_SOURCE_TABLE $BENCH_PARTITIONED_ORDERED_SOURCE_TABLE $BENCH_TARGET_TABLE $BENCH_ORDERED_TARGET_TABLE $BENCH_PARTITIONED_TARGET_TABLE $BENCH_PARTITIONED_ORDERED_TARGET_TABLE $BENCH_ORDERED_INDEX $BENCH_PARTITIONED_ORDERED_INDEX"
 _duplicates="$(printf '%s\n' $_fixture_names | sort | uniq -d)"
 if [ -n "$_duplicates" ]; then
     echo "benchmark fixture names must be distinct; duplicated: $(printf '%s' "$_duplicates" | tr '\n' ' ')" >&2
@@ -432,6 +159,248 @@ while [ "$pk_i" -lt "$pk_count" ]; do
     done
     pk_exprs="${pk_exprs:+$pk_exprs, }((g - 1) / $pk_div) % $pk_mod + 1"
 done
+
+command -v docker >/dev/null 2>&1 || {
+    echo "docker is required but was not found on PATH" >&2
+    exit 1
+}
+
+# The custom image carries the roles, plpgsql_check and pg_background; build it
+# if it is missing.
+if ! docker image inspect "$BENCH_IMAGE" >/dev/null 2>&1; then
+    echo "image $BENCH_IMAGE not found; building it ..." >&2
+    "$repo_root/scripts/build-postgres-image.sh" "postgres:${BENCH_IMAGE##*:}"
+fi
+
+docker network inspect "$BENCH_NETWORK" >/dev/null 2>&1 \
+    || docker network create "$BENCH_NETWORK" >/dev/null
+
+if [ "$refresh" = 1 ]; then
+    echo "removing container $BENCH_CONTAINER and volume $BENCH_VOLUME" >&2
+    # Only "not present" is acceptable here: a volume still in use by another
+    # container would otherwise be kept silently and the "refreshed" database
+    # would mount the old data.
+    if docker container inspect "$BENCH_CONTAINER" >/dev/null 2>&1; then
+        docker rm -f "$BENCH_CONTAINER" >/dev/null
+    fi
+    if docker volume inspect "$BENCH_VOLUME" >/dev/null 2>&1; then
+        docker volume rm "$BENCH_VOLUME" >/dev/null
+    fi
+fi
+
+if ! docker inspect "$BENCH_CONTAINER" >/dev/null 2>&1; then
+    echo "starting $BENCH_CONTAINER ($BENCH_IMAGE) ..." >&2
+    # The trailing `postgres -c ...` overrides the image CMD, so the server runs
+    # with the settings a reproducible sweep needs.
+    # Publish a host port only when one was configured for inspection. The
+    # scripts talk through docker exec, and a published port makes concurrent
+    # benchmark/smoke stacks collide on the fixed port.
+    port_arg=""
+    if [ -n "${BENCH_HOST_PORT:-}" ]; then
+        port_arg="-p 127.0.0.1:${BENCH_HOST_PORT}:5432"
+    fi
+    docker run -d --name "$BENCH_CONTAINER" --network "$BENCH_NETWORK" \
+        -e POSTGRES_DB="$BENCH_DB" \
+        -e POSTGRES_USER="$BENCH_DB_USER" \
+        -e POSTGRES_PASSWORD="$BENCH_DB_USER" \
+        $port_arg \
+        -v "${BENCH_VOLUME}:/var/lib/postgresql/data" \
+        "$BENCH_IMAGE" \
+        postgres -c max_worker_processes="$BENCH_MAX_WORKER_PROCESSES" \
+        -c shared_buffers="$BENCH_SHARED_BUFFERS" \
+        -c max_connections="$BENCH_MAX_CONNECTIONS" \
+        -c shared_preload_libraries=pg_stat_statements \
+        -c pg_stat_statements.track=all \
+        -c pg_stat_statements.track_planning=on >/dev/null
+else
+    # The container is reused only when it matches the effective config. Image,
+    # server settings, volume, network and published port are applied only in the
+    # docker run branch; comparing them here stops a changed config from
+    # benchmarking the old server (and silently attributing results to it).
+    config_mismatch=""
+    actual_image="$(docker inspect -f '{{.Config.Image}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
+    [ "$actual_image" = "$BENCH_IMAGE" ] || config_mismatch="image"
+    actual_env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
+    actual_db="$(printf '%s\n' "$actual_env" | sed -n 's/^POSTGRES_DB=//p')"
+    [ "$actual_db" = "$BENCH_DB" ] \
+        || config_mismatch="${config_mismatch:+$config_mismatch, }database"
+    actual_user="$(printf '%s\n' "$actual_env" | sed -n 's/^POSTGRES_USER=//p')"
+    [ "$actual_user" = "$BENCH_DB_USER" ] \
+        || config_mismatch="${config_mismatch:+$config_mismatch, }database user"
+    # The tag can be reused by a rebuild: the running container keeps the old
+    # image id, so comparing the tag alone would silently benchmark stale code.
+    image_id="$(docker image inspect -f '{{.Id}}' "$BENCH_IMAGE" 2>/dev/null || true)"
+    container_image_id="$(docker inspect -f '{{.Image}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
+    [ "$container_image_id" = "$image_id" ] \
+        || config_mismatch="${config_mismatch:+$config_mismatch, }image was rebuilt"
+    expected_cmd="postgres -c max_worker_processes=$BENCH_MAX_WORKER_PROCESSES -c shared_buffers=$BENCH_SHARED_BUFFERS -c max_connections=$BENCH_MAX_CONNECTIONS -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c pg_stat_statements.track_planning=on"
+    actual_cmd="$(docker inspect -f '{{join .Config.Cmd " "}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
+    [ "$actual_cmd" = "$expected_cmd" ] \
+        || config_mismatch="${config_mismatch:+$config_mismatch, }server settings"
+    actual_mounts="$(docker inspect -f '{{range .Mounts}}{{.Name}}:{{.Destination}} {{end}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
+    case "$actual_mounts" in
+        *"$BENCH_VOLUME:/var/lib/postgresql/data "*) ;;
+        *) config_mismatch="${config_mismatch:+$config_mismatch, }volume" ;;
+    esac
+    actual_network="$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$BENCH_CONTAINER" 2>/dev/null || true)"
+    [ "$actual_network" = "$BENCH_NETWORK" ] \
+        || config_mismatch="${config_mismatch:+$config_mismatch, }network"
+    actual_port="$(docker port "$BENCH_CONTAINER" 5432 2>/dev/null || true)"
+    if [ -n "$BENCH_HOST_PORT" ]; then
+        [ "$actual_port" = "127.0.0.1:$BENCH_HOST_PORT" ] \
+            || config_mismatch="${config_mismatch:+$config_mismatch, }published port"
+    else
+        [ -z "$actual_port" ] \
+            || config_mismatch="${config_mismatch:+$config_mismatch, }published port"
+    fi
+    if [ -n "$config_mismatch" ]; then
+        echo "container $BENCH_CONTAINER does not match the current config ($config_mismatch); run setup.sh --refresh" >&2
+        exit 2
+    fi
+    if ! docker start "$BENCH_CONTAINER" >/dev/null 2>&1 \
+        || [ "$(docker inspect -f '{{.State.Running}}' "$BENCH_CONTAINER" 2>/dev/null)" != "true" ]; then
+        echo "could not start the existing container $BENCH_CONTAINER" >&2
+        docker logs "$BENCH_CONTAINER" >&2 || true
+        exit 1
+    fi
+fi
+
+# Talk to the container through docker exec, so no host client is needed.
+psql_run() {
+    docker exec "$BENCH_CONTAINER" psql -U "$BENCH_DB_USER" -d "$BENCH_DB" "$@"
+}
+psql_stdin() {
+    docker exec -i "$BENCH_CONTAINER" psql -U "$BENCH_DB_USER" -d "$BENCH_DB" "$@"
+}
+
+# The image's entrypoint starts a temporary server for its init scripts, stops
+# it, then starts the real server. A psql check can succeed against the
+# temporary server and then hit "the database system is shutting down" (seen on
+# CI), so wait for the entrypoint to report that init is complete before polling
+# psql. A reused container has that line in its logs already, so the wait passes
+# immediately.
+echo "waiting for postgres ..." >&2
+init_deadline=$(( $(date +%s) + 120 ))
+while ! docker logs "$BENCH_CONTAINER" 2>&1 | grep -q "PostgreSQL init process complete"; do
+    if [ "$(docker inspect -f '{{.State.Running}}' "$BENCH_CONTAINER" 2>/dev/null)" != "true" ]; then
+        echo "postgres container exited during init" >&2
+        docker logs "$BENCH_CONTAINER" >&2 || true
+        exit 1
+    fi
+    if [ "$(date +%s)" -ge "$init_deadline" ]; then
+        echo "postgres did not finish its init scripts" >&2
+        docker logs "$BENCH_CONTAINER" >&2 || true
+        exit 1
+    fi
+    sleep 1
+done
+ready=0
+ready_deadline=$(( $(date +%s) + 90 ))
+while [ "$ready" != 1 ]; do
+    if psql_run -At -c 'SELECT 1' >/dev/null 2>&1; then
+        ready=1
+        break
+    fi
+    if [ "$(docker inspect -f '{{.State.Running}}' "$BENCH_CONTAINER" 2>/dev/null)" != "true" ]; then
+        echo "postgres container exited before becoming ready" >&2
+        docker logs "$BENCH_CONTAINER" >&2 || true
+        exit 1
+    fi
+    if [ "$(date +%s)" -ge "$ready_deadline" ]; then
+        echo "postgres did not become ready" >&2
+        docker logs "$BENCH_CONTAINER" >&2 || true
+        exit 1
+    fi
+    sleep 1
+done
+
+# The benchmark container preloads pg_stat_statements; create the extension so
+# run.sh can collect planning/call statistics when BENCH_COLLECT_STATS=1. It is
+# idempotent, so re-running setup.sh refreshes the extension as well.
+psql_run -q -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"
+
+# Install ddl_utils first: dml_utils assumes it is present in the same database,
+# and dml_utils_data migrations call its DDL helpers. The versioned ddl_utils
+# Maven artifact is unpacked into the build output at initialize.
+module_dir="$repo_root/dml_utils"
+ddl_utils_changelog_dir="$module_dir/target/classes/db/changelog-install/ddl-utils/db/changelog"
+if [ ! -f "$ddl_utils_changelog_dir/db.changelog-master.xml" ]; then
+    echo "unpacking the ddl_utils changelog ..." >&2
+    (cd "$repo_root" && ./mvnw -q -pl dml_utils -am initialize)
+fi
+[ -f "$ddl_utils_changelog_dir/db.changelog-master.xml" ] || {
+    echo "ddl_utils changelog is missing; run ./mvnw -pl dml_utils -am initialize" >&2
+    exit 1
+}
+# The caller role and its membership are prerequisites for every ddl_utils
+# helper, and both statements are idempotent, so run them on every invocation. A
+# marker check used to skip them, which silently accepted a database whose
+# membership had been lost (for example after BENCH_OWNER_USER changed).
+psql_run -q -v ON_ERROR_STOP=1 -c \
+    "DO \$\$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ddl_utils_caller') THEN CREATE ROLE ddl_utils_caller; END IF; END \$\$;"
+psql_stdin -q -v ON_ERROR_STOP=1 -v owner="$BENCH_OWNER_USER" -f - <<'SQL'
+GRANT ddl_utils_caller TO :"owner";
+SQL
+
+# Run a Liquibase container command with bounded retries. The image downloads
+# the PostgreSQL JDBC driver via `lpm add postgresql --global` on every
+# invocation, and a transient download/checksum failure would otherwise abort
+# setup. Each attempt uses a fresh --rm container and the changelog update is
+# idempotent, so a retry is safe; real changelog errors still fail after the
+# bounded attempts with their diagnostics.
+run_liquibase_with_retry() {
+    _liquibase_attempt=1
+    while :; do
+        if docker run --rm "$@"; then
+            unset _liquibase_attempt
+            return 0
+        fi
+        if [ "$_liquibase_attempt" -ge 3 ]; then
+            echo "liquibase failed after $_liquibase_attempt attempts" >&2
+            unset _liquibase_attempt
+            return 1
+        fi
+        echo "liquibase attempt $_liquibase_attempt/3 failed (the JDBC driver download can fail transiently); retrying in 2 seconds ..." >&2
+        sleep 2
+        _liquibase_attempt=$((_liquibase_attempt + 1))
+    done
+}
+
+# Install ddl_utils first: dml_utils assumes it is present in the same database,
+# and dml_utils_data migrations call its DDL helpers. Liquibase skips changesets
+# it has already applied, so run update unconditionally: a single routine's
+# presence does not prove the changelog finished, and a stale schema would
+# otherwise be benchmarked silently.
+echo "installing ddl_utils ..." >&2
+run_liquibase_with_retry --network "$BENCH_NETWORK" \
+    -e LIQUIBASE_COMMAND_PASSWORD="$BENCH_OWNER_PASSWORD" \
+    -v "$ddl_utils_changelog_dir:/liquibase/ddl-utils-changelog" \
+    "$BENCH_LIQUIBASE_IMAGE" sh -c \
+    "lpm add postgresql --global && liquibase \
+        --url=jdbc:postgresql://${BENCH_CONTAINER}:5432/${BENCH_DB} \
+        --username=${BENCH_OWNER_USER} \
+        --changelog-file=ddl-utils-changelog/db.changelog-master.xml \
+        --liquibase-schema-name=liquibase \
+        --database-changelog-table-name=ddl_utils_databasechangelog \
+        --database-changelog-lock-table-name=ddl_utils_databasechangeloglock \
+        update"
+
+# Apply the dml_utils changelog (the routines are what we benchmark), also
+# unconditionally: Liquibase skips applied changesets and picks up new ones.
+echo "applying the changelog ..." >&2
+changelog_dir="$repo_root/dml_utils/src/main/resources/db/changelog"
+run_liquibase_with_retry --network "$BENCH_NETWORK" \
+    -e LIQUIBASE_COMMAND_PASSWORD="$BENCH_OWNER_PASSWORD" \
+    -v "$changelog_dir:/liquibase/changelog" \
+    "$BENCH_LIQUIBASE_IMAGE" sh -c \
+    "lpm add postgresql --global && liquibase \
+        --url=jdbc:postgresql://${BENCH_CONTAINER}:5432/${BENCH_DB} \
+        --username=${BENCH_OWNER_USER} \
+        --changelog-file=changelog/db.changelog-master.xml \
+        --liquibase-schema-name=liquibase \
+        --database-changelog-table-name=${BENCH_DB}_databasechangelog \
+        --database-changelog-lock-table-name=${BENCH_DB}_databasechangeloglock \
+        update"
 
 # Deterministic source data, then the throwaway target.
 echo "creating benchmark tables ($BENCH_ROWS source rows, $BENCH_PK_COLUMNS-column key) ..." >&2
