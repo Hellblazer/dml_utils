@@ -290,6 +290,7 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
             DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
             ownerDsl.execute("CREATE COLLATION dml_utils_fixtures.case_insensitive"
                     + " (provider = icu, locale = 'und-u-ks-level1', deterministic = false)");
+            Throwable failure = null;
             try {
                 BuildChunkBoundaryLiterals single = literals(new String[]{"t.a"},
                         new String[]{"text"},
@@ -307,9 +308,20 @@ class BuildChunkBoundaryLiteralsTest extends PostgresTestBase {
                 assertEquals(-1, composite.getOFirstDifference(),
                         "the equal text column is skipped, leaving the bigint");
                 assertEquals(2, composite.getOFirstDifferencePosition());
+            } catch (Exception | Error error) {
+                failure = error;
+                throw error;
             } finally {
-                ownerDsl.execute(
-                        "DROP COLLATION IF EXISTS dml_utils_fixtures.case_insensitive");
+                try {
+                    ownerDsl.execute(
+                            "DROP COLLATION IF EXISTS dml_utils_fixtures.case_insensitive");
+                } catch (Exception | Error cleanup) {
+                    if (failure != null) {
+                        failure.addSuppressed(cleanup);
+                    } else {
+                        throw cleanup;
+                    }
+                }
             }
         }
     }

@@ -14,6 +14,7 @@ import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.Migration
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies the terminal-boundary helpers: the last non-empty leaf and its
@@ -208,9 +209,16 @@ class TerminalBoundaryHelpersTest extends PartitionTestBase {
 
 
     private void calculateAll(long runId) {
-        while (Routines.calculateNextLeafInWorker(dsl.configuration(), runId) != null) {
-            // one leaf per worker transaction
+        int leafCount = leaves(runId).size();
+        int claims = 0;
+        while (claims < leafCount
+                && Routines.calculateNextLeafInWorker(dsl.configuration(), runId) != null) {
+            claims++;
         }
+        int claimed = claims;
+        assertTrue(leaves(runId).stream().allMatch(leaf -> "calculated".equals(leaf.getState())),
+                () -> "run " + runId + " still has uncalculated leaves after " + claimed
+                        + " of " + leafCount + " claims");
     }
 
 }

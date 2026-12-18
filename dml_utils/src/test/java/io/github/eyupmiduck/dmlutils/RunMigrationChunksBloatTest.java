@@ -146,28 +146,43 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
             List<String> xmins = new ArrayList<>();
             int nulls = 0;
             DSLContext coordinatorDsl = DSL.using(coordinator, SQLDialect.POSTGRES);
-            run = CompletableFuture.runAsync(() -> Routines.runMigrationChunks(
-                    coordinatorDsl.configuration(),
-                    "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>",
-                    "dml_utils_fixtures", "test_partitioned_range", label, 2, 1, "t",
-                    ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000, true));
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-            while (!run.isDone() && !boundariesCalculated(label)) {
-                failIfPastDeadline(run, pid, deadline);
-                nulls += sample(pid, xmins);
-                Thread.sleep(25);
+            Throwable failure = null;
+            try {
+                run = CompletableFuture.runAsync(() -> Routines.runMigrationChunks(
+                        coordinatorDsl.configuration(),
+                        "UPDATE <driving_table> SET payload = 'done' WHERE <chunking_clause>",
+                        "dml_utils_fixtures", "test_partitioned_range", label, 2, 1, "t",
+                        ChunkingStrategy.primary_key, 1, 0, null, true, 3, 1000, true));
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+                while (!run.isDone() && !boundariesCalculated(label)) {
+                    failIfPastDeadline(run, pid, deadline);
+                    nulls += sample(pid, xmins);
+                    Thread.sleep(25);
+                }
+                while (!run.isDone()) {
+                    failIfPastDeadline(run, pid, deadline);
+                    Thread.sleep(25);
+                }
+                run.get(30, TimeUnit.SECONDS);
+                System.out.printf("partition-wise calculation: non-null xmin samples=%s null=%s%n",
+                        xmins, nulls);
+                assertTrue(xmins.stream().distinct().count() > 1,
+                        "the coordinator xmin must advance between leaf calculations: " + xmins);
+            } catch (Exception | Error error) {
+                failure = error;
+                throw error;
+            } finally {
+                CompletableFuture<Void> pendingRun = run;
+                runCleanups(failure,
+                        () -> {
+                            if (pendingRun != null && !pendingRun.isDone()) {
+                                cancelBackend(pid);
+                                pendingRun.get(30, TimeUnit.SECONDS);
+                            }
+                        },
+                        () -> cleanUpRunCall(label, pendingRun));
             }
-            while (!run.isDone()) {
-                failIfPastDeadline(run, pid, deadline);
-                Thread.sleep(25);
-            }
-            run.get(30, TimeUnit.SECONDS);
-            System.out.printf("partition-wise calculation: non-null xmin samples=%s null=%s%n",
-                    xmins, nulls);
-            assertTrue(xmins.stream().distinct().count() > 1,
-                    "the coordinator xmin must advance between leaf calculations: " + xmins);
         } finally {
-            cleanUpRunCall(label, run);
             executeAsOwner("DROP TRIGGER IF EXISTS bloat_calc_delay"
                     + " ON dml_utils_data.migration_run_leaf");
             executeAsOwner("DROP FUNCTION IF EXISTS dml_utils_fixtures.bloat_calc_delay()");
@@ -205,36 +220,53 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
         long after;
         VacuumReading vacuum;
 
+        CompletableFuture<Void> run = null;
         try (Connection coordinator = openTestConnection()) {
             int pid = backendPid(coordinator);
             long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(2);
             DSLContext coordinatorDsl = DSL.using(coordinator, SQLDialect.POSTGRES);
-            CompletableFuture<Void> run = CompletableFuture.runAsync(
-                    () -> entryPoint.call(coordinatorDsl, label));
+            Throwable failure = null;
+            try {
+                run = CompletableFuture.runAsync(
+                        () -> entryPoint.call(coordinatorDsl, label));
 
-            // Sample until the chunks have committed, then VACUUM once. A call that
-            // fails early surfaces its error here instead of leaving this loop waiting.
-            while (!run.isDone() && completedChunks(label) < CHUNKS_BEFORE_VACUUM) {
-                failIfPastDeadline(run, pid, deadline);
-                nulls += sample(pid, xmins);
-                Thread.sleep(25);
-            }
-            if (run.isDone()) {
+                // Sample until the chunks have committed, then VACUUM once. A call that
+                // fails early surfaces its error here instead of leaving this loop waiting.
+                while (!run.isDone() && completedChunks(label) < CHUNKS_BEFORE_VACUUM) {
+                    failIfPastDeadline(run, pid, deadline);
+                    nulls += sample(pid, xmins);
+                    Thread.sleep(25);
+                }
+                if (run.isDone()) {
+                    run.get();
+                    fail("the run ended before " + CHUNKS_BEFORE_VACUUM + " chunks had committed");
+                }
+                before = completedChunks(label);
+                vacuum = vacuumTable(TEST_BIGINT);
+                after = completedChunks(label);
+
+                // Keep sampling to the end of the run, bounded so a hung CALL fails the
+                // test instead of hanging the build.
+                while (!run.isDone()) {
+                    failIfPastDeadline(run, pid, deadline);
+                    nulls += sample(pid, xmins);
+                    Thread.sleep(25);
+                }
                 run.get();
-                fail("the run ended before " + CHUNKS_BEFORE_VACUUM + " chunks had committed");
+            } catch (Exception | Error error) {
+                failure = error;
+                throw error;
+            } finally {
+                CompletableFuture<Void> pendingRun = run;
+                runCleanups(failure,
+                        () -> {
+                            if (pendingRun != null && !pendingRun.isDone()) {
+                                cancelBackend(pid);
+                                pendingRun.get(30, TimeUnit.SECONDS);
+                            }
+                        },
+                        () -> cleanUpRunCall(label, pendingRun));
             }
-            before = completedChunks(label);
-            vacuum = vacuumTable(TEST_BIGINT);
-            after = completedChunks(label);
-
-            // Keep sampling to the end of the run, bounded so a hung CALL fails the
-            // test instead of hanging the build.
-            while (!run.isDone()) {
-                failIfPastDeadline(run, pid, deadline);
-                nulls += sample(pid, xmins);
-                Thread.sleep(25);
-            }
-            run.get();
         }
         return new Measurement(xmins, nulls, before, after, vacuum.removed(),
                 vacuum.notYetRemovable());

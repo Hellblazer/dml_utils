@@ -60,6 +60,7 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
         try (Connection coordinator = openTestConnection();
              Connection launcher = openTestConnection()) {
             int coordinatorPid = acquireProcessingLock(coordinator, runId);
+            Throwable failure = null;
             try {
                 launcher.setAutoCommit(true);
                 DSLContext launcherDsl = DSL.using(launcher, SQLDialect.POSTGRES);
@@ -86,8 +87,19 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
                         "the cancelled chunk's boundary stays pending");
                 assertNull(migrationRun(runId).getCompletedAt(),
                         "the run stays incomplete");
+            } catch (Exception | Error error) {
+                failure = error;
+                throw error;
             } finally {
-                releaseProcessingLock(coordinator, runId);
+                try {
+                    releaseProcessingLock(coordinator, runId);
+                } catch (Exception | Error cleanup) {
+                    if (failure != null) {
+                        failure.addSuppressed(cleanup);
+                    } else {
+                        throw cleanup;
+                    }
+                }
             }
         }
     }
@@ -108,6 +120,7 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
              Connection launcher = openTestConnection()) {
             int coordinatorPid = acquireProcessingLock(coordinator, runId);
             WorkerHandle handle = null;
+            Throwable failure = null;
             try {
                 launcher.setAutoCommit(true);
                 DSLContext launcherDsl = DSL.using(launcher, SQLDialect.POSTGRES);
@@ -126,11 +139,31 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
                         "the still-running chunk boundary remains pending");
                 assertNull(migrationRun(runId).getCompletedAt(),
                         "the run remains incomplete");
+            } catch (Exception | Error error) {
+                failure = error;
+                throw error;
             } finally {
-                if (handle != null) {
-                    cleanUpWorker(handle.pid());
+                try {
+                    if (handle != null) {
+                        cleanUpWorker(handle.pid());
+                    }
+                } catch (Exception | Error cleanup) {
+                    if (failure != null) {
+                        failure.addSuppressed(cleanup);
+                    } else {
+                        throw cleanup;
+                    }
+                } finally {
+                    try {
+                        releaseProcessingLock(coordinator, runId);
+                    } catch (Exception | Error cleanup) {
+                        if (failure != null) {
+                            failure.addSuppressed(cleanup);
+                        } else {
+                            throw cleanup;
+                        }
+                    }
                 }
-                releaseProcessingLock(coordinator, runId);
             }
         }
     }

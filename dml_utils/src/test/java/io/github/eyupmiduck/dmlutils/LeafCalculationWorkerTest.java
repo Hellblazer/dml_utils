@@ -123,20 +123,19 @@ class LeafCalculationWorkerTest extends PartitionTestBase {
             calculateNext(runId);
         }
 
-        executeAsOwner("CREATE OR REPLACE FUNCTION " + PARTITION_SCHEMA + ".fail_finalize()"
-                + " RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
-                + " RAISE EXCEPTION 'injected finalize failure' USING ERRCODE = 'P0001';"
-                + " RETURN NEW; END; $$");
-        executeAsOwner("CREATE TRIGGER fail_finalize BEFORE INSERT"
-                + " ON dml_utils_data.migration_boundary FOR EACH ROW"
-                + " EXECUTE FUNCTION " + PARTITION_SCHEMA + ".fail_finalize()");
         try {
+            executeAsOwner("CREATE OR REPLACE FUNCTION " + PARTITION_SCHEMA + ".fail_finalize()"
+                    + " RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+                    + " RAISE EXCEPTION 'injected finalize failure' USING ERRCODE = 'P0001';"
+                    + " RETURN NEW; END; $$");
+            executeAsOwner("CREATE TRIGGER fail_finalize BEFORE INSERT"
+                    + " ON dml_utils_data.migration_boundary FOR EACH ROW"
+                    + " EXECUTE FUNCTION " + PARTITION_SCHEMA + ".fail_finalize()");
             assertSqlState("P0001", () -> Routines.finalizeCalculatedRun(
                     dsl.configuration(), runId));
         } finally {
-            executeAsOwner("DROP TRIGGER IF EXISTS fail_finalize"
-                    + " ON dml_utils_data.migration_boundary");
-            executeAsOwner("DROP FUNCTION IF EXISTS " + PARTITION_SCHEMA + ".fail_finalize()");
+            executeAsOwner("DROP FUNCTION IF EXISTS " + PARTITION_SCHEMA
+                    + ".fail_finalize() CASCADE");
         }
 
         assertNull(migrationRun(runId).getBoundariesCalculatedAt(),

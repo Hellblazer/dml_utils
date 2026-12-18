@@ -171,6 +171,9 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
         } finally {
             io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
                     .releaseMigrationRunProcessingLock(dsl.configuration(), runId);
+            dsl.deleteFrom(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN)
+                    .where(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN.RUN_ID.eq(runId))
+                    .execute();
         }
     }
 

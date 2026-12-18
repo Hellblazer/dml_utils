@@ -49,33 +49,23 @@ class DdlUtilsInstallationTest extends PostgresTestBase {
      */
     @Test
     void installingDdlUtilsDoesNotCloseTheSharedConnection() throws Exception {
-        String database = currentDatabase();
         String scratch = "ddl_install_" + UUID.randomUUID().toString().replace("-", "");
-        try (Connection admin = openAdminConnection(database);
-             Statement statement = admin.createStatement()) {
-            statement.execute("CREATE DATABASE " + scratch);
-            try {
-                // Run the real install against a database that does not have the
-                // changelog yet. Liquibase closes the Database it is given, and
-                // the shared admin connection must survive that.
-                try (Connection scratchAdmin = openAdminConnection(scratch)) {
-                    PostgresTestBase.installDdlUtils(scratchAdmin);
+        createDatabase(scratch);
+        try {
+            // Run the real install against a database that does not have the
+            // changelog yet. Liquibase closes the Database it is given, and
+            // the shared admin connection must survive that.
+            try (Connection scratchAdmin = openAdminConnection(scratch)) {
+                PostgresTestBase.installDdlUtils(scratchAdmin);
 
-                    assertFalse(scratchAdmin.isClosed(),
-                            "the caller-owned connection stays open");
-                    try (Statement probe = scratchAdmin.createStatement()) {
-                        probe.execute("SELECT 1");
-                    }
-                }
-            } finally {
-                try {
-                    statement.execute("DROP DATABASE IF EXISTS " + scratch + " WITH (FORCE)");
-                } catch (SQLException cleanup) {
-                    // Do not let a cleanup failure replace the install error
-                    // being unwound; surface it on stderr for diagnosis.
-                    cleanup.printStackTrace(System.err);
+                assertFalse(scratchAdmin.isClosed(),
+                        "the caller-owned connection stays open");
+                try (Statement probe = scratchAdmin.createStatement()) {
+                    probe.execute("SELECT 1");
                 }
             }
+        } finally {
+            dropDatabase(scratch);
         }
     }
 }

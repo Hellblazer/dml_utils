@@ -299,9 +299,8 @@ class PartitionWiseIntegrationTest extends PartitionTestBase {
                     + " EXECUTE FUNCTION " + PARTITION_SCHEMA + ".fail_leaf_two()");
             assertSqlState("55000", () -> run(PARTITIONED_RANGE, label, 1));
         } finally {
-            executeAsOwner("DROP TRIGGER IF EXISTS fail_leaf_two"
-                    + " ON dml_utils_data.migration_boundary");
-            executeAsOwner("DROP FUNCTION IF EXISTS " + PARTITION_SCHEMA + ".fail_leaf_two()");
+            executeAsOwner("DROP FUNCTION IF EXISTS " + PARTITION_SCHEMA
+                    + ".fail_leaf_two() CASCADE");
         }
 
         List<MigrationRunLeafRecord> leaves = leaves(runId);

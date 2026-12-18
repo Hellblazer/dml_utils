@@ -143,6 +143,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
         String database = currentDatabase();
 
         ExecutorService executor = Executors.newSingleThreadExecutor();
+        boolean terminated = false;
         try (Connection admin = openAdminConnection(database);
              Connection caller = openTestConnection()) {
             // Hold the worker in populate_migration_boundaries' boundary scan.
@@ -164,6 +165,7 @@ class RunResolutionHelpersTest extends PostgresTestBase {
                     sqlstate.set(e.sqlState());
                 }
             });
+            Throwable failure = null;
             try {
                 awaitWorker(label);
                 cancelBackend(callerPid);
@@ -171,23 +173,93 @@ class RunResolutionHelpersTest extends PostgresTestBase {
                 call.get(10, TimeUnit.SECONDS);
                 assertEquals("57014", sqlstate.get(),
                         "the aborted wait re-raises its own error");
-                assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
-                        "the cancelled worker must not commit a run the caller never received");
                 awaitNoWorker(label);
+            } catch (Exception | Error error) {
+                failure = error;
+                throw error;
             } finally {
-                admin.rollback();
+                runCleanups(failure,
+                        () -> admin.rollback(),
+                        () -> awaitCallCompletion(call, callerPid));
+            }
+            assertEquals(0, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
+                    "the cancelled worker must not commit a run the caller never received");
+        } finally {
+            executor.shutdownNow();
+            try {
+                terminated = executor.awaitTermination(10, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        assertTrue(terminated, "the caller task finished");
+    }
+
+    /**
+     * Waits for the caller task to finish, unblocking and terminating its backend
+     * if necessary so the caller connection cannot close while the task uses it.
+     *
+     * @param call     the submitted caller task
+     * @param callerPid the caller backend pid
+     * @throws Exception if the task does not finish after termination
+     */
+    private void awaitCallCompletion(Future<?> call, int callerPid) throws Exception {
+        try {
+            call.get(5, TimeUnit.SECONDS);
+            return;
+        } catch (TimeoutException timeout) {
+            cancelBackend(callerPid);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            cancelBackend(callerPid);
+        } catch (ExecutionException expected) {
+            cancelBackend(callerPid);
+        }
+        try {
+            joinUninterruptibly(call, 10);
+        } catch (TimeoutException stillRunning) {
+            terminateBackend(callerPid);
+            try {
+                joinUninterruptibly(call, 10);
+            } catch (TimeoutException impossible) {
+                stillRunning.addSuppressed(impossible);
+                throw stillRunning;
+            }
+        }
+    }
+
+    /**
+     * Waits for a future to finish while preserving any interrupt seen while
+     * waiting.
+     *
+     * @param call           the future
+     * @param timeoutSeconds the timeout in seconds
+     * @throws TimeoutException if the future does not finish in time
+     */
+    private static void joinUninterruptibly(Future<?> call, long timeoutSeconds)
+            throws TimeoutException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        boolean interrupted = false;
+        try {
+            while (true) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    throw new TimeoutException("the caller task did not finish");
+                }
                 try {
-                    call.get(5, TimeUnit.SECONDS);
-                } catch (TimeoutException e) {
-                    // The worker never appeared or the wait was not interrupted:
-                    // unblock the waiter so the connection can close.
-                    cancelBackend(callerPid);
+                    call.get(remaining, TimeUnit.NANOSECONDS);
+                    return;
+                } catch (InterruptedException interruptedWhileWaiting) {
+                    interrupted = true;
+                } catch (ExecutionException expected) {
+                    // The task records its own error.
+                    return;
                 }
             }
         } finally {
-            executor.shutdownNow();
-            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS),
-                    "the caller task finished");
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

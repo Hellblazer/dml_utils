@@ -20,6 +20,8 @@ import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
@@ -448,33 +450,61 @@ class ResolveMigrationRunTest extends PostgresTestBase {
         seedBigint(1, 2, 3, 4);
         String label = uniqueLabel("resolve-race");
 
-        try (Connection winner = openTestConnection()) {
-            winner.setAutoCommit(false);
-            Long winnerId = Routines.populateMigrationBoundaries(
-                    DSL.using(winner, SQLDialect.POSTGRES).configuration(),
-                    schema(), name(), label, TEMPLATE, 2, 1, ChunkingStrategy.primary_key,
-                    "t", 0, null, false, 3, 1000, true);
-            assertNotNull(winnerId, "the winner creates the run");
-            long winnerRunId = winnerId;
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        boolean terminated = false;
+        CompletableFuture<Long> loser = null;
+        Throwable failure = null;
+        try {
+            try (Connection winner = openTestConnection()) {
+                winner.setAutoCommit(false);
+                Long winnerId = Routines.populateMigrationBoundaries(
+                        DSL.using(winner, SQLDialect.POSTGRES).configuration(),
+                        schema(), name(), label, TEMPLATE, 2, 1, ChunkingStrategy.primary_key,
+                        "t", 0, null, false, 3, 1000, true);
+                assertNotNull(winnerId, "the winner creates the run");
+                long winnerRunId = winnerId;
 
-            CompletableFuture<Long> loser = CompletableFuture.supplyAsync(() -> {
-                try (Connection connection = openTestConnection()) {
-                    DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
-                    return Routines.resolveMigrationRun(context.configuration(), TEMPLATE,
-                                    schema(), name(), label, 2, 1, "t",
-                                    ChunkingStrategy.primary_key, 0, null, false, 3, 1000, true)
-                            .getORunId();
-                } catch (SQLException error) {
-                    throw new CompletionException(error);
+                // Run the blocking JDBC call off the common ForkJoinPool and
+                // keep the handle so a failed assertion can still drain it.
+                loser = CompletableFuture.supplyAsync(() -> {
+                    try (Connection connection = openTestConnection()) {
+                        DSLContext context = DSL.using(connection, SQLDialect.POSTGRES);
+                        return Routines.resolveMigrationRun(context.configuration(), TEMPLATE,
+                                        schema(), name(), label, 2, 1, "t",
+                                        ChunkingStrategy.primary_key, 0, null, false, 3, 1000, true)
+                                .getORunId();
+                    } catch (SQLException error) {
+                        throw new CompletionException(error);
+                    }
+                }, executor);
+
+                awaitLoserBlockedOnTheLabelIndex();
+                winner.commit();
+
+                assertEquals(winnerRunId, loser.get(30, TimeUnit.SECONDS),
+                        "both sessions resolve to the winner's run");
+            }
+        } catch (Exception | Error error) {
+            failure = error;
+            throw error;
+        } finally {
+            CompletableFuture<Long> pendingLoser = loser;
+            try {
+                runCleanups(failure, () -> {
+                    if (pendingLoser != null && !pendingLoser.isDone()) {
+                        pendingLoser.get(30, TimeUnit.SECONDS);
+                    }
+                });
+            } finally {
+                executor.shutdownNow();
+                try {
+                    terminated = executor.awaitTermination(10, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
                 }
-            });
-
-            awaitLoserBlockedOnTheLabelIndex();
-            winner.commit();
-
-            assertEquals(winnerRunId, loser.get(30, TimeUnit.SECONDS),
-                    "both sessions resolve to the winner's run");
+            }
         }
+        assertTrue(terminated, "the losing resolve finished");
 
         assertEquals(1, dsl.fetchCount(MIGRATION_RUN, MIGRATION_RUN.LABEL.eq(label)),
                 "exactly one run exists for the label");

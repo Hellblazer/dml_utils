@@ -1371,9 +1371,61 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         }
         try {
             call.get(15, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            call.cancel(true);
         } catch (Exception ignored) {
+            if (label != null) {
+                try {
+                    io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines.cancelMigrationRun(
+                            dsl.configuration(), label);
+                } catch (RuntimeException ignoredCancel) {
+                    // Best effort cleanup.
+                }
+            }
             call.cancel(true);
         }
+    }
+
+    /**
+     * Runs every cleanup action even when one fails. A cleanup failure is
+     * suppressed on the primary test failure when there is one; otherwise the
+     * first cleanup failure is thrown with later failures suppressed.
+     *
+     * @param primaryFailure the failure already being unwound, or null
+     * @param cleanups       the cleanup actions
+     * @throws Exception if a cleanup fails and there is no primary failure
+     */
+    protected static void runCleanups(Throwable primaryFailure, CleanupAction... cleanups)
+            throws Exception {
+        Throwable firstCleanupFailure = null;
+        for (CleanupAction cleanup : cleanups) {
+            try {
+                cleanup.run();
+            } catch (Exception | Error cleanupFailure) {
+                if (primaryFailure != null) {
+                    primaryFailure.addSuppressed(cleanupFailure);
+                } else if (firstCleanupFailure == null) {
+                    firstCleanupFailure = cleanupFailure;
+                } else {
+                    firstCleanupFailure.addSuppressed(cleanupFailure);
+                }
+            }
+        }
+        if (primaryFailure == null && firstCleanupFailure != null) {
+            if (firstCleanupFailure instanceof Exception exception) {
+                throw exception;
+            }
+            throw (Error) firstCleanupFailure;
+        }
+    }
+
+    /**
+     * A cleanup action that may throw a checked exception.
+     */
+    @FunctionalInterface
+    protected interface CleanupAction {
+        void run() throws Exception;
     }
 
     /**

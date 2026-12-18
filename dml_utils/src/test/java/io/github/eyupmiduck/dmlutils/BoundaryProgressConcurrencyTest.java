@@ -16,7 +16,9 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRunWorkerProgress.MIGRATION_RUN_WORKER_PROGRESS;
@@ -373,6 +375,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
 
             int reconcilerPid = backendPid(reconciler);
             CompletableFuture<Void> reconcile = null;
+            Throwable failure = null;
             try {
                 reconcile = CompletableFuture.runAsync(() ->
                         io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
@@ -383,7 +386,12 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
                 while (System.nanoTime() < deadline) {
                     if (reconcile.isDone()) {
-                        reconcile.get();
+                        try {
+                            reconcile.get();
+                        } catch (ExecutionException failureCause) {
+                            fail("reconciliation failed before the worker committed: "
+                                    + failureCause.getCause(), failureCause.getCause());
+                        }
                         fail("reconciliation finished before the worker committed");
                     }
                     Boolean waiting = dsl.fetchOne("""
@@ -403,15 +411,42 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
                         "reconciliation must wait for the in-flight worker shard lock");
                 worker.commit();
                 reconcile.get(30, TimeUnit.SECONDS);
+            } catch (Exception | Error error) {
+                failure = error;
+                throw error;
             } finally {
-                if (!worker.getAutoCommit()) {
-                    worker.rollback();
-                }
-                if (reconcile != null && !reconcile.isDone()) {
-                    try {
-                        reconcile.get(5, TimeUnit.SECONDS);
-                    } catch (Exception ignored) {
-                        // Preserve the primary test failure.
+                try {
+                    if (!worker.getAutoCommit()) {
+                        worker.rollback();
+                    }
+                } catch (Exception | Error rollbackError) {
+                    if (failure != null) {
+                        failure.addSuppressed(rollbackError);
+                    } else {
+                        throw rollbackError;
+                    }
+                } finally {
+                    if (reconcile != null && !reconcile.isDone()) {
+                        try {
+                            reconcile.get(30, TimeUnit.SECONDS);
+                        } catch (TimeoutException timeout) {
+                            cancelBackend(reconcilerPid);
+                            try {
+                                reconcile.get(10, TimeUnit.SECONDS);
+                            } catch (Exception | Error cleanupError) {
+                                if (failure != null) {
+                                    failure.addSuppressed(cleanupError);
+                                } else {
+                                    throw cleanupError;
+                                }
+                            }
+                        } catch (Exception | Error cleanupError) {
+                            if (failure != null) {
+                                failure.addSuppressed(cleanupError);
+                            } else {
+                                throw cleanupError;
+                            }
+                        }
                     }
                 }
             }

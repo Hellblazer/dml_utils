@@ -606,7 +606,12 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
             long runId = awaitRun(label);
             Set<String> names = new HashSet<>();
             int maxConcurrent = 0;
+            boolean sampled = false;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             while (!run.isDone()) {
+                if (System.nanoTime() > deadline) {
+                    fail("run " + runId + " did not finish while being observed");
+                }
                 List<String> active = dsl.fetch(
                                 "SELECT application_name FROM pg_catalog.pg_stat_activity"
                                         + " WHERE backend_type = 'pg_background'"
@@ -616,9 +621,16 @@ class RunMigrationChunksWorkerPoolTest extends PostgresTestBase {
                         .map(row -> row.get(0, String.class));
                 names.addAll(active);
                 maxConcurrent = Math.max(maxConcurrent, active.size());
+                sampled = true;
                 Thread.sleep(10);
             }
             run.get(30, TimeUnit.SECONDS);
+            if (!sampled) {
+                fail("run " + runId + " finished before any worker could be sampled");
+            }
+            if (names.isEmpty()) {
+                fail("no worker of run " + runId + " was observed");
+            }
             return new PoolObservation(Set.copyOf(names), maxConcurrent);
         } finally {
             cleanUpRunCall(label, run);
