@@ -29,10 +29,11 @@ run_build() {
 }
 
 report_failure() {
-    if grep -q 'HTTP Status: 409' "$maven_retry_log"; then
+    if grep -Eqi 'status code: 409|HTTP Status: 409|Conflict \(409\)' "$maven_retry_log"; then
         printf '\nA package version already exists; GitHub Packages cannot replace it.\n' >&2
         printf 'Delete the partial version or release a new version.\n' >&2
     fi
 }
 
+maven_retry_require_github_settings_env
 maven_retry_run release "$@"

@@ -34,9 +34,43 @@
 # The repository root is resolved from this file, so the entry points work from
 # any directory and always build the whole reactor (not just one module POM).
 
-# Repo root and log are globals: run_build and report_failure read them.
+# Repo root, log and chained EXIT handler are globals: the EXIT cleanup and
+# report_failure read them.
 repo_root=""
 maven_retry_log=""
+maven_retry_previous_exit_trap=""
+
+# Remove the attempt log while preserving any EXIT trap the entry point had
+# installed before calling maven_retry_run, so its cleanup still runs.
+maven_retry_cleanup() {
+    local exit_status=$?
+    if [ -n "${maven_retry_log:-}" ]; then
+        rm -f -- "$maven_retry_log" || true
+    fi
+    if [ -n "$maven_retry_previous_exit_trap" ] \
+        && [ "$maven_retry_previous_exit_trap" != "''" ]; then
+        eval "$maven_retry_previous_exit_trap" || true
+    fi
+    return "$exit_status"
+}
+
+# Fail fast when settings.xml's GitHub Packages credentials are missing instead
+# of letting Maven resolve ${env.GITHUB_ACTOR}/${env.GITHUB_TOKEN} to literals
+# and fail with an opaque 401. Both must be exported by the caller.
+maven_retry_require_github_settings_env() {
+    local missing=""
+    if [ -z "${GITHUB_ACTOR:-}" ]; then
+        missing="GITHUB_ACTOR"
+    fi
+    if [ -z "${GITHUB_TOKEN:-}" ]; then
+        missing="${missing:+$missing, }GITHUB_TOKEN"
+    fi
+    if [ -n "$missing" ]; then
+        printf 'maven_retry: %s must be set and exported for .github/scripts/settings.xml\n' \
+            "$missing" >&2
+        exit 1
+    fi
+}
 
 # Run one attempt, teeing it to the shared log. Return Maven's status, not the
 # pipeline's: with pipefail a tee failure (disk full, SIGPIPE on the CI log
@@ -49,6 +83,10 @@ maven_retry_attempt() {
 }
 
 maven_retry_run() {
+    if [ "$#" -lt 1 ] || [ -z "$1" ]; then
+        printf 'maven_retry_run: LABEL argument is required\n' >&2
+        exit 1
+    fi
     local label="$1"
     shift
 
@@ -59,8 +97,21 @@ maven_retry_run() {
 
     repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
     cd "$repo_root" || exit 1
-    maven_retry_log="$(mktemp)"
-    trap 'rm -f "$maven_retry_log"' EXIT
+    if ! maven_retry_log="$(mktemp)"; then
+        printf 'maven_retry_run: cannot create the Maven attempt log\n' >&2
+        exit 1
+    fi
+
+    # Capture and chain any EXIT handler installed before this call instead of
+    # silently overwriting it.
+    local previous_trap
+    previous_trap="$(trap -p EXIT)"
+    if [ -n "$previous_trap" ]; then
+        previous_trap="${previous_trap#trap -- }"
+        previous_trap="${previous_trap% EXIT}"
+    fi
+    maven_retry_previous_exit_trap="$previous_trap"
+    trap maven_retry_cleanup EXIT
 
     local maven_status
     if maven_retry_attempt "$@"; then

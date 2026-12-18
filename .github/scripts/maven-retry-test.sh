@@ -8,6 +8,10 @@
 # Run: bash .github/scripts/maven-retry-test.sh
 set -euo pipefail
 
+# The entry points validate settings.xml's credentials before invoking Maven.
+export GITHUB_ACTOR=test-actor
+export GITHUB_TOKEN=test-token
+
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -301,6 +305,64 @@ run "$dir" maven-release-retry.sh
 assert_status 5 "release: transient then 409 propagates the final status"
 assert_calls "$dir" 2 "release: transient then 409 retries once"
 assert_contains "A package version already exists" "release: transient then 409 still explains 409"
+
+# 12. Missing settings.xml credentials fail fast before Maven is invoked.
+dir="$(make_repo missing-token)"
+GITHUB_TOKEN= run "$dir" maven-verify-retry.sh
+assert_status 1 "verify: missing GITHUB_TOKEN fails fast"
+assert_calls "$dir" 0 "verify: missing GITHUB_TOKEN does not run Maven"
+assert_contains "GITHUB_TOKEN" "verify: missing GITHUB_TOKEN names the variable"
+
+dir="$(make_repo missing-actor)"
+GITHUB_ACTOR= run "$dir" maven-release-retry.sh
+assert_status 1 "release: missing GITHUB_ACTOR fails fast"
+assert_calls "$dir" 0 "release: missing GITHUB_ACTOR does not run Maven"
+assert_contains "GITHUB_ACTOR" "release: missing GITHUB_ACTOR names the variable"
+
+# 13. Failure to create the attempt log fails fast.
+dir="$(make_repo no-temp-log)"
+TMPDIR="$work/does-not-exist" run "$dir" maven-verify-retry.sh
+assert_status 1 "harness: mktemp failure fails fast"
+assert_calls "$dir" 0 "harness: mktemp failure does not run Maven"
+assert_contains "cannot create the Maven attempt log" "harness: mktemp failure explains the cause"
+
+# 14. A missing LABEL argument is rejected with an actionable message.
+dir="$(make_repo missing-label)"
+cat > "$dir/.github/scripts/missing-label.sh" <<'EOS'
+#!/usr/bin/env bash
+set -euo pipefail
+. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/maven-retry-lib.sh"
+run_build() { :; }
+maven_retry_run
+EOS
+chmod +x "$dir/.github/scripts/missing-label.sh"
+run "$dir" missing-label.sh
+assert_status 1 "harness: missing LABEL argument fails fast"
+assert_contains "LABEL argument is required" "harness: missing LABEL argument explains the cause"
+
+# 15. A previously installed EXIT trap still runs after the harness cleanup.
+dir="$(make_repo exit-trap)"
+cat > "$dir/.github/scripts/exit-trap.sh" <<'EOS'
+#!/usr/bin/env bash
+set -euo pipefail
+trap 'printf "entry point EXIT trap ran\n"' EXIT
+. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/maven-retry-lib.sh"
+run_build() { "$repo_root/mvnw" --batch-mode clean verify "$@"; }
+maven_retry_run build "$@"
+EOS
+chmod +x "$dir/.github/scripts/exit-trap.sh"
+run "$dir" exit-trap.sh
+assert_status 0 "harness: a prior EXIT trap keeps the run successful"
+assert_calls "$dir" 1 "harness: a prior EXIT trap still runs Maven once"
+assert_contains "entry point EXIT trap ran" "harness: a prior EXIT trap is chained"
+
+# 16. Maven resolver's own 409 wording triggers the release diagnostic too.
+dir="$(make_repo release-resolver-409)"
+attempt_status "$dir" 1 6
+attempt_output "$dir" 1 "Failed to deploy artifacts: status code: 409, reason phrase: Conflict (409)"
+run "$dir" maven-release-retry.sh
+assert_status 6 "release: resolver 409 propagates the status"
+assert_contains "A package version already exists" "release: resolver 409 explains the immutable version"
 
 if [ "$failures" -ne 0 ]; then
     printf '\n%d check(s) failed, %d passed\n' "$failures" "$checks" >&2

@@ -5,7 +5,9 @@
      CI, so every server entry must live here. The reusable workflows need a
      `github` server for liquibase-validation, and ddl_utils lives in its own
      Packages repository, so it needs a second entry. Both use the workflow's
-     GITHUB_ACTOR/GITHUB_TOKEN. -->
+     GITHUB_ACTOR/GITHUB_TOKEN, which must be set and exported before Maven
+     runs; maven-verify-retry.sh and maven-release-retry.sh fail fast when
+     either is missing so Maven never sends the literal ${env.*} placeholder. -->
 <settings xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xmlns="http://maven.apache.org/SETTINGS/1.0.0"
           xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
