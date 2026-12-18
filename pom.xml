@@ -142,13 +142,19 @@
             <!-- Testcontainers depends on slf4j-api but no binding is on the
                  test classpath, so SLF4J warns and falls back to NOP. Bridge it
                  to java.util.logging, which Liquibase already logs through, so
-                 there is one backend. Must match the slf4j-api version
-                 Testcontainers pulls (a 2.x binding cannot load under 1.7). -->
+                 there is one backend. Manage the API and binding together at
+                 the same version so they cannot drift through Testcontainers
+                 transitives (a 2.x binding cannot load under 1.7); the module
+                 declares the binding's test scope. -->
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>${slf4j.version}</version>
+            </dependency>
             <dependency>
                 <groupId>org.slf4j</groupId>
                 <artifactId>slf4j-jdk14</artifactId>
                 <version>${slf4j.version}</version>
-                <scope>test</scope>
             </dependency>
         </dependencies>
     </dependencyManagement>
