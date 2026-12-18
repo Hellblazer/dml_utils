@@ -9,31 +9,29 @@
 # rules for this subtree (.env.*, *.pem, *.key, *.log, __pycache__, ...), so a
 # stray secret or generated file in a snapshot would be staged by default.
 #
-# The artifact allowlist below must be extended in lockstep when the published
-# names or set change (BENCH_CSV, BENCH_REPORT and the report/chart formats);
-# anything outside it deliberately stays ignored, so a missing file in
+# The shared artifact allowlist below must be extended in lockstep when the
+# published names or set change (BENCH_CSV, BENCH_REPORT, BENCH_STATS_CSV and
+# the report/chart formats); smoke.sh asserts the configured names are not
+# ignored. Anything outside it deliberately stays ignored, so a missing file in
 # `git status` means the allowlist is stale rather than the file being lost.
 !lhorner_laptop_oct_2026/
 !lhorner_laptop_oct_2026/**/
-!lhorner_laptop_oct_2026/**/benchmark.csv
-!lhorner_laptop_oct_2026/**/dataset.txt
-!lhorner_laptop_oct_2026/**/hardware.txt
-!lhorner_laptop_oct_2026/**/postgres-settings.txt
-!lhorner_laptop_oct_2026/**/report.md
-!lhorner_laptop_oct_2026/**/report-*.svg
-!lhorner_laptop_oct_2026/strategy-comparison.md
 !lhorner_laptop_dec_2026/
 !lhorner_laptop_dec_2026/**/
-!lhorner_laptop_dec_2026/**/benchmark.csv
-!lhorner_laptop_dec_2026/**/benchmark-stats.csv
-!lhorner_laptop_dec_2026/**/dataset.txt
-!lhorner_laptop_dec_2026/**/hardware.txt
-!lhorner_laptop_dec_2026/**/postgres-settings.txt
+
+# Shared artifact allowlist, matched at any depth inside the re-included
+# snapshot directories above.
+!lhorner_laptop_*/**/benchmark.csv
+!lhorner_laptop_*/**/benchmark-stats.csv
+!lhorner_laptop_*/**/dataset.txt
+!lhorner_laptop_*/**/hardware.txt
+!lhorner_laptop_*/**/postgres-settings.txt
+!lhorner_laptop_*/**/report.md
+!lhorner_laptop_*/**/report-*.svg
+
+# Snapshot-specific analysis notes.
+!lhorner_laptop_oct_2026/strategy-comparison.md
+!lhorner_laptop_dec_2026/*.md
 !lhorner_laptop_dec_2026/**/fixed-overhead.md
 !lhorner_laptop_dec_2026/**/after.md
 !lhorner_laptop_dec_2026/**/worker-progress-shards.md
-!lhorner_laptop_dec_2026/**/report.md
-!lhorner_laptop_dec_2026/**/report-*.svg
-!lhorner_laptop_dec_2026/dml-3pz.md
-!lhorner_laptop_dec_2026/sql-dedup.md
-!lhorner_laptop_dec_2026/synchronous-commit.md

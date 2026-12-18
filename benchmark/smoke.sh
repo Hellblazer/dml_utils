@@ -54,11 +54,28 @@ BENCH_PARTITIONED_LEAVES=3
 # resources, so two concurrent smoke runs cannot delete or append to each
 # other's CSVs/report; the assertions derive every path from this variable.
 BENCH_RESULTS_DIR="results/smoke_$suffix"
+BENCH_CSV=benchmark.csv
 BENCH_REPORT=report.md
+BENCH_STATS_CSV=benchmark-stats.csv
 export BENCH_IGNORE_LOCAL_CONFIG BENCH_CONTAINER BENCH_VOLUME BENCH_NETWORK \
     BENCH_HOST_PORT BENCH_ROWS BENCH_PK_COLUMNS BENCH_CHUNK_SIZE \
     BENCH_THREADS_FROM BENCH_THREADS_TO BENCH_RUNS BENCH_WARMUP_RUNS \
-    BENCH_PARTITIONED_LEAVES BENCH_RESULTS_DIR BENCH_REPORT
+    BENCH_PARTITIONED_LEAVES BENCH_RESULTS_DIR BENCH_CSV BENCH_REPORT \
+    BENCH_STATS_CSV
+
+# The published artifact allowlist in results/.gitignore must stay in lockstep
+# with config.env's output names, so a rename cannot silently leave new reports
+# untracked.
+if command -v git >/dev/null 2>&1 \
+    && git -C "$here/.." rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    for _artifact in "$BENCH_CSV" "$BENCH_REPORT" "$BENCH_STATS_CSV"; do
+        if git -C "$here/.." check-ignore -q \
+            "benchmark/results/lhorner_laptop_dec_2026/$_artifact"; then
+            echo "results/.gitignore ignores published benchmark artifact $_artifact" >&2
+            exit 1
+        fi
+    done
+fi
 
 cleanup() {
     status=$?
