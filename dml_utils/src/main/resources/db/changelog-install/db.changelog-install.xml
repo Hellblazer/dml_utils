@@ -2,7 +2,7 @@
 <databaseChangeLog
         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
-        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-5.0.xsd">
 
     <!-- Install changelog for the test suite and the jOOQ code generator only.
          The production master (db.changelog-master.xml) assumes ddl_utils is
@@ -18,6 +18,20 @@
          dml_utils_owner (not superuser) and creates the role as admin before
          applying this changelog, so the guard makes this a no-op there. -->
     <changeSet id="install-create-ddl-utils-caller" author="lee.horner" dbms="postgresql">
+        <preConditions onFail="HALT" onError="HALT"
+                       onFailMessage="install-create-ddl-utils-caller needs a superuser (to create ddl_utils_caller) or a pre-created ddl_utils_caller role">
+            <sqlCheck expectedResult="1">
+                SELECT CASE
+                           WHEN (SELECT rolsuper
+                                 FROM pg_catalog.pg_roles
+                                 WHERE rolname = current_user) THEN 1
+                           WHEN EXISTS (SELECT 1
+                                        FROM pg_catalog.pg_roles
+                                        WHERE rolname = 'ddl_utils_caller') THEN 1
+                           ELSE 0
+                           END
+            </sqlCheck>
+        </preConditions>
         <sqlFile path="sql/install-create-ddl-utils-caller.sql"
                  relativeToChangelogFile="true" splitStatements="false"/>
     </changeSet>

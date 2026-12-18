@@ -1,0 +1,1 @@
+-- The recovery changeset only drops an invalid leftover index; no inverse is needed.
