@@ -52,7 +52,7 @@
         <slf4j.version>2.0.20</slf4j.version>
         <postgresql.version>42.7.15</postgresql.version>
         <commons-compress.version>1.28.0</commons-compress.version>
-        <liquibase.version>5.0.4</liquibase.version>
+        <liquibase.version>5.0.5</liquibase.version>
         <jooq.version>3.21.10</jooq.version>
         <jakarta-xml-bind.version>4.0.6</jakarta-xml-bind.version>
         <testcontainers-jooq-codegen.version>0.0.5</testcontainers-jooq-codegen.version>
@@ -217,7 +217,7 @@
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
-                    <version>3.6.1</version>
+                    <version>3.7.0</version>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
