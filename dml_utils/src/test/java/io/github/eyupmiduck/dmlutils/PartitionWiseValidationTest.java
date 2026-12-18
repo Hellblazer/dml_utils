@@ -143,9 +143,12 @@ class PartitionWiseValidationTest extends PartitionTestBase {
         MigrationRunRecord failed = migrationRun(label);
         assertNull(failed.getCompletedAt(), "the run stays incomplete after a failed chunk");
         long completedBeforeResume = completedChunkStarts(runId);
-        assertTrue(completedBeforeResume > 0,
-                "earlier chunks should stay committed");
-        assertTrue(completedBeforeResume < failed.getTotalChunks().longValue());
+        assertTrue(completedBeforeResume < totalChunks(runId),
+                "the run must not have completed every chunk");
+        assertEquals(0L, dsl.fetchCount(TEST_PARTITIONED_RANGE,
+                        TEST_PARTITIONED_RANGE.PAYLOAD.ne("done")
+                                .and(TEST_PARTITIONED_RANGE.ID.lt(200L))),
+                "chunks before the revoked leaf should stay committed");
 
         run(PARTITIONED_RANGE, label, 1, ChunkingStrategy.primary_key, null);
 

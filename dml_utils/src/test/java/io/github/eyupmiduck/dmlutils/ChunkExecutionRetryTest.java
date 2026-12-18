@@ -156,6 +156,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
 
             assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label));
             run.get(10, TimeUnit.SECONDS);
+            OffsetDateTime returnedAt = dbClock();
 
             MigrationRunRecord paused = migrationRun(runId);
             assertNotNull(paused.getPausedAt(), "the run is paused");
@@ -166,7 +167,7 @@ class ChunkExecutionRetryTest extends PostgresTestBase {
             assertNotNull(interrupted.getRetryAfter(), "retry_after remains persisted");
             assertEquals(retryAfter, interrupted.getRetryAfter(),
                     "the persisted retry_after is the full backoff deadline");
-            assertTrue(dbClock().isBefore(retryAfter),
+            assertTrue(returnedAt.isBefore(retryAfter),
                     "the coordinator returned before the full backoff deadline");
 
             Routines.setMigrationRunRetries(dsl.configuration(), label, 3, 0);

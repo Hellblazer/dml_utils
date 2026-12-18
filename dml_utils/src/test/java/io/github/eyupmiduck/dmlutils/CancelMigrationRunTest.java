@@ -209,8 +209,13 @@ class CancelMigrationRunTest extends PostgresTestBase {
                     .forUpdate()
                     .execute();
 
-            assertEquals(runId, Routines.cancelMigrationRun(dsl.configuration(), label),
-                    "the cancel does not wait for the claimed boundary");
+            try (Connection caller = openTestConnection();
+                 Statement setting = caller.createStatement()) {
+                setting.execute("SET lock_timeout = '1s'");
+                DSLContext callerDsl = DSL.using(caller, SQLDialect.POSTGRES);
+                assertEquals(runId, Routines.cancelMigrationRun(callerDsl.configuration(), label),
+                        "the cancel does not wait for the claimed boundary");
+            }
 
             assertEquals(0, dsl.fetchCount(MIGRATION_BOUNDARY,
                             MIGRATION_BOUNDARY.RUN_ID.eq(runId)

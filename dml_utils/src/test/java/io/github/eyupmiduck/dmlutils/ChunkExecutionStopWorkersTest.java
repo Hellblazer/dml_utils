@@ -17,6 +17,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
@@ -246,7 +247,8 @@ class ChunkExecutionStopWorkersTest extends PostgresTestBase {
      * @throws InterruptedException if the wait is interrupted
      */
     private void awaitWorkerSleeping(long runId, int workerPid) throws InterruptedException {
-        for (int attempt = 0; attempt < 400; attempt++) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
             Boolean sleeping = dsl.fetchOne(
                             "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity"
                                     + " WHERE pid = ?"

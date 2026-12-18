@@ -914,25 +914,36 @@ class RunMigrationChunksTest extends PostgresTestBase {
     void aFailedChunkLeavesOtherThreadsCommittedAndTheRunIncomplete() {
         createSource(1, 2, 3, 4);
         String label = label("threads-error");
-        // The failing chunk waits briefly so the three slow siblings claim their
-        // boundaries before the failure latch is recorded; the siblings then sleep
-        // long enough that the failure wins the race deterministically.
-        dsl.execute("CREATE OR REPLACE FUNCTION public.dml_test_slow_fail(p_id bigint)"
-                + " RETURNS text LANGUAGE plpgsql AS $$ BEGIN"
-                + " PERFORM pg_catalog.pg_sleep(0.25); RETURN (p_id / 0)::text; END $$");
-        dsl.execute("CREATE OR REPLACE FUNCTION public.dml_test_slow_done(p_id bigint)"
-                + " RETURNS text LANGUAGE plpgsql AS $$ BEGIN"
-                + " PERFORM pg_catalog.pg_sleep(0.5); RETURN 'done'; END $$");
+        // The failing chunk waits until all three slow siblings have started
+        // (each increments the probe sequence before sleeping), so the failure
+        // latch and the three in-flight commits are deterministic; the 10s loop
+        // deadline is only a safety bound.
+        dsl.execute("DROP SEQUENCE IF EXISTS public.dml_test_slow_start_seq");
         String template =
                 "UPDATE <driving_table> SET payload ="
                         + " CASE WHEN id = 3 THEN public.dml_test_slow_fail(id)"
                         + " ELSE public.dml_test_slow_done(id) END"
                         + " WHERE <chunking_clause>";
         try {
+            dsl.execute("CREATE SEQUENCE public.dml_test_slow_start_seq");
+            dsl.execute("CREATE OR REPLACE FUNCTION public.dml_test_slow_done(p_id bigint)"
+                    + " RETURNS text LANGUAGE plpgsql AS $$ BEGIN"
+                    + " PERFORM pg_catalog.nextval('public.dml_test_slow_start_seq');"
+                    + " PERFORM pg_catalog.pg_sleep(0.5); RETURN 'done'; END $$");
+            dsl.execute("CREATE OR REPLACE FUNCTION public.dml_test_slow_fail(p_id bigint)"
+                    + " RETURNS text LANGUAGE plpgsql AS $$ DECLARE"
+                    + " l_deadline timestamptz := pg_catalog.clock_timestamp()"
+                    + " + interval '10 seconds'; BEGIN"
+                    + " WHILE pg_catalog.clock_timestamp() < l_deadline"
+                    + " AND COALESCE(pg_catalog.pg_sequence_last_value("
+                    + "'public.dml_test_slow_start_seq'::regclass), 0) < 3 LOOP"
+                    + " PERFORM pg_catalog.pg_sleep(0.02); END LOOP;"
+                    + " RETURN (p_id / 0)::text; END $$");
             assertSqlState("22012", () -> runWith(label, template, 1, 4, TEST_BIGINT));
         } finally {
             dsl.execute("DROP FUNCTION IF EXISTS public.dml_test_slow_fail(bigint)");
             dsl.execute("DROP FUNCTION IF EXISTS public.dml_test_slow_done(bigint)");
+            dsl.execute("DROP SEQUENCE IF EXISTS public.dml_test_slow_start_seq");
         }
 
         long runId = runId(label);
@@ -1318,8 +1329,13 @@ class RunMigrationChunksTest extends PostgresTestBase {
         assertFalse(runCompleted(runId), "a failed run must not be marked complete");
         // Chunk size 1 over 6 rows gives 6 chunks; without suppression the other
         // 5 would all be processed, so a count below 5 proves one was suppressed.
-        assertTrue(doneCount(TEST_BIGINT) < 5,
-                "a chunk after the failure should have been suppressed");
+        int done = doneCount(TEST_BIGINT);
+        assertTrue(done >= 2, "the chunks that ran before the failure should have committed; done="
+                + done);
+        assertTrue(done < 5,
+                "a chunk after the failure should have been suppressed; done=" + done);
+        assertFalse(boundaryCompleted(runId, 5),
+                "the final chunk stays unclaimed after the failure");
         assertTrue(dsl.fetchExists(MIGRATION_ERROR, MIGRATION_ERROR.RUN_ID.eq(runId)),
                 "the failed chunk should be recorded");
     }

@@ -47,12 +47,23 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
 
     /**
      * A packed-looking server may cap background workers below 16; exercise the
-     * requested thread count up to the live {@code max_worker_processes}.
+     * requested thread count up to the live {@code max_worker_processes}, failing
+     * loudly when the server cannot supply the required workers.
+     *
+     * @param requested the requested thread count
+     * @param minimum   the minimum worker count the test needs
+     * @return the usable thread count
      */
-    private int threadsUpTo(int requested) {
+    private int threadsUpTo(int requested, int minimum) {
         int max = dsl.fetchOne("SELECT current_setting('max_worker_processes')::int")
                 .get(0, Integer.class);
-        return Math.min(requested, max);
+        assertTrue(max >= minimum,
+                "the test server needs at least " + minimum + " background workers, has "
+                        + max);
+        int threads = Math.min(requested, max);
+        assertTrue(threads >= minimum,
+                "the test needs at least " + minimum + " threads, got " + threads);
+        return threads;
     }
 
     /**
@@ -209,7 +220,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
      */
     @Test
     void pausedMultiWorkerRunShardsAggregateToCompletedBoundaries() throws Exception {
-        int threads = threadsUpTo(4);
+        int threads = threadsUpTo(4, 2);
         int lockKey = java.util.concurrent.ThreadLocalRandom.current()
                 .nextInt(1, Integer.MAX_VALUE);
         dsl.execute("INSERT INTO dml_utils_fixtures.test_bigint (id)"
@@ -297,7 +308,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
      */
     @Test
     void failedRunLeavesConsistentProgressAndCleansUpShards() throws Exception {
-        int threads = threadsUpTo(4);
+        int threads = threadsUpTo(4, 2);
         dsl.execute("INSERT INTO dml_utils_fixtures.test_bigint (id)"
                 + " SELECT g FROM generate_series(1, 16) AS g");
         String template = "UPDATE <driving_table> SET payload = CASE"

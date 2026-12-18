@@ -14,6 +14,8 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
@@ -58,6 +60,34 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
         return startCallAsync(context -> Routines.runMigrationChunks(context.configuration(),
                 template, tableSchema, tableName, label, chunkSize, threads, "t",
                 ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
+    }
+
+    /**
+     * Starts a primary-key run on a dedicated executor thread so concurrent
+     * coordinators do not depend on the common ForkJoinPool parallelism.
+     *
+     * @param executor    the executor running the coordinator
+     * @param template    the chunk template
+     * @param tableSchema the driving schema
+     * @param tableName   the driving table
+     * @param label       the run label
+     * @param chunkSize   the chunk size
+     * @param threads     the thread count
+     * @return the asynchronous call
+     */
+    private CompletableFuture<Void> startRun(ExecutorService executor, String template,
+                                             String tableSchema, String tableName,
+                                             String label, int chunkSize, int threads) {
+        return CompletableFuture.runAsync(() -> {
+            try (Connection connection = openTestConnection()) {
+                Routines.runMigrationChunks(
+                        DSL.using(connection, SQLDialect.POSTGRES).configuration(),
+                        template, tableSchema, tableName, label, chunkSize, threads, "t",
+                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true);
+            } catch (SQLException error) {
+                throw new CompletionException(error);
+            }
+        }, executor);
     }
 
     /**
@@ -116,11 +146,13 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                 + " RETURNING id)"
                 + " SELECT public.ce_concurrency_slow(i.id) FROM inserted AS i";
 
-        CompletableFuture<Void> runA = startRun(templateA, schema(TEST_BIGINT),
-                name(TEST_BIGINT), labelA, 1, 2);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CompletableFuture<Void> runA = null;
         CompletableFuture<Void> runB = null;
         try {
-            runB = startRun(templateB, schema(TEST_TEXT),
+            runA = startRun(executor, templateA, schema(TEST_BIGINT),
+                    name(TEST_BIGINT), labelA, 1, 2);
+            runB = startRun(executor, templateB, schema(TEST_TEXT),
                     name(TEST_TEXT), labelB, 1, 2);
 
             long runAId = awaitRun(labelA);
@@ -137,7 +169,9 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
                 }
                 Thread.sleep(20);
             }
-            assertTrue(bothRunning, "both runs had workers active at the same time");
+            assertTrue(bothRunning, "both runs had workers active at the same time: "
+                    + "runA workers=" + activeWorkers(runAId) + " done=" + runA.isDone()
+                    + ", runB workers=" + activeWorkers(runBId) + " done=" + runB.isDone());
 
             runA.get(30, TimeUnit.SECONDS);
             runB.get(30, TimeUnit.SECONDS);
@@ -169,6 +203,7 @@ class ChunkExecutionConcurrencyTest extends PostgresTestBase {
         } finally {
             cleanUpRunCall(labelB, runB);
             cleanUpRunCall(labelA, runA);
+            executor.shutdownNow();
         }
     }
 

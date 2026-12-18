@@ -1,8 +1,13 @@
 package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
 import org.jooq.exception.DataAccessException;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
+
+import java.sql.Connection;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -153,24 +158,29 @@ class RenderBlockChunkSqlTest extends PostgresTestBase {
                 .execute();
         java.time.OffsetDateTime attempt = dsl.fetchOne(
                 "SELECT pg_catalog.clock_timestamp()").get(0, java.time.OffsetDateTime.class);
-        int coordinatorPid = dsl.fetchOne(
-                "SELECT pg_catalog.pg_backend_pid()").get(0, Integer.class);
-        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
-                .acquireMigrationRunProcessingLock(dsl.configuration(), runId);
-        try {
-            org.jooq.Record outcome = dsl.fetchOne(
-                    "SELECT has_error, sqlstate FROM public.pg_background_run(?::text)",
-                    "CALL dml_utils_lib.run_migration_worker("
-                            + "i_run_id => " + runId + ", "
-                            + "i_coordinator_pid => " + coordinatorPid + ", "
-                            + "i_attempt_started_at => '" + attempt + "'::timestamptz, "
-                            + "i_worker_no => 1)");
-            assertEquals(Boolean.TRUE, outcome.get("has_error", Boolean.class),
-                    "the worker rejects the tokenless blocks template");
-            assertEquals("22023", outcome.get("sqlstate", String.class));
-        } finally {
+        try (Connection launcherConnection = openTestConnection()) {
+            DSLContext launcher = DSL.using(launcherConnection, SQLDialect.POSTGRES);
+            launcher.execute("SET statement_timeout = '0'");
+            int coordinatorPid = launcher.fetchOne(
+                    "SELECT pg_catalog.pg_backend_pid()").get(0, Integer.class);
             io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
-                    .releaseMigrationRunProcessingLock(dsl.configuration(), runId);
+                    .acquireMigrationRunProcessingLock(launcher.configuration(), runId);
+            try {
+                org.jooq.Record outcome = launcher.fetchOne(
+                        "SELECT has_error, sqlstate FROM public.pg_background_run(?::text)",
+                        "CALL dml_utils_lib.run_migration_worker("
+                                + "i_run_id => " + runId + ", "
+                                + "i_coordinator_pid => " + coordinatorPid + ", "
+                                + "i_attempt_started_at => '" + attempt + "'::timestamptz, "
+                                + "i_worker_no => 1)");
+                assertEquals(Boolean.TRUE, outcome.get("has_error", Boolean.class),
+                        "the worker rejects the tokenless blocks template");
+                assertEquals("22023", outcome.get("sqlstate", String.class));
+            } finally {
+                io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines
+                        .releaseMigrationRunProcessingLock(launcher.configuration(), runId);
+            }
+        } finally {
             dsl.deleteFrom(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN)
                     .where(io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN.RUN_ID.eq(runId))
                     .execute();

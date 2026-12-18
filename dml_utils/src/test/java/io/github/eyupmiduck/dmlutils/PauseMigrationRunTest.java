@@ -14,6 +14,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.OffsetDateTime;
+import java.util.concurrent.TimeUnit;
 
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
@@ -279,6 +280,7 @@ class PauseMigrationRunTest extends PostgresTestBase {
             try (Statement setting = caller.createStatement()) {
                 setting.execute("SET lock_timeout = '1s'");
                 DSLContext callerDsl = DSL.using(caller, SQLDialect.POSTGRES);
+                long waitStartNanos = System.nanoTime();
                 assertSqlState("55P03", () -> {
                     switch (routine) {
                         case "pause_migration_run" -> Routines.pauseMigrationRun(callerDsl.configuration(), label);
@@ -286,6 +288,11 @@ class PauseMigrationRunTest extends PostgresTestBase {
                         default -> throw new IllegalArgumentException("unknown routine: " + routine);
                     }
                 });
+                long waitedMillis = TimeUnit.NANOSECONDS.toMillis(
+                        System.nanoTime() - waitStartNanos);
+                assertTrue(waitedMillis >= 900,
+                        () -> routine + " returned before waiting on the run row holder: "
+                                + waitedMillis + " ms");
             }
 
             holder.commit();

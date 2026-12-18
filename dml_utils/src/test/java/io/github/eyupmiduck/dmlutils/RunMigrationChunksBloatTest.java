@@ -166,8 +166,12 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
                 run.get(30, TimeUnit.SECONDS);
                 System.out.printf("partition-wise calculation: non-null xmin samples=%s null=%s%n",
                         xmins, nulls);
+                assertTrue(xmins.size() >= 10,
+                        "the coordinator was sampled across the leaf calculations: " + xmins
+                                + " (null samples=" + nulls + ")");
                 assertTrue(xmins.stream().distinct().count() > 1,
-                        "the coordinator xmin must advance between leaf calculations: " + xmins);
+                        "the coordinator xmin must advance between leaf calculations: " + xmins
+                                + " (null samples=" + nulls + ")");
             } catch (Exception | Error error) {
                 failure = error;
                 throw error;
@@ -299,7 +303,7 @@ class RunMigrationChunksBloatTest extends PostgresTestBase {
      */
     private int sample(int pid, List<String> xmins) {
         var row = dsl.fetchOne("SELECT backend_xmin::text FROM pg_catalog.pg_stat_activity"
-                + " WHERE pid = ? AND state = 'active'", pid);
+                + " WHERE pid = ?", pid);
         if (row == null) {
             return 0;
         }

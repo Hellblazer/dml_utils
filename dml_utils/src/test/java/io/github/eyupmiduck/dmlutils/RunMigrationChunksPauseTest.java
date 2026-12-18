@@ -60,7 +60,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
      */
     @Test
     void pausesAnInFlightRunAndLeavesItResumable() throws Exception {
-        seedBigint(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+        seedBigint(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
         String label = uniqueLabel("pause-in-flight");
 
         int lockKey = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, Integer.MAX_VALUE);
@@ -260,7 +260,7 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
      * @throws InterruptedException if the wait is interrupted
      */
     private long awaitChunkInFlight(String label, int lockKey) throws InterruptedException {
-        return awaitChunkInFlightAfter(label, 0, lockKey);
+        return awaitChunkInFlightAfter(label, 0, lockKey, true);
     }
 
     /**
@@ -275,6 +275,24 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
      */
     private long awaitChunkInFlightAfter(String label, int completedAtLeast, int lockKey)
             throws InterruptedException {
+        return awaitChunkInFlightAfter(label, completedAtLeast, lockKey, false);
+    }
+
+    /**
+     * Waits until at least {@code completedAtLeast} chunks have completed and a
+     * worker is running a chunk, proved by the advisory lock the slow template
+     * takes. When {@code requireNonFinal} is set, the observed in-flight chunk
+     * must not be the final chunk, so a pause cannot race with completion.
+     *
+     * @param label            the run label
+     * @param completedAtLeast the minimum completed chunk count
+     * @param requireNonFinal  whether the in-flight chunk must have a later chunk
+     * @return the run id
+     * @throws InterruptedException if the wait is interrupted
+     */
+    private long awaitChunkInFlightAfter(String label, int completedAtLeast, int lockKey,
+                                         boolean requireNonFinal)
+            throws InterruptedException {
         // Probe on an owner connection: pg_background workers launched by the
         // owner are only fully visible in pg_stat_activity to their own role, and
         // this ties the observation to this run's chunk worker instead of any
@@ -284,7 +302,9 @@ class RunMigrationChunksPauseTest extends PostgresTestBase {
             for (int attempt = 0; attempt < 200; attempt++) {
                 Long runId = probe.fetchValue(MIGRATION_RUN.RUN_ID,
                         MIGRATION_RUN.LABEL.eq(label));
-                if (runId != null && completedChunkStarts(runId) >= completedAtLeast) {
+                if (runId != null && completedChunkStarts(runId) >= completedAtLeast
+                        && (!requireNonFinal
+                        || completedChunkStarts(runId) < totalChunks(runId) - 1)) {
                     if (Boolean.TRUE.equals(probe.fetchOne(
                                     "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks AS l"
                                             + " JOIN pg_catalog.pg_stat_activity AS a ON a.pid = l.pid"
