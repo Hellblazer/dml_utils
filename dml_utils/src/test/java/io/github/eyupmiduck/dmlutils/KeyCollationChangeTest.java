@@ -63,7 +63,7 @@ class KeyCollationChangeTest extends PostgresTestBase {
                     failing, SCHEMA, PK_TABLE, label, 2, 1, "t",
                     ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000, true));
             long runId = runId(label);
-            assertNotNull(runId);
+            assertFalse(runCompleted(runId), "the failing chunk must leave the run incomplete");
             assertTrue(completedChunkStarts(runId) > 0,
                     "chunks before the failing row complete and commit");
             executeAsOwner("ALTER TABLE " + SCHEMA + "." + PK_TABLE

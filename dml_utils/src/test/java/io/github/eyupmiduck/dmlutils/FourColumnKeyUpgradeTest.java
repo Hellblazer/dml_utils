@@ -1,6 +1,7 @@
 package io.github.eyupmiduck.dmlutils;
 
 import io.github.eyupmiduck.changelogvalidator.testing.ChangelogTestSupport;
+import io.github.eyupmiduck.changelogvalidator.testing.TestResources;
 import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
 import liquibase.Liquibase;
 import liquibase.database.Database;
@@ -12,7 +13,13 @@ import org.jooq.SQLDialect;
 import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+import org.xml.sax.InputSource;
 
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.StringReader;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -45,18 +52,32 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
             "013-validate-four-column-ordered-key-check",
             "014-validate-four-column-primary-key-check");
 
-    private static String threeColumnCheck(String prefix) {
-        return prefix + "_columns IS NULL"
-                + " OR (pg_catalog.cardinality(" + prefix + "_columns) BETWEEN 1 AND 3"
-                + " AND pg_catalog.cardinality(" + prefix + "_kinds)"
-                + "     = pg_catalog.cardinality(" + prefix + "_columns)"
-                + " AND CASE WHEN pg_catalog.array_ndims(" + prefix + "_columns) = 1"
-                + "     THEN pg_catalog.array_position(" + prefix + "_columns, NULL::name) IS NULL"
-                + "     ELSE FALSE END"
-                + " AND CASE WHEN pg_catalog.array_ndims(" + prefix + "_kinds) = 1"
-                + "     THEN pg_catalog.array_position(" + prefix + "_kinds, NULL::text) IS NULL"
-                + "     ELSE FALSE END"
-                + " AND " + prefix + "_kinds <@ ARRAY ['bigint', 'text', 'uuid', 'timestamptz', 'bytea']::text[])";
+    /**
+     * Reads a Liquibase property from the production changes changelog, undoing
+     * the XML escaping and the doubled quotes needed when Liquibase substitutes
+     * it inside a SQL string literal.
+     *
+     * @param name the property name
+     * @return the expression text
+     * @throws Exception if the changelog cannot be read or the property is missing
+     */
+    private static String changelogProperty(String name) throws Exception {
+        Document document = DocumentBuilderFactory.newInstance()
+                .newDocumentBuilder()
+                .parse(new InputSource(new StringReader(
+                        TestResources.read("db/changelog/changes/changes.xml"))));
+        NodeList properties = document.getElementsByTagName("property");
+        for (int i = 0; i < properties.getLength(); i++) {
+            Element property = (Element) properties.item(i);
+            if (name.equals(property.getAttribute("name"))) {
+                return property.getAttribute("value").replace("''", "'");
+            }
+        }
+        throw new IllegalStateException("changes.xml has no property named " + name);
+    }
+
+    private static String threeColumnCheck(String prefix) throws Exception {
+        return changelogProperty(prefix + "_shape_check_expression");
     }
 
     private static String tracking() {
@@ -80,7 +101,7 @@ class FourColumnKeyUpgradeTest extends PostgresTestBase {
      * Puts the database back in the state before 012: the three-column checks, and
      * no record that 012 to 014 ran.
      */
-    private static void restoreThreeColumnState(Connection owner) throws SQLException {
+    private static void restoreThreeColumnState(Connection owner) throws Exception {
         try (Statement statement = owner.createStatement()) {
             for (String[] check : new String[][]{{ORDERED_CHECK, "ordered_key"},
                     {PRIMARY_CHECK, "primary_key"}}) {

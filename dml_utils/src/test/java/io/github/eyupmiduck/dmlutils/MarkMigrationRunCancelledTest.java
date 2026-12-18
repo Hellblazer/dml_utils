@@ -135,7 +135,7 @@ class MarkMigrationRunCancelledTest extends PostgresTestBase {
      */
     @Test
     void toleratesAMissingRun() {
-        Routines.markMigrationRunCancelled(dsl.configuration(), -1L);
+        assertDoesNotThrow(() -> Routines.markMigrationRunCancelled(dsl.configuration(), -1L));
     }
 
 

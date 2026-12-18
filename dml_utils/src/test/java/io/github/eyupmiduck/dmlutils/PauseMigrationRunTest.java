@@ -37,8 +37,7 @@ class PauseMigrationRunTest extends PostgresTestBase {
      */
     @BeforeEach
     void resetFixtures() {
-        dsl.deleteFrom(MIGRATION_RUN).execute();
-        dsl.truncate(TEST_BIGINT).execute();
+        resetRunsAndBigint();
     }
 
     /**
@@ -226,9 +225,9 @@ class PauseMigrationRunTest extends PostgresTestBase {
     void pauseWaitsForTheRunRowEvenWhenAlreadyPaused() throws Exception {
         seedBigint(1, 2, 3);
         String label = uniqueLabel("pause-locked");
-        Long runId = populateSingleRelation(label, TEMPLATE, 2);
-        assertNotNull(runId);
-        assertNotNull(Routines.pauseMigrationRun(dsl.configuration(), label));
+        long runId = populateSingleRelation(label, TEMPLATE, 2);
+        assertEquals(runId, Routines.pauseMigrationRun(dsl.configuration(), label),
+                "the initial pause returns the run id");
 
         assertCallWaitsForTheRunRow(label, "pause_migration_run");
 
@@ -246,8 +245,7 @@ class PauseMigrationRunTest extends PostgresTestBase {
     void resumeWaitsForTheRunRowEvenWhenNotPaused() throws Exception {
         seedBigint(1, 2, 3);
         String label = uniqueLabel("resume-locked");
-        Long runId = populateSingleRelation(label, TEMPLATE, 2);
-        assertNotNull(runId);
+        long runId = populateSingleRelation(label, TEMPLATE, 2);
 
         assertCallWaitsForTheRunRow(label, "resume_migration_run");
 

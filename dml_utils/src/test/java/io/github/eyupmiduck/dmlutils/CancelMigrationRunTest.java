@@ -37,8 +37,7 @@ class CancelMigrationRunTest extends PostgresTestBase {
      */
     @BeforeEach
     void resetFixtures() {
-        dsl.deleteFrom(MIGRATION_RUN).execute();
-        dsl.truncate(TEST_BIGINT).execute();
+        resetRunsAndBigint();
     }
 
     /**

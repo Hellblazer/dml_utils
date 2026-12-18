@@ -170,8 +170,7 @@ class BoundaryProgressConcurrencyTest extends PostgresTestBase {
                 + " SET payload = (SELECT 'done' FROM pg_sleep(0.01))"
                 + " WHERE <chunking_clause>";
         for (int threads : threadCounts) {
-            dsl.deleteFrom(MIGRATION_RUN).execute();
-            dsl.truncate(TEST_BIGINT).execute();
+            resetRunsAndBigint();
             dsl.execute("INSERT INTO dml_utils_fixtures.test_bigint (id)"
                     + " SELECT g FROM generate_series(1, 64) AS g");
             String label = uniqueLabel("threads-" + threads);

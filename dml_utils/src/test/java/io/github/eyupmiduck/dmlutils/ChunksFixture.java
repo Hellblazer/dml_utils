@@ -81,15 +81,27 @@ final class ChunksFixture {
         dsl.execute("INSERT INTO " + SCHEMA + "." + table
                 + " (tenant_id, collection, chash, embedding_model)"
                 + " SELECT t, c, h.chash, m"
-                + " FROM pg_catalog.unnest(ARRAY['m1', 'm2']) AS m,"
-                + "      pg_catalog.unnest(ARRAY['t0', 't1', 't2']) AS t,"
-                + "      pg_catalog.unnest(ARRAY['a', 'b']) AS c,"
+                + " FROM pg_catalog.unnest(ARRAY" + sqlList(MODELS) + ") AS m,"
+                + "      pg_catalog.unnest(ARRAY" + sqlList(TENANTS) + ") AS t,"
+                + "      pg_catalog.unnest(ARRAY" + sqlList(COLLECTIONS) + ") AS c,"
                 + "      (SELECT pg_catalog.decode(pg_catalog.md5(g::text)"
                 + "                                || pg_catalog.md5(g::text || 'x'), 'hex') AS chash"
                 + "       FROM pg_catalog.generate_series(1, 20) AS g"
                 + "       UNION ALL SELECT pg_catalog.decode(e, 'hex')"
                 + "                 FROM pg_catalog.unnest(ARRAY['', '00', '00ff', 'ff', 'ffff']) AS e)"
                 + "      AS h");
+    }
+
+    /**
+     * Formats string values as a SQL array literal.
+     *
+     * @param values the string values
+     * @return the array literal, for example {@code ['a', 'b']}
+     */
+    private static String sqlList(List<String> values) {
+        return values.stream()
+                .map(value -> "'" + value.replace("'", "''") + "'")
+                .collect(java.util.stream.Collectors.joining(", ", "[", "]"));
     }
 
     /**

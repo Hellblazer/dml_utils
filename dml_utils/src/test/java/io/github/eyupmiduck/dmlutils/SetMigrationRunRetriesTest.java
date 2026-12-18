@@ -177,10 +177,9 @@ class SetMigrationRunRetriesTest extends PostgresTestBase {
      * Creates the run and its boundaries without processing any chunk.
      *
      * @param label the run label
-     * @return the new run id
      */
-    private Long populate(String label) {
-        return io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
+    private void populate(String label) {
+        io.github.eyupmiduck.dmlutils.jooq.dml_utils_lib.Routines.populateMigrationBoundaries(
                 dsl.configuration(), schema(TEST_BIGINT), name(TEST_BIGINT), label,
                 TEMPLATE, 1, 1, ChunkingStrategy.primary_key, "t", 0, null, false,
                 RETRIES, RETRY_BACKOFF_MS, true);

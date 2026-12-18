@@ -125,7 +125,8 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
             .callerRole("dml_utils_caller")
             .routineRollbackDirectories(
                     "db/changelog/changes/functions-rollback",
-                    "db/changelog/changes/procedures-rollback")
+                    "db/changelog/changes/procedures-rollback",
+                    "db/changelog/changes/rollback")
             .triggerRollbackDirectories("db/changelog/changes/triggers-rollback")
             .roundTripSchemas("dml_utils", "dml_utils_lib", "dml_utils_data",
                     "dml_utils_fixtures", "ddl_utils", "ddl_utils_lib")
