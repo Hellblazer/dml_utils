@@ -29,10 +29,10 @@ BEGIN
             USING ERRCODE = '22023';
     END IF;
 
-    -- Fast paths mirror render_block_chunk_sql: simple templates and templates
-    -- whose only lexical constructs are ordinary double-quoted identifiers avoid
-    -- the lexical scanner; everything else runs replace_sql_code_tokens (and
-    -- mask_sql_non_code) once here instead of once per chunk.
+    -- Fast paths avoid the lexical scanner for simple templates and templates
+    -- whose only lexical constructs are ordinary double-quoted identifiers;
+    -- everything else runs replace_sql_code_tokens (and mask_sql_non_code) once
+    -- here instead of once per chunk.
     IF pg_catalog.strpos(i_sql_text, '''') = 0
         AND pg_catalog.strpos(i_sql_text, '$') = 0
         AND pg_catalog.strpos(i_sql_text, '--') = 0
@@ -92,5 +92,6 @@ COMMENT ON FUNCTION dml_utils_lib.prepare_block_chunk_sql_render IS
         'per worker, preserving tokens inside comments, literals, quoted '
         'identifiers and dollar-quoted bodies. Rejects a reserved substitution '
         'character in the template with 22023. The caller validates the template '
-        'with assert_chunking_template; render_prepared_block_chunk_sql expands '
+        '(including placeholder presence) with assert_chunking_template; '
+        'render_prepared_block_chunk_sql expands '
         'the sentinels per chunk against a concrete table and ctid range.';

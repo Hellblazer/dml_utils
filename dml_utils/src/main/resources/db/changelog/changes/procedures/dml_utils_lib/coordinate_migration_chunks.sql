@@ -362,8 +362,9 @@ BEGIN
                         l_phase := 'supervise';
                     END IF;
 
-                WHEN 'supervise' THEN -- Poll cancellation/pause at most every 100 ms while waiting for
-                -- workers. On cancel go to the cancel step; a pause stops new
+                WHEN 'supervise' THEN -- Re-check cancellation/pause at most every 100 ms when a
+                -- wait returns; a longer i_poll_timeout_ms can delay this check by
+                -- up to that timeout. On cancel go to the cancel step; a pause stops new
                 -- claims in the workers themselves and is handled once the
                 -- in-flight workers have drained.
                     IF l_last_state_check IS NULL

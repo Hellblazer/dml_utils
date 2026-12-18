@@ -64,5 +64,5 @@ COMMENT ON FUNCTION dml_utils_lib.assert_partitioned_ordered_key_child_indexes I
     'Validates the supplied parent index, then walks the storage leaves of a '
         'partition-wise ordered-key run and requires each leaf''s matching '
         'descendant child index to exist and satisfy the ordered-key contract. A '
-        'missing child is 0A000; an unusable child is '
-        '0A000/55000.';
+        'missing child is 0A000; unusable parent/child indexes raise '
+        '0A000/22023/55000; leaf enumeration can add 3F000/42P01/42809/42501.';

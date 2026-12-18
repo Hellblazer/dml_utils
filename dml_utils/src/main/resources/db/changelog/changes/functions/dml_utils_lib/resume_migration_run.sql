@@ -65,7 +65,10 @@ BEGIN
     -- inputs. The boundaries were built from the stored index, so fail closed if
     -- it is no longer usable or resolves to a different descriptor: a dropped,
     -- invalid, partial, reordered or differently-typed index would otherwise let
-    -- the run continue over a key it no longer matches.
+    -- the run continue over a key it no longer matches. This is independent of
+    -- the processing lock; reconcile_migration_run_progress (called by the
+    -- coordinator on a legacy run) locks the run row FOR UPDATE to serialize its
+    -- baseline-shard write.
     IF i_run.chunk_by = 'ordered_key' THEN
         IF i_run.ordered_key_index IS DISTINCT FROM i_boundary_key_index THEN
             RAISE NOTICE 'run for label % already exists; using the stored ordered_key_index %',
@@ -113,8 +116,10 @@ BEGIN
                 -- longer usable for these boundaries. A lost leaf privilege
                 -- (42501) is intentionally not normalized: the operator needs the
                 -- privilege error.
-                RAISE EXCEPTION 'ordered-key index %.% is no longer usable for run %: %',
-                    o_effective_schema_name, i_run.ordered_key_index, i_run.run_id, SQLERRM
+                RAISE EXCEPTION 'ordered-key index %.% on %.% is no longer usable for run % (%): %',
+                    o_effective_schema_name, i_run.ordered_key_index,
+                    o_effective_schema_name, o_effective_table_name,
+                    i_run.run_id, SQLSTATE, SQLERRM
                     USING ERRCODE = '55000';
         END;
     ELSIF i_run.chunk_by = 'primary_key' THEN

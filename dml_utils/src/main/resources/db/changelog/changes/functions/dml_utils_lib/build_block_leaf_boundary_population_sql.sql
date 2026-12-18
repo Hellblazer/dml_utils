@@ -15,10 +15,11 @@ BEGIN
     -- The run id, chunk size and leaf ordinal are inlined (all integers, so no
     -- injection surface); their parameter domains reject a NULL or non-positive
     -- value before the body runs.
-    -- the manifest key.
 
     -- One leaf's block chunk starts, appended after every boundary already
-    -- committed for the run. The block count is read from the leaf's own heap at
+    -- committed for the run. The base CTE's max(boundary_no) + 1 does not
+    -- serialize concurrent appends (the per-leaf calculation claim does).
+    -- The block count is read from the leaf's own heap at
     -- execution time; a leaf with no blocks yields no starts. There is no
     -- per-leaf terminal: finalize_migration_boundaries writes the one terminal
     -- boundary from the last non-empty leaf.

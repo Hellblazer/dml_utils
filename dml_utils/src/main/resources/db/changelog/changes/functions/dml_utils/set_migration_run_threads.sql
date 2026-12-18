@@ -9,10 +9,11 @@ CREATE OR REPLACE FUNCTION dml_utils.set_migration_run_threads(
 AS
 $$
 BEGIN
-    -- max_worker_processes is the cluster-wide ceiling every run_migration_chunks
-    -- call checks (resolve_migration_run). Reject a value the next call could
-    -- never use here, instead of accepting it and failing the run later. Both go
-    -- through one helper so the two checks cannot drift.
+    -- Every run_migration_chunks call validates the worker count against both
+    -- max_worker_processes and pg_background.max_workers, and requires
+    -- pg_background 2.x in schema public (0A000 when absent). Reject a value the
+    -- next call could never use here, instead of accepting it and failing later;
+    -- both paths go through one helper so the checks cannot drift.
     PERFORM dml_utils_lib.assert_threads_within_max_worker_processes(
             i_threads => i_threads);
 
@@ -41,6 +42,7 @@ $$;
 COMMENT ON FUNCTION dml_utils.set_migration_run_threads IS
     'Replaces the recorded threads of the unfinished run for the label, so the '
         'next run_migration_chunks call uses the adjusted worker count. A count '
-        'above max_worker_processes is rejected with 22023, as run_migration_chunks '
-        'would reject it. A coordinator already processing the run keeps the count '
-        'it read at its start, so adjust between runs.';
+        'above max_worker_processes or pg_background.max_workers is rejected with '
+        '22023, and a missing pg_background extension with 0A000, as '
+        'run_migration_chunks would reject it. A coordinator already processing the '
+        'run keeps the count it read at its start, so adjust between runs.';

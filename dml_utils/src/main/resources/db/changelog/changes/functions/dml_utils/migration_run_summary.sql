@@ -114,5 +114,6 @@ COMMENT ON FUNCTION dml_utils.migration_run_summary IS
         'per-worker progress shards when the run has its reconciliation/baseline '
         'shard (and, once completed, finalized run totals agree with it) and is '
         'otherwise derived read-only from authoritative completed chunk-start '
-        'boundaries. leaves_pending includes the leaves still to calculate and '
+        'boundaries (migration_run_progress mirrors this rule; keep them in '
+        'lockstep). leaves_pending includes the leaves still to calculate and '
         'any claim left behind by a failed worker.';

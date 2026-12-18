@@ -62,7 +62,7 @@ BEGIN
         OR pg_catalog.strpos(l_chunking_clause, l_driving_table_sentinel) > 0
         OR pg_catalog.strpos(l_chunking_clause, l_chunking_clause_sentinel) > 0
     THEN
-        RAISE EXCEPTION 'template or identifier contains a reserved substitution character'
+        RAISE EXCEPTION 'identifier or chunking clause contains a reserved substitution character'
             USING ERRCODE = '22023';
     END IF;
 

@@ -71,4 +71,6 @@ COMMENT ON FUNCTION dml_utils.set_migration_run_function IS
         'template that calls the given function over the run''s driving table, so '
         'the next run_function_over_table call uses the adjusted function. A '
         'non-NULL i_filter is ANDed onto each chunk''s range predicate; a NULL '
-        'i_filter removes any filter from the stored template.';
+        'i_filter removes any filter from the stored template. A run whose stored '
+        'driving-table alias is not the default t is rejected with 0A000 because '
+        'the generated template always references alias t.';

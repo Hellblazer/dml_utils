@@ -38,9 +38,9 @@ BEGIN
                  i_key_columns => i_key_columns,
                  i_key_kinds => i_key_kinds) AS columns;
 
-    -- The caller's template, the alias (baked into every qualified column name)
-    -- and the key column names could in principle contain a sentinel character;
-    -- reject that so the per-chunk substitutions stay unambiguous.
+    -- The template and alias could contain a sentinel character; reject them
+    -- here. build_key_render_columns checks the key column names for sentinels
+    -- before qualifying them, so the per-chunk substitutions stay unambiguous.
     IF pg_catalog.strpos(i_sql_text, l_driving_table_sentinel) > 0
         OR pg_catalog.strpos(i_sql_text, l_chunking_clause_sentinel) > 0
         OR pg_catalog.strpos(i_table_alias, l_driving_table_sentinel) > 0

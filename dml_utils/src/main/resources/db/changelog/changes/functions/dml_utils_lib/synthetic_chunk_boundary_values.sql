@@ -32,7 +32,8 @@ BEGIN
             USING ERRCODE = '22023';
     END IF;
 
-    -- A non-positive chunk size would make the bigint range empty or reversed.
+    -- i_chunk_size is positive by its positive_bigint domain argument, so the
+    -- bigint range below is non-empty and ordered.
 
     -- Build one representative start/end literal per position, in key order.
     -- Each kind gets a pair whose start sorts before its end: bigint spans one

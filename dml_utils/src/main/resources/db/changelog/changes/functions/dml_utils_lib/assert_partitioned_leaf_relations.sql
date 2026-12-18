@@ -54,5 +54,6 @@ $$;
 COMMENT ON FUNCTION dml_utils_lib.assert_partitioned_leaf_relations IS
     'Raises feature_not_supported (0A000) for a temporary leaf and '
         'wrong_object_type (42809) when any other storage leaf of the partitioned '
-        'parent is not an ordinary table using the heap table access method, so '
-        'foreign-table, temporary and non-heap-AM leaves are rejected.';
+        'parent is not an ordinary table using the heap table access method '
+        '(logged or unlogged); foreign-table, temporary and non-heap-AM leaves are '
+        'rejected.';
