@@ -18,7 +18,7 @@ class StaleWorkerTest extends PostgresTestBase {
                 'dml_utils_fixtures', 'test_bigint', 'stale-worker-%s', 1, 2)
             """;
 
-    /** Inject one bad handle after a real commit. The second worker must drain before resume. */
+    /** Inject one bad handle after a real commit. The blocked sibling must stop before resume. */
     @ParameterizedTest
     @CsvSource({"cookie, 55000", "missing, 42704"})
     void staleHandleFailsAndResumeProcessesOnlyPendingRows(String fault, String state) throws Exception {
@@ -48,7 +48,11 @@ class StaleWorkerTest extends PostgresTestBase {
                         RETURN h;
                     END $$;
                     """);
-            try (var session = openTestConnection(); var stmt = session.createStatement()) {
+            try (var blocker = openTestConnection(); var lock = blocker.createStatement();
+                 var session = openTestConnection(); var stmt = session.createStatement()) {
+                // Keep the second chunk blocked until the coordinator cancels it.
+                blocker.setAutoCommit(false);
+                lock.execute("SELECT id FROM dml_utils_fixtures.test_bigint WHERE id = 2 FOR UPDATE");
                 stmt.execute("SET statement_timeout = '10s'");
                 try (var inject = session.prepareStatement("SELECT set_config('test.worker_fault', ?, false)")) {
                     inject.setString(1, fault);
@@ -63,7 +67,7 @@ class StaleWorkerTest extends PostgresTestBase {
                         """);
             }
         }
-        assertEquals(2, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")));
+        assertEquals(1, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")));
         try (var session = openTestConnection(); var stmt = session.createStatement()) {
             stmt.execute("SET statement_timeout = '10s'");
             stmt.execute(CALL.formatted(fault));
