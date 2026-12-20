@@ -186,12 +186,11 @@ stops before the next leaf after the current one finishes. The live tree is
 compared with the manifest before calculation and processing, and any change
 fails closed with `object_not_in_prerequisite_state` (`55000`).
 
-`i_poll_timeout_ms` controls how long the supervisor waits for a worker outcome
-before re-checking run state (`pg_background_wait_any`): the default `1` notices
-worker completions promptly; a larger value polls less often, cutting coordinator
-CPU for long-running chunks at the cost of added detection latency. It must be
-positive: `0` is rejected because `pg_background_wait_any` treats a non-positive
-timeout as wait-forever. Each completed boundary records the statement's
+`i_poll_timeout_ms` defaults to 1. Each sweep checks every handle with
+a 1 ms `pg_background_wait`. If none finished, a larger setting adds a delay
+of up to 50 ms (the setting minus 1 ms, capped at 50). A stale cookie or a
+detached handle raises the worker error and enters cleanup. A timeout alone
+does not fail a slow worker. Each completed boundary records the statement's
 `ROW_COUNT` in `migration_boundary.rows_affected` and increments the current
 worker's `migration_run_worker_progress` shard in the same transaction; the
 shared `migration_run` totals are finalized from completed boundaries by
@@ -345,7 +344,7 @@ only), `launch`, `supervise`, `finish` and `cancel`:
   `pg_background_launch`, with `statement_timeout = 0` set transaction-locally
   for the launches. A slot shortage after at least one start emits a `WARNING`
   and continues with the started pool; no start re-raises the launch error.
-- **supervise** calls `pg_background_wait_any` with `i_poll_timeout_ms`, reaps
+- **supervise** checks each handle with `pg_background_wait`, reaps
   finished handles with `pg_background_outcome`/`pg_background_result_info`
   (checking both `completed` and `finished_at`), detaches them, remembers the
   first worker error as a fallback, records an unknown outcome as a synthetic

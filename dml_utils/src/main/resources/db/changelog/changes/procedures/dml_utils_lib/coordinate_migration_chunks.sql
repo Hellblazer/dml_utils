@@ -33,6 +33,7 @@ DECLARE
     l_launch_error_message   text;
     l_in_flight              public.pg_background_handle[] := ARRAY []::public.pg_background_handle[];
     l_handle                 public.pg_background_handle;
+    l_candidate              public.pg_background_handle;
     l_worker_index           integer;
     l_outcome                record;
     l_cancelled_at           timestamptz;
@@ -383,8 +384,22 @@ BEGIN
                     ELSIF pg_catalog.cardinality(l_in_flight) = 0 THEN
                         l_phase := 'finish';
                     ELSE
-                        l_handle := public.pg_background_wait_any(
-                                l_in_flight, i_poll_timeout_ms);
+                        -- wait_any swallows errors for detached PIDs and stale cookies.
+                        -- Check every handle before settling the first completion so a
+                        -- busy sibling cannot hide a lost worker. Let the existing error
+                        -- handler clean up the whole in-flight set and re-raise.
+                        l_handle := NULL;
+                        FOREACH l_candidate IN ARRAY l_in_flight
+                            LOOP
+                                IF public.pg_background_wait(l_candidate.pid, l_candidate.cookie, 1) THEN
+                                    IF l_handle IS NULL THEN
+                                        l_handle := l_candidate;
+                                    END IF;
+                                END IF;
+                            END LOOP;
+                        IF l_handle IS NULL AND i_poll_timeout_ms > 1 THEN
+                            PERFORM pg_catalog.pg_sleep(LEAST(i_poll_timeout_ms - 1, 50) / 1000.0);
+                        END IF;
 
                         IF l_handle IS NOT NULL THEN
                             l_worker_index := pg_catalog.array_position(l_in_flight, l_handle);
@@ -685,7 +700,7 @@ COMMENT ON PROCEDURE dml_utils_lib.coordinate_migration_chunks IS
         'launches min(threads, pending) long-lived run_migration_worker workers '
         '(setting statement_timeout = 0 transaction-locally for the launches so '
         'workers inherit it), waits for their outcomes with '
-        'pg_background_wait_any using i_poll_timeout_ms, and completes the run. '
+        'bounded per-handle waits using i_poll_timeout_ms, and completes the run. '
         'An unknown worker outcome (neither completed with finished_at nor '
         'errored) is recorded as a synthetic XX000 failure. It COMMITs after '
         'every loop pass, so it must be CALLed at top level, outside a '
