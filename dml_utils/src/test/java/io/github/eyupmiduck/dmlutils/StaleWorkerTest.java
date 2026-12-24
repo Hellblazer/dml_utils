@@ -1,5 +1,10 @@
 package io.github.eyupmiduck.dmlutils;
 
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils.Routines;
+import io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.enums.ChunkingStrategy;
+import org.jooq.DSLContext;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -9,7 +14,6 @@ import java.sql.SQLException;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A lost worker handle must fail the coordinator without replaying committed chunks. */
@@ -63,23 +67,48 @@ class StaleWorkerTest extends PostgresTestBase {
             """;
 
     /**
-     * Builds a top-level CALL for {@code dml_utils.run_migration_chunks} against
-     * the bigint fixture, using a dollar-quoted SQL template.
+     * Runs {@code dml_utils.run_migration_chunks} against the bigint fixture
+     * through its generated jOOQ routine.
      *
+     * @param context       the connection context for the coordinator session
      * @param template      the chunk SQL template
      * @param label         the run label
      * @param chunkSize     the chunk size
      * @param threads       the thread count
      * @param pollTimeoutMs the supervision pass timeout in milliseconds
-     * @return the CALL statement
      */
-    private static String call(String template, String label, int chunkSize, int threads,
-                               int pollTimeoutMs) {
-        return "CALL dml_utils.run_migration_chunks("
-                + "$fixture$" + template + "$fixture$, "
-                + "'dml_utils_fixtures', 'test_bigint', '" + label + "', "
-                + chunkSize + ", " + threads + ", 't', 'primary_key', "
-                + pollTimeoutMs + ")";
+    private static void runMigrationChunks(DSLContext context, String template, String label,
+                                           int chunkSize, int threads, int pollTimeoutMs) {
+        Routines.runMigrationChunks(
+                context.configuration(),
+                template,
+                TEST_BIGINT.getSchema().getName(),
+                TEST_BIGINT.getName(),
+                label,
+                chunkSize,
+                threads,
+                "t",
+                ChunkingStrategy.primary_key,
+                pollTimeoutMs,
+                0,
+                null,
+                false,
+                3,
+                1000,
+                true);
+    }
+
+    /**
+     * Pins the coordinator session's statement timeout so a regression fails the
+     * test instead of waiting indefinitely.
+     *
+     * @param session the coordinator connection
+     * @throws SQLException if the session setting cannot be applied
+     */
+    private static void setStatementTimeout(Connection session) throws SQLException {
+        try (var stmt = session.createStatement()) {
+            stmt.execute("SET statement_timeout = '10s'");
+        }
     }
 
     /**
@@ -142,16 +171,16 @@ class StaleWorkerTest extends PostgresTestBase {
         String label = "stale-worker-" + fault + "-" + pollTimeoutMs;
         try (var admin = openAdminConnection(currentDatabase())) {
             installLaunchWrapper(admin);
-            try (var session = openTestConnection(); var stmt = session.createStatement()) {
-                stmt.execute("SET statement_timeout = '10s'");
+            try (var session = openTestConnection()) {
+                setStatementTimeout(session);
                 try (var inject = session.prepareStatement(
                         "SELECT set_config('test.worker_fault', ?, false)")) {
                     inject.setString(1, fault);
                     inject.execute();
                 }
-                SQLException failure = assertThrows(SQLException.class,
-                        () -> stmt.execute(call(UPDATE_TEMPLATE, label, 1, 1, pollTimeoutMs)));
-                assertEquals(state, failure.getSQLState(), failure::getMessage);
+                DSLContext context = DSL.using(session, SQLDialect.POSTGRES);
+                assertSqlState(state, () -> runMigrationChunks(
+                        context, UPDATE_TEMPLATE, label, 1, 1, pollTimeoutMs));
             } finally {
                 restoreLaunch(admin);
             }
@@ -161,9 +190,10 @@ class StaleWorkerTest extends PostgresTestBase {
         assertEquals(2, completedBoundaries(id));
         assertEquals(2, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")));
         dsl.update(TEST_BIGINT).set(TEST_BIGINT.PAYLOAD, "").where(TEST_BIGINT.ID.eq(3L)).execute();
-        try (var session = openTestConnection(); var stmt = session.createStatement()) {
-            stmt.execute("SET statement_timeout = '10s'");
-            stmt.execute(call(UPDATE_TEMPLATE, label, 1, 1, pollTimeoutMs));
+        try (var session = openTestConnection()) {
+            setStatementTimeout(session);
+            DSLContext context = DSL.using(session, SQLDialect.POSTGRES);
+            runMigrationChunks(context, UPDATE_TEMPLATE, label, 1, 1, pollTimeoutMs);
         }
         assertTrue(runCompleted(id));
         assertEquals(4L, totalChunksCompleted(id));
@@ -186,8 +216,8 @@ class StaleWorkerTest extends PostgresTestBase {
         String label = "stale-worker-busy-" + fault;
         try (var admin = openAdminConnection(currentDatabase())) {
             installLaunchWrapper(admin);
-            try (var session = openTestConnection(); var stmt = session.createStatement()) {
-                stmt.execute("SET statement_timeout = '10s'");
+            try (var session = openTestConnection()) {
+                setStatementTimeout(session);
                 try (var inject = session.prepareStatement(
                         "SELECT set_config('test.worker_fault', ?, false),"
                                 + " set_config('test.worker_fault_worker', '2', false),"
@@ -195,10 +225,9 @@ class StaleWorkerTest extends PostgresTestBase {
                     inject.setString(1, fault);
                     inject.execute();
                 }
-                SQLException failure = assertThrows(SQLException.class,
-                        () -> stmt.execute(
-                                call(slowTemplate(2.0), label, 1, 2, 1000)));
-                assertEquals(state, failure.getSQLState(), failure::getMessage);
+                DSLContext context = DSL.using(session, SQLDialect.POSTGRES);
+                assertSqlState(state, () -> runMigrationChunks(
+                        context, slowTemplate(2.0), label, 1, 2, 1000));
             } finally {
                 restoreLaunch(admin);
             }
@@ -221,9 +250,10 @@ class StaleWorkerTest extends PostgresTestBase {
         dsl.truncate(TEST_BIGINT).execute();
         seedBigint(1, 2);
         String label = "stale-worker-slow-" + pollTimeoutMs;
-        try (var session = openTestConnection(); var stmt = session.createStatement()) {
-            stmt.execute("SET statement_timeout = '10s'");
-            stmt.execute(call(slowTemplate(0.3), label, 2, 1, pollTimeoutMs));
+        try (var session = openTestConnection()) {
+            setStatementTimeout(session);
+            DSLContext context = DSL.using(session, SQLDialect.POSTGRES);
+            runMigrationChunks(context, slowTemplate(0.3), label, 2, 1, pollTimeoutMs);
         }
         long id = runId(label);
         assertTrue(runCompleted(id));
