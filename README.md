@@ -213,10 +213,11 @@ the planner's accurate per-chunk estimates; parameterizing it risks a generic
 plan that loses them. There is no mid-run relaunch: a worker exits normally only
 when no eligible boundary remains or it is paused, cancelled, latched by an
 attempt error, or lost its coordinator. The coordinator takes one session-level
-processing lock per run, waits for worker outcomes with `pg_background_wait_any`,
-detects pause/cancel at most every 100 ms, records unknown or unreported worker
-outcomes as failures rather than success, drains/cancels workers on error or
-cancellation, and releases the lock on every exit path.
+processing lock per run, waits for worker outcomes with bounded per-handle
+`pg_background_wait` calls, detects pause/cancel at most every 100 ms, records
+unknown or unreported worker outcomes as failures rather than success,
+drains/cancels workers on error or cancellation, and releases the lock on every
+exit path.
 
 The first call for a `label` computes the boundaries (via
 `populate_migration_boundaries`) and then processes them. Re-running with the

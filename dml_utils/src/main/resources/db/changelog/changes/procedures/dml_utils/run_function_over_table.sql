@@ -15,9 +15,10 @@ CREATE OR REPLACE PROCEDURE dml_utils.run_function_over_table(
     -- table on a plain heap (see the block-strategy limitations in the README);
     -- it is unsafe when the function updates the driving table in place.
     i_chunk_by dml_utils_data.chunking_strategy DEFAULT 'primary_key',
-    -- How long the supervisor waits for a worker outcome before re-checking; see
-    -- dml_utils.run_migration_chunks. 1ms notices completion promptly; raise it
-    -- for chunks that run in non-trivial time to cut coordinator CPU.
+    -- How long one supervision pass waits for a worker outcome before returning
+    -- to re-check run state; see dml_utils.run_migration_chunks. A larger value
+    -- cuts coordinator CPU for long-running chunks at the cost of added
+    -- detection and state-check latency.
     i_poll_timeout_ms dml_utils_data.positive_integer DEFAULT 1,
     -- Initial worker delay after each completed chunk for a new run; a resumed
     -- run uses its stored sleep_ms.

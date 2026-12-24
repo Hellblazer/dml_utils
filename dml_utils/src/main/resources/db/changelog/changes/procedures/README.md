@@ -186,13 +186,18 @@ stops before the next leaf after the current one finishes. The live tree is
 compared with the manifest before calculation and processing, and any change
 fails closed with `object_not_in_prerequisite_state` (`55000`).
 
-`i_poll_timeout_ms` defaults to 1. Each sweep checks every handle with
-a 1 ms `pg_background_wait`. If none finished, a larger setting adds a delay
-of up to 50 ms (the setting minus 1 ms, capped at 50). A stale cookie or a
-detached handle raises the worker error and enters cleanup. A timeout alone
-does not fail a slow worker. Each completed boundary records the statement's
-`ROW_COUNT` in `migration_boundary.rows_affected` and increments the current
-worker's `migration_run_worker_progress` shard in the same transaction; the
+`i_poll_timeout_ms` controls how long one supervision pass waits for a worker
+outcome before returning to re-check run state. Each sweep checks every
+in-flight handle with a 1 ms `pg_background_wait`; a stale cookie or a detached
+handle raises the worker error and enters cleanup. A timeout alone does not
+fail a slow worker. Between empty sweeps the pass sleeps with adaptive backoff
+(50 ms doubling to 500 ms), capped by the remaining timeout, so the default `1`
+notices completions promptly while a larger setting cuts coordinator CPU for
+long-running chunks at the cost of added detection and state-check latency. It
+must be positive (`0` is rejected by the argument domain). Each completed
+boundary records the statement's `ROW_COUNT` in
+`migration_boundary.rows_affected` and increments the current worker's
+`migration_run_worker_progress` shard in the same transaction; the
 shared `migration_run` totals are finalized from completed boundaries by
 `complete_migration_run`. Before launching workers the coordinator backfills a
 legacy run's missing baseline shard with
@@ -350,7 +355,8 @@ only), `launch`, `supervise`, `finish` and `cancel`:
   first worker error as a fallback, records an unknown outcome as a synthetic
   `XX000` worker failure against the first pending boundary, records an errored
   outcome that left no error row, and polls `cancelled_at`/`paused_at` at most
-  every 100 ms. There is no mid-run relaunch.
+  every 100 ms when a wait returns (a longer `i_poll_timeout_ms` can delay the
+  state check by up to that timeout). There is no mid-run relaunch.
 - **finish** runs after no worker is in flight: a failure of the attempt raises
   the first attempt error with its SQLSTATE; a remembered worker error that could
   not be persisted raises the fallback; a paused run completes if every chunk is

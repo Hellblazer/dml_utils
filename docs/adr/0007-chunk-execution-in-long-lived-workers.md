@@ -158,10 +158,10 @@ is not part of this design.
   sleeping in 100 ms slices with a commit between slices. `o_is_final` is not
   used for this because it is also true at the last chunk of each partition-wise
   leaf.
-- **Supervision.** The coordinator uses `pg_background_wait_any` to supervise
-  the launched handles, polls pause/cancel while waiting, stops/cancels workers
-  on cancellation, and drains workers on any error, including
-  `query_canceled`. An outcome that is neither cleanly completed nor
+- **Supervision.** The coordinator supervises the launched handles with bounded
+  per-handle `pg_background_wait` calls, polls pause/cancel while waiting,
+  stops/cancels workers on cancellation, and drains workers on any error,
+  including `query_canceled`. An outcome that is neither cleanly completed nor
   errored/recorded is treated as an unknown failure, never as success, and is
   recorded against the run with a synthetic error.
 

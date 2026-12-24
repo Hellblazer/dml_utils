@@ -39,6 +39,9 @@ DECLARE
     l_cancelled_at           timestamptz;
     l_paused_at              timestamptz;
     l_last_state_check       timestamptz;
+    l_poll_deadline          timestamptz;
+    l_poll_backoff_ms        integer;
+    l_poll_remaining_ms      integer;
     l_pids                   integer[];
     l_cookies                bigint[];
     l_failed_boundary_no     bigint;
@@ -384,22 +387,43 @@ BEGIN
                     ELSIF pg_catalog.cardinality(l_in_flight) = 0 THEN
                         l_phase := 'finish';
                     ELSE
-                        -- wait_any swallows errors for detached PIDs and stale cookies.
-                        -- Check every handle before settling the first completion so a
-                        -- busy sibling cannot hide a lost worker. Let the existing error
-                        -- handler clean up the whole in-flight set and re-raise.
-                        l_handle := NULL;
-                        FOREACH l_candidate IN ARRAY l_in_flight
-                            LOOP
-                                IF public.pg_background_wait(l_candidate.pid, l_candidate.cookie, 1) THEN
-                                    IF l_handle IS NULL THEN
-                                        l_handle := l_candidate;
+                        -- wait_any swallowed errors for detached PIDs and stale
+                        -- cookies. Check every handle on every sweep before settling
+                        -- the first completion so a busy sibling cannot hide a lost
+                        -- worker. Wait up to i_poll_timeout_ms for an outcome,
+                        -- sleeping with adaptive backoff (50 ms doubling to 500 ms)
+                        -- between empty sweeps, then let this pass COMMIT and re-check
+                        -- run state. Wait errors reach the existing handler to clean
+                        -- up the in-flight set and re-raise.
+                        l_poll_deadline := pg_catalog.clock_timestamp()
+                            + pg_catalog.make_interval(
+                                    secs => i_poll_timeout_ms / 1000.0);
+                        l_poll_backoff_ms := 50;
+                        LOOP
+                            l_handle := NULL;
+                            FOREACH l_candidate IN ARRAY l_in_flight
+                                LOOP
+                                    IF public.pg_background_wait(
+                                            l_candidate.pid, l_candidate.cookie, 1)
+                                    THEN
+                                        IF l_handle IS NULL THEN
+                                            l_handle := l_candidate;
+                                        END IF;
                                     END IF;
-                                END IF;
-                            END LOOP;
-                        IF l_handle IS NULL AND i_poll_timeout_ms > 1 THEN
-                            PERFORM pg_catalog.pg_sleep(LEAST(i_poll_timeout_ms - 1, 50) / 1000.0);
-                        END IF;
+                                END LOOP;
+
+                            EXIT WHEN l_handle IS NOT NULL
+                                OR pg_catalog.clock_timestamp() >= l_poll_deadline;
+
+                            l_poll_remaining_ms := pg_catalog.ceil(
+                                    pg_catalog.date_part(
+                                            'epoch',
+                                            l_poll_deadline - pg_catalog.clock_timestamp())
+                                        * 1000)::integer;
+                            PERFORM pg_catalog.pg_sleep(
+                                    LEAST(l_poll_backoff_ms, l_poll_remaining_ms) / 1000.0);
+                            l_poll_backoff_ms := LEAST(l_poll_backoff_ms * 2, 500);
+                        END LOOP;
 
                         IF l_handle IS NOT NULL THEN
                             l_worker_index := pg_catalog.array_position(l_in_flight, l_handle);
