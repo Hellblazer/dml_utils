@@ -15,6 +15,7 @@ import java.sql.Statement;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
+import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationBoundary.MIGRATION_BOUNDARY;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationError.MIGRATION_ERROR;
 import static io.github.eyupmiduck.dmlutils.jooq.dml_utils_data.tables.MigrationRun.MIGRATION_RUN;
 import static io.github.eyupmiduck.dmlutils.jooqfixtures.tables.TestBigint.TEST_BIGINT;
@@ -23,12 +24,20 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * How the coordinator treats a chunk worker that ends without completing its
- * boundary, and what a cancel of the coordinator does to the workers in flight.
+ * boundary, and what a cancel of the coordinator leaves behind: no handle in its
+ * session, and chunk workers that go on to commit.
  */
 class RunMigrationChunksWorkerExitTest extends PostgresTestBase {
 
     private static final String SLOW_TEMPLATE =
             "SELECT pg_sleep(30) FROM <driving_table> WHERE <chunking_clause>";
+
+    /**
+     * A chunk that sleeps a few seconds and then writes its rows.
+     */
+    private static final String SLOW_WRITE_TEMPLATE =
+            "UPDATE <driving_table> SET payload = (SELECT 'x'::text FROM pg_sleep(4))"
+                    + " WHERE <chunking_clause>";
 
     @BeforeEach
     void resetFixtures() {
@@ -66,36 +75,126 @@ class RunMigrationChunksWorkerExitTest extends PostgresTestBase {
     }
 
     /**
-     * A cancel of the coordinator's statement (57014) is forwarded to the
-     * workers in flight: none keeps running after the call has returned.
+     * A cancel of the coordinator's statement (57014) releases its handle and
+     * leaves the chunk worker running: the chunk commits.
      */
     @Test
-    void cancellingTheCoordinatorStopsItsWorkers() throws Exception {
+    void cancellingTheCoordinatorReleasesItsHandlesAndLeavesTheChunkToCommit() throws Exception {
         seedBigint(1, 2, 3);
         String label = uniqueLabel("cancel-coordinator");
 
         try (Connection owner = openOwnerConnection()) {
-            int coordinator = queryInt(owner, "SELECT pg_backend_pid()");
-            DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
-            CompletableFuture<Exception> call = CompletableFuture.supplyAsync(() -> {
-                try {
-                    Routines.runMigrationChunks(ownerDsl.configuration(), SLOW_TEMPLATE,
-                            schema(TEST_BIGINT), name(TEST_BIGINT), label, 5, 1, "t",
-                            ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
-                    return null;
-                } catch (Exception error) {
-                    return error;
-                }
-            });
+            CompletableFuture<Exception> call = start(owner, SLOW_WRITE_TEMPLATE, label, 5, 1);
             awaitWorkers(1);
 
-            executeAsOwner("SELECT pg_cancel_backend(" + coordinator + ")");
+            cancel(owner, call);
 
             Exception failure = call.get(30, TimeUnit.SECONDS);
             assertNotNull(failure, "the cancelled call raises");
             assertEquals("57014", sqlState(failure), failure.getMessage());
+            assertEquals(0, handles(owner), "handles left in the coordinator's session");
             awaitWorkers(0);
         }
+        assertEquals(1, completedBoundaries(), "the abandoned worker committed its chunk");
+        assertEquals(3, dsl.fetchCount(TEST_BIGINT, TEST_BIGINT.PAYLOAD.eq("x")));
+    }
+
+    /**
+     * A launch that fails makes the coordinator wait for the workers already in
+     * flight. A cancel that arrives during that wait releases every handle too.
+     */
+    @Test
+    void cancellingTheCoordinatorWhileItDrainsReleasesEveryHandle() throws Exception {
+        seedBigint(1, 2, 3, 4, 5);
+        String label = uniqueLabel("cancel-drain");
+
+        try (Connection owner = openOwnerConnection()) {
+            try (Statement statement = owner.createStatement()) {
+                // the third launch of a run with three threads then fails
+                statement.execute("SET pg_background.max_workers = 2");
+            }
+            CompletableFuture<Exception> call = start(owner, SLOW_WRITE_TEMPLATE, label, 1, 3);
+            awaitWorkers(2);
+            Thread.sleep(500);
+            assertFalse(call.isDone(), "the coordinator is waiting for its two workers");
+
+            cancel(owner, call);
+
+            Exception failure = call.get(30, TimeUnit.SECONDS);
+            assertNotNull(failure, "the cancelled call raises");
+            assertEquals("57014", sqlState(failure), failure.getMessage());
+            assertEquals(0, handles(owner), "handles left in the coordinator's session");
+            awaitWorkers(0);
+        }
+        assertEquals(2, completedBoundaries(), "both abandoned workers committed");
+    }
+
+    /**
+     * A cancel that arrives while a chunk error is being recorded is raised: the
+     * call does not go on waiting for the sibling chunks still in flight.
+     */
+    @Test
+    void cancellingWhileAChunkErrorIsRecordedRaisesTheCancel() throws Exception {
+        seedBigint(1, 2);
+        String label = uniqueLabel("cancel-record");
+        String failingFirst = "UPDATE <driving_table> SET payload = CASE WHEN t.id = 1"
+                + " THEN (1 / (t.id - 1))::text ELSE (SELECT 'x'::text FROM pg_sleep(8)) END"
+                + " WHERE <chunking_clause>";
+
+        try (Connection owner = openOwnerConnection();
+             Connection holder = openOwnerConnection()) {
+            holder.setAutoCommit(false);
+            try (Statement statement = holder.createStatement()) {
+                statement.execute("LOCK TABLE dml_utils_data.migration_error IN EXCLUSIVE MODE");
+            }
+            CompletableFuture<Exception> call = start(owner, failingFirst, label, 1, 2);
+            awaitRecordingWorker();
+
+            cancel(owner, call);
+
+            Exception failure = call.get(5, TimeUnit.SECONDS);
+            assertNotNull(failure, "the cancelled call raises");
+            assertEquals("57014", sqlState(failure), failure.getMessage());
+            assertEquals(0, handles(owner), "handles left in the coordinator's session");
+            holder.rollback();
+            awaitWorkers(0);
+        }
+        assertEquals(1, completedBoundaries(), "the sibling chunk committed");
+    }
+
+    private CompletableFuture<Exception> start(Connection owner, String template, String label,
+                                               int chunkSize, int threads) {
+        DSLContext ownerDsl = DSL.using(owner, SQLDialect.POSTGRES);
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                Routines.runMigrationChunks(ownerDsl.configuration(), template,
+                        schema(TEST_BIGINT), name(TEST_BIGINT), label, chunkSize, threads, "t",
+                        ChunkingStrategy.primary_key, 1, 0, null, false, 3, 1000);
+                return null;
+            } catch (Exception error) {
+                return error;
+            }
+        });
+    }
+
+    /**
+     * Cancels the statement running on the connection's backend.
+     */
+    private void cancel(Connection owner, CompletableFuture<Exception> call) throws Exception {
+        assertFalse(call.isDone(), "the call is still running");
+        int backend = owner.unwrap(org.postgresql.PGConnection.class).getBackendPID();
+        executeAsOwner("SELECT pg_cancel_backend(" + backend + ")");
+    }
+
+    private int completedBoundaries() {
+        return dsl.fetchCount(MIGRATION_BOUNDARY, MIGRATION_BOUNDARY.COMPLETED_AT.isNotNull());
+    }
+
+    /**
+     * The pg_background handles the connection's session still holds.
+     */
+    private static int handles(Connection owner) throws SQLException {
+        return queryInt(owner, "SELECT count(*) FROM public.pg_background_list");
     }
 
     /**
@@ -104,13 +203,27 @@ class RunMigrationChunksWorkerExitTest extends PostgresTestBase {
     private void awaitWorkers(int expected) throws Exception {
         String count = "SELECT count(*) FROM pg_catalog.pg_stat_activity"
                 + " WHERE backend_type = 'pg_background' AND datname = current_database()";
+        awaitCount(count, expected, "pg_background workers running");
+    }
+
+    /**
+     * Waits for the error-recording worker to be blocked.
+     */
+    private void awaitRecordingWorker() throws Exception {
+        String count = "SELECT count(*) FROM pg_catalog.pg_stat_activity"
+                + " WHERE backend_type = 'pg_background' AND datname = current_database()"
+                + " AND wait_event_type = 'Lock' AND query LIKE '%record_migration_error%'";
+        awaitCount(count, 1, "recording workers blocked");
+    }
+
+    private void awaitCount(String query, int expected, String what) throws Exception {
         try (Connection watcher = openOwnerConnection()) {
-            int workers = queryInt(watcher, count);
-            for (int attempt = 0; attempt < 200 && workers != expected; attempt++) {
+            int found = queryInt(watcher, query);
+            for (int attempt = 0; attempt < 400 && found != expected; attempt++) {
                 Thread.sleep(50);
-                workers = queryInt(watcher, count);
+                found = queryInt(watcher, query);
             }
-            assertEquals(expected, workers, "pg_background workers running");
+            assertEquals(expected, found, what);
         }
     }
 
