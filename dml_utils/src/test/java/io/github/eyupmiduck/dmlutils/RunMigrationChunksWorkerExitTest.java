@@ -83,9 +83,11 @@ class RunMigrationChunksWorkerExitTest extends PostgresTestBase {
         seedBigint(1, 2, 3);
         String label = uniqueLabel("cancel-coordinator");
 
-        try (Connection owner = openOwnerConnection()) {
+        try (Connection owner = openOwnerConnection();
+             Connection holder = openOwnerConnection()) {
             CompletableFuture<Exception> call = start(owner, SLOW_WRITE_TEMPLATE, label, 5, 1);
             awaitWorkers(1);
+            holdCoordinatorAtItsStateRead(owner, holder);
 
             cancel(owner, call);
 
@@ -93,6 +95,7 @@ class RunMigrationChunksWorkerExitTest extends PostgresTestBase {
             assertNotNull(failure, "the cancelled call raises");
             assertEquals("57014", sqlState(failure), failure.getMessage());
             assertEquals(0, handles(owner), "handles left in the coordinator's session");
+            holder.rollback();
             awaitWorkers(0);
         }
         assertEquals(1, completedBoundaries(), "the abandoned worker committed its chunk");
@@ -149,6 +152,9 @@ class RunMigrationChunksWorkerExitTest extends PostgresTestBase {
             }
             CompletableFuture<Exception> call = start(owner, failingFirst, label, 1, 2);
             awaitRecordingWorker();
+            // past the launch, in the wait that leaves the handle in the session when it is cancelled
+            awaitCount("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE pid = " + backend(owner)
+                    + " AND wait_event = 'BgworkerShutdown'", 1, "coordinator waiting on the recording worker");
 
             cancel(owner, call);
 
@@ -160,6 +166,7 @@ class RunMigrationChunksWorkerExitTest extends PostgresTestBase {
             awaitWorkers(0);
         }
         assertEquals(1, completedBoundaries(), "the sibling chunk committed");
+        assertEquals(1, dsl.fetchCount(MIGRATION_ERROR), "the recording worker was left to finish");
     }
 
     private CompletableFuture<Exception> start(Connection owner, String template, String label,
@@ -182,8 +189,27 @@ class RunMigrationChunksWorkerExitTest extends PostgresTestBase {
      */
     private void cancel(Connection owner, CompletableFuture<Exception> call) throws Exception {
         assertFalse(call.isDone(), "the call is still running");
-        int backend = owner.unwrap(org.postgresql.PGConnection.class).getBackendPID();
-        executeAsOwner("SELECT pg_cancel_backend(" + backend + ")");
+        executeAsOwner("SELECT pg_cancel_backend(" + backend(owner) + ")");
+    }
+
+    private static int backend(Connection owner) throws SQLException {
+        return owner.unwrap(org.postgresql.PGConnection.class).getBackendPID();
+    }
+
+    /**
+     * Holds the coordinator, its worker already launched, on the read of the
+     * run's state it repeats while it waits. A cancel then lands in the block
+     * that handles it: not inside {@code pg_background_launch}, which would
+     * take the worker with it, and not in the {@code COMMIT} between passes,
+     * which no handler covers.
+     */
+    private void holdCoordinatorAtItsStateRead(Connection owner, Connection holder) throws Exception {
+        holder.setAutoCommit(false);
+        try (Statement statement = holder.createStatement()) {
+            statement.execute("LOCK TABLE dml_utils_data.migration_run IN ACCESS EXCLUSIVE MODE");
+        }
+        awaitCount("SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE pid = " + backend(owner)
+                + " AND wait_event_type = 'Lock'", 1, "coordinator held at its state read");
     }
 
     private int completedBoundaries() {
